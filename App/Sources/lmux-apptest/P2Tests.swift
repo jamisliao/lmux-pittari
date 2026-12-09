@@ -1424,6 +1424,12 @@ func rewindChecks(_ r: Report, _ c: LmuxController, _ w: NSWindow, fx: URL) asyn
     r.check("…and as 2.1.322 draws it: “↑ 3 more”, “↓ 1 more”; the entry is message 5 of the list",
             RewindMenu.read(listRows322) == .list(selected: "sixth one", row: 12, above: 3, below: 1)
                 && RewindMenu.selectedIndex(listRows322) == 5, "\(RewindMenu.read(listRows322)) \(String(describing: RewindMenu.selectedIndex(listRows322)))")
+    var narrowListRows = listRows322
+    narrowListRows[3] = "   Restore the code and/or conversation to the point"
+    narrowListRows.insert("   before…", at: 4)
+    r.check("the wrapped rewind instruction does not count as a menu entry",
+            RewindMenu.read(narrowListRows) == .list(selected: "sixth one", row: 13, above: 3, below: 1)
+                && RewindMenu.selectedIndex(narrowListRows) == 5, "\(RewindMenu.read(narrowListRows))")
     let confirmRows = [String(repeating: "▔", count: 40), "   Rewind", "",
                        "   Confirm you want to restore to the point before you sent this message:", "",
                        "   │ please WRITEFILE /private/tmp/x", "   │ y/note.txt", "   │ (4s ago)", "",

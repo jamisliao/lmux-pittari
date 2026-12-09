@@ -75,6 +75,15 @@ enum RewindMenu {
     static let confirmHeaders = ["Restore to the point before you sent this message", "Confirm you want to restore"]
     static func isConfirmHeader(_ row: String) -> Bool { confirmHeaders.contains { row.hasPrefix($0) } }
 
+    private static func listHeaderEnd(_ rows: ArraySlice<String>) -> Int? {
+        rows.indices.first { i in
+            if rows[i].contains("to the point before") { return true }
+            guard i > rows.startIndex else { return false }
+            return rows[i] == "before…"
+                && rows[i - 1] == "Restore the code and/or conversation to the point"
+        }
+    }
+
     static func read(_ rows: [String]) -> Screen {
         let trimmed = rows.map { $0.trimmingCharacters(in: .whitespaces) }
         // The menu's title row, under its ▔ top edge (the last one: older ones scrolled away).
@@ -111,8 +120,8 @@ enum RewindMenu {
             }
             return .confirm(quote: quote.joined(separator: "\n"), options: options, selected: selected)
         }
-        guard body.contains(where: { $0.contains("to the point before") }) else { return .open }
-        let pointed = body.indices.filter { body[$0].hasPrefix("❯ ") }
+        guard let header = listHeaderEnd(body[...]) else { return .open }
+        let pointed = body.indices.dropFirst(header + 1).filter { body[$0].hasPrefix("❯ ") }
         guard pointed.count == 1, let row = pointed.first else { return .open }
         // "↑ 2 more" (2.1.3xx), "↑ 2 more above" (2.1.280).
         func more(_ arrow: String) -> Int {
@@ -133,7 +142,7 @@ enum RewindMenu {
     static func selectedIndex(_ rows: [String]) -> Int? {
         guard case .list(_, let row, let above, _) = read(rows) else { return nil }
         let trimmed = rows.map { $0.trimmingCharacters(in: .whitespaces) }
-        guard let header = trimmed[..<row].lastIndex(where: { $0.contains("to the point before") }),
+        guard let header = listHeaderEnd(trimmed[..<row]),
               let first = (header + 1...row).first(where: { !trimmed[$0].isEmpty && !trimmed[$0].hasPrefix("↑") }),
               row + 1 < rows.count else { return nil }
         let height = trimmed[row + 1].isEmpty ? 2 : 3
