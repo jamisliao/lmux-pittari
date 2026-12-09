@@ -58,6 +58,12 @@ _Avoid_: 右鍵選單、context menu、開啟方式
 
 ### Agent 狀態
 
+**OSC 7501 狀態回報**:
+終端機程式用 OSC 7501 主動回報自身的狀態，由 lmux 更新該 **終端機 tab**。
+
+**OSC 7501 能力查詢**:
+終端機程式在開始回報狀態前，可以透過 OSC 7501 詢問終端機是否支援回報。
+
 **進行中**:
 tab 裡的 agent 正在工作的狀態。
 _Avoid_: running、working、busy、執行中

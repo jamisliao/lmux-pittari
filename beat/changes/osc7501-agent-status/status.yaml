@@ -1,0 +1,9 @@
+name: osc7501-agent-status
+created: 2026-12-09
+phase: design
+preset: full
+pipeline:
+  proposal: { status: done }
+  gherkin: { status: done }
+  design: { status: done }
+  tasks: { status: pending }
