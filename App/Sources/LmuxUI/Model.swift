@@ -260,6 +260,7 @@ public final class Pane: Identifiable {
     /// The reporter that exited (forgotten): its last words, still on their way through the pty,
     /// count once until the next title change.
     @ObservationIgnored var lastWords: (app: String, group: pid_t)?
+    @ObservationIgnored var departedNativeGroup: pid_t?
     /// The foreground job's argv, looked up once per job (`fromReporter`): a file full of reports
     /// costs one process lookup, and one "ignored" log line (the job it was logged for).
     @ObservationIgnored var programArgv: (group: pid_t, argv: [String])?
@@ -852,13 +853,18 @@ public final class Workspace: Identifiable {
 /// Correlates one native OSC turn with its hook details and notification entries.
 struct NativeProgramTurn {
     private static let permissionHistoryLimit = 64
+    var startedAt: Date?
+    var expectsStop = false
     var permissionID: String?
     var permissionMessage: String?
     var permissionNotification: UUID?
     var previousPermissionIDs: [String] = []
     var lastWaitEndedAt: Date?
     var completionNotification: UUID?
+    var failureNotification: UUID?
     var pendingCompletion: SurfaceView.ProgramStatus?
+    var completionGraceExpired = false
+    var antigravityBackground = false
     var stop: HookEvent?
     var handoffRegistered = false
 

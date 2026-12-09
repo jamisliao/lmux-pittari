@@ -84,12 +84,16 @@ enum RewindMenu {
         }
     }
 
+    private static func menuTitle(in trimmed: [String]) -> Int? {
+        // The menu's title row, under its ▔ top edge (the last one: older ones scrolled away).
+        trimmed.indices.last { i in
+            trimmed[i] == "Rewind" && trimmed[max(0, i - 2)..<i].contains { $0.hasPrefix("▔") }
+        }
+    }
+
     static func read(_ rows: [String]) -> Screen {
         let trimmed = rows.map { $0.trimmingCharacters(in: .whitespaces) }
-        // The menu's title row, under its ▔ top edge (the last one: older ones scrolled away).
-        guard let title = trimmed.indices.last(where: { i in
-            trimmed[i] == "Rewind" && trimmed[max(0, i - 2)..<i].contains { $0.hasPrefix("▔") }
-        }) else {
+        guard let title = menuTitle(in: trimmed) else {
             // The input box is hidden while the menu is up.
             if TurnLocator.locate(rows: rows, turns: []).inputRow != nil { return .closed }
             let open = trimmed.contains { $0.hasPrefix(footer) || isConfirmHeader($0)
@@ -142,7 +146,8 @@ enum RewindMenu {
     static func selectedIndex(_ rows: [String]) -> Int? {
         guard case .list(_, let row, let above, _) = read(rows) else { return nil }
         let trimmed = rows.map { $0.trimmingCharacters(in: .whitespaces) }
-        guard let header = listHeaderEnd(trimmed[..<row]),
+        guard let title = menuTitle(in: trimmed),
+              let header = listHeaderEnd(trimmed[(title + 1)..<row]),
               let first = (header + 1...row).first(where: { !trimmed[$0].isEmpty && !trimmed[$0].hasPrefix("↑") }),
               row + 1 < rows.count else { return nil }
         let height = trimmed[row + 1].isEmpty ? 2 : 3

@@ -7,3 +7,4 @@ pipeline:
   gherkin: { status: done }
   design: { status: done }
   tasks: { status: skipped }
+verification: { status: issues-found, critical: 0, warning: 1, date: 2026-12-09, sha: 1675cbc, mode: full, round: 1 }

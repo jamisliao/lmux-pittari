@@ -89,13 +89,18 @@ App/scripts/readme.sh hero       # site hero video (2000 px, H.264 CRF 21 / VP9 
 - **Focus (R6)**: any click on a pane (terminal or header) focuses it; after any click the keyboard is
   always on a visible pane of the selected workspace (never the sidebar, never a hidden pane).
 - **Agent state (R13-R15)**: each pane gets `LMUX_PANE_ID`, `LMUX_SOCKET` (hooks) and `LMUX_CONTROL_SOCKET`
-  (CLI). Hook events drive `PaneAgent` per pane -> row status pills (`⚡ 執行中` with neutral spinner,
+  (CLI). Hook events and OSC 7501 reports drive `PaneAgent` per pane -> row status pills (`⚡ 執行中` with neutral spinner,
   `🔔 需要確認`, `✓ 完成`, `✕ 失敗`) + blue `activePaneRing` (focused pane) vs amber `needsInputRing`
   (unfocused needs-input pane), unread badges, and bell count. A pane is bound to its first live
   top-level session: lmux-hook reports the claude that ran it (pid, process group, its ancestors' groups), and a
   `claude -p` started inside it (Claude's Bash tool) is in another group with the pane's claude among its ancestors,
   so its events never change the pane's session, state or title. `/clear`, `/resume` and a new claude after quitting
-  rebind it (SessionStart from the pane's foreground claude). System notifications are posted
+  rebind it (SessionStart from the pane's foreground claude). Ghostty replies to OSC 7501
+  capability queries on the requesting PTY. `SurfaceView.ProgramStatus` carries the sampled
+  foreground process group so lmux can confirm which Claude Code or Antigravity process reported
+  the status. A group of zero marks output whose ownership is uncertain. Hooks still supply
+  session data, activity details, and special states such as usage limits and background work.
+  System notifications are posted
   only from the state machine's `notify` decision (never for the focused pane). Typing into a pane clears its
   needs-input. Claude sends no hook when Esc / ⌃C interrupts a turn, so the key arms one look at ~0.3 s (and, if
   needed, ~1.2 s) at the transcript's newly appended tail: the `[Request interrupted by user…]` marker, or Claude's

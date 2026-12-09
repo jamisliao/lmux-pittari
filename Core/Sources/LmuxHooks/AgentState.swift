@@ -130,10 +130,7 @@ public struct PaneAgent: Sendable, Equatable {
         let from = state
         var alert: AgentAlert?
         let agent = e.agentID ?? ""
-        // Anything the main agent does again means it isn't waiting for the limit any more.
-        if usageLimitResets != nil, !e.isSubagent, ![.notification, .stopFailure, .unknown].contains(e.kind) {
-            clearUsageLimit()
-        }
+        resumeFromUsageLimit(on: e)
 
         func needInput(_ r: NeedsInputReason, _ msg: String?) {
             if case .needsInput = state { return }  // already blocked: dedupe
@@ -431,6 +428,13 @@ public struct PaneAgent: Sendable, Equatable {
         state = .done
         let alert = AgentAlert.done(lastMessage: knownReset ? "Usage limit reset" : "Usage limit wait ended")
         return AgentTransition(from: from, to: state, alert: alert, notify: focused ? nil : alert)
+    }
+
+    /// Main-agent activity can release the limit even when OSC supplies ordinary state.
+    public mutating func resumeFromUsageLimit(on event: HookEvent) {
+        if usageLimitResets != nil, !event.isSubagent, ![.notification, .stopFailure, .unknown].contains(event.kind) {
+            clearUsageLimit()
+        }
     }
 
     private mutating func clearUsageLimit() {

@@ -1430,6 +1430,8 @@ func rewindChecks(_ r: Report, _ c: LmuxController, _ w: NSWindow, fx: URL) asyn
     r.check("the wrapped rewind instruction does not count as a menu entry",
             RewindMenu.read(narrowListRows) == .list(selected: "sixth one", row: 13, above: 3, below: 1)
                 && RewindMenu.selectedIndex(narrowListRows) == 5, "\(RewindMenu.read(narrowListRows))")
+    r.check("the selected rewind entry ignores earlier transcript instructions",
+            RewindMenu.selectedIndex(["Scroll back to the point before this output"] + narrowListRows) == 5)
     let confirmRows = [String(repeating: "▔", count: 40), "   Rewind", "",
                        "   Confirm you want to restore to the point before you sent this message:", "",
                        "   │ please WRITEFILE /private/tmp/x", "   │ y/note.txt", "   │ (4s ago)", "",
