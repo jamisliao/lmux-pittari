@@ -12,7 +12,7 @@ findings:
   - { id: F5, severity: CRITICAL, dimension: 3, scenario: "未回報進行中仍可辨認第二次核准", file: "App/Sources/LmuxUI/Agent.swift:947", fix: "讓第二個獨立核准請求發出 lmux wait 可觀察的狀態事件。", status: fixed }
   - { id: F6, severity: CRITICAL, dimension: 3, scenario: "", file: "App/Sources/LmuxUI/Agent.swift:957", fix: "讓具備資格的主回合 hook 解除用量限制等待，同時維持 OSC 對一般工作狀態的控制。", status: fixed }
   - { id: F7, severity: CRITICAL, dimension: 4, scenario: "", file: "App/Sources/LmuxUI/Agent.swift:959", fix: "Antigravity 的 hook 回報 fullyIdle 為 false 後，保留背景工作狀態直到收到對應的解除訊號。", status: fixed }
-  - { id: F8, severity: WARNING, dimension: 1B, scenario: "Antigravity 回報正在等待使用者", file: "App/Sources/lmux-apptest/NativeProgram.test.swift:18", fix: "使用實際 Antigravity CLI 的預設設定驗證核准等待與恢復。", status: open, reach: reachable }
+  - { id: F8, severity: WARNING, dimension: 1B, scenario: "Antigravity 回報正在等待使用者", file: "App/Sources/lmux-apptest/NativeProgram.test.swift:18", fix: "使用實際 Antigravity CLI 的預設設定驗證核准等待與恢復。", status: fixed, reach: reachable }
   - { id: F9, severity: WARNING, dimension: 1B, scenario: "hook 和回報描述同一次狀態轉換", file: "App/Sources/lmux-apptest/NativeProgram.test.swift:245", fix: "兩種 Stop 與 OSC 到達順序都驗證完成通知的識別碼、內容、已讀狀態、時間和桌面通知筆數。", status: fixed, reach: reachable }
   - { id: F10, severity: WARNING, dimension: 1B, scenario: "前一次核准的晚到 hook 不會改寫下一次等待", file: "App/Sources/lmux-apptest/NativeProgram.test.swift:218", fix: "補上前一筆核准 hook 在第二次等待開始後才首次送達的測試。", status: fixed, reach: reachable }
   - { id: F11, severity: WARNING, dimension: 1B, scenario: "未回報進行中仍可辨認第二次核准", file: "App/Sources/lmux-apptest/NativeProgram.test.swift:232", fix: "先送第二次相同的 blocked OSC，再送不同 request ID 的 hook，並驗證第二筆通知與 CLI wait。", status: fixed, reach: reachable }
@@ -79,3 +79,7 @@ findings:
 
 - **F20。** 獨立重跑 GPU 閒置測試通過 37/37，完成 55 輪取樣。八個背景 workspace 的 footprint 增加 9.4 MiB，沒有 swap chain、Metal command queue 或隱藏 frame 殘留。原上限維持每個 3 MiB，本次未重現先前的 27.3 MiB。
 - **F8。** 實際 Antigravity CLI 1.5.26 在獨立設定目錄送出 OSC 7501 查詢，收到支援回覆後回報 `blocked`，畫面顯示登入選單。工具核准與核准後恢復需已登入的測試帳號，維持開啟。
+
+## F8 重跑紀錄
+
+使用 Antigravity CLI 1.5.27、獨立設定目錄與本機 Gemini 模擬服務。CLI 以預設 OSC 設定協商及回報，lmux 在工具要求核准時顯示等待回應，接受單次核准後顯示進行中，收到指令結果後顯示完成。此測試不需登入。`App/scripts/apptest.sh --agy-native` 通過 6/6。

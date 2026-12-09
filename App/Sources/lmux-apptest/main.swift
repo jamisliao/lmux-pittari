@@ -110,6 +110,8 @@ final class Delegate: NSObject, NSApplicationDelegate {
                 code = await runCodex()
             } else if args.contains("--agy-restore") {
                 code = await runAgyRestore()
+            } else if args.contains("--agy-native") {
+                code = await runNativeAntigravity()
             } else if args.contains("--agy") {
                 code = await runAgy()
             } else if args.contains("--e2e-bench") {

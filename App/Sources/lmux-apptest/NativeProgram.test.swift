@@ -3,6 +3,98 @@ import LmuxHooks
 import LmuxTerminal
 @testable import LmuxUI
 
+// @feature: osc7501-agent-status.feature
+// @scenario: Antigravity 回報正在等待使用者
+@MainActor
+func runNativeAntigravity() async -> Int32 {
+    let r = Report()
+    r.section = "agy-native"
+    guard let executable = env["LMUX_AGY_E2E_BIN"], let cwd = env["LMUX_AGY_E2E_CWD"] else {
+        print("FAIL  [agy-native] run the live test with App/scripts/apptest.sh --agy-native")
+        return 1
+    }
+    let c = makeController()
+    let workspace = c.newWorkspace(cwd: cwd, program: ClaudeCommand.shellQuote(executable))
+    let pane = workspace.panes[0]
+    guard let terminal = pane.surface else {
+        r.check("the live Antigravity terminal launched", false)
+        return finish(r, c)
+    }
+    func onboardingChoice() -> String? {
+        let screen = rows(pane).map { $0.trimmingCharacters(in: .whitespaces) }
+        if screen.contains("> Yes, I trust this folder") { return "trust" }
+        if screen.contains(where: { $0.hasPrefix("> terminal ") && $0.contains("│") }),
+           screen.contains(where: { $0.contains("press Enter to continue") }) { return "theme" }
+        if screen.contains("Terms of Service & Data Use") {
+            if screen.contains("> [x] Yes, I agree to help improve Antigravity CLI by allowing") { return "opt out" }
+            if screen.contains(where: { $0.contains("[ ] Yes, I agree to help improve Antigravity CLI") }) {
+                let selected = screen.filter { $0.hasPrefix(">") }
+                    .map { $0.dropFirst().trimmingCharacters(in: .whitespaces) }
+                if screen.contains(where: { $0.range(of: #">\s*\[?Done\b"#, options: .regularExpression) != nil }) { return "done" }
+                if selected.contains(where: { $0.hasPrefix("[ ]") }) { return "previous" }
+                if selected.contains(where: { $0.hasPrefix("Previous") }) { return "next" }
+            }
+        }
+        return nil
+    }
+    var handled: Set<String> = []
+    for _ in 0..<6 {
+        let readyForInput = await waitFor(12) {
+            pane.programApp == "antigravity" && (pane.programReport == .idle
+                || onboardingChoice().map { !handled.contains($0) } == true)
+        }
+        guard readyForInput, pane.programReport != .idle, let choice = onboardingChoice() else { break }
+        // Confirm onboarding only in the empty workspace and disposable profile.
+        handled.insert(choice)
+        if choice == "previous" {
+            terminal.sendKey(keyCode: 0x7D, codepoint: 0)
+        } else if choice == "next" {
+            terminal.sendKey(keyCode: 0x7C, codepoint: 0)
+        } else {
+            terminal.sendKey(keyCode: 0x24, codepoint: 0x0D)
+        }
+    }
+    let ready = await waitFor(5) { pane.programApp == "antigravity" && pane.programReport == .idle }
+    let startup = ready ? "" : screenText(pane).lowercased()
+    let markers = ["signing in", "not signed in", "login method", "trust", "continue", "error"].filter { startup.contains($0) }
+    r.check("the CLI reports idle after OSC negotiation", ready,
+            "OSC report: \(String(describing: pane.programReport)), kind: \(pane.programKind ?? "-"), startup: \(markers), handled: \(handled.sorted())")
+    if !ready {
+        print(rows(pane).filter { !$0.isEmpty && !$0.contains("@") && !$0.contains("👤") }.joined(separator: "\n"))
+    }
+    let mockProvider = ready && screenText(pane).localizedCaseInsensitiveContains("Gemini API key")
+    r.check("the CLI uses the test's Gemini provider", mockProvider)
+    guard mockProvider else { return finish(r, c) }
+    terminal.sendText("Use the terminal tool to run exactly sleep 4. Do not run any other command.")
+    terminal.sendKey(keyCode: 0x24, codepoint: 0x0D)
+    let waiting = await waitFor(15) {
+        pane.programReport == .blocked && pane.programKind == "permission"
+            && pane.agent.state == .needsInput(.permission)
+    }
+    r.check("the actual approval prompt shows needs input through OSC", waiting,
+            "OSC report: \(String(describing: pane.programReport)), kind: \(pane.programKind ?? "-")")
+    guard waiting else { return finish(r, c) }
+    let safeToApprove = await waitFor(2) {
+        let screen = rows(pane).map { $0.trimmingCharacters(in: .whitespaces) }
+        return screen.contains("sleep 4") && screen.contains { row in
+            row.range(of: #"^>\s*1\.\s+Yes\b"#, options: .regularExpression) != nil
+                && !row.localizedCaseInsensitiveContains("always")
+        }
+    }
+    r.check("the dialog offers one-time approval for the test command", safeToApprove,
+            rows(pane).filter { row in ["sleep 4", "1.", "always", "reject", "deny"].contains { row.localizedCaseInsensitiveContains($0) } }
+                .joined(separator: " | "))
+    guard safeToApprove else { return finish(r, c) }
+    terminal.sendKey(keyCode: 0x24, codepoint: 0x0D)
+    r.check("one-time approval returns the pane to running through OSC", await waitFor(3) {
+        pane.programReport == .working && pane.agent.state == .running
+    })
+    r.check("the approved command returns its result and the turn finishes", await waitFor(10) {
+        pane.agent.state == .done && screenText(pane).contains("Approval test complete.")
+    })
+    return finish(r, c)
+}
+
 @MainActor
 func checkNativeReporters(_ c: LmuxController, _ r: Report, in directory: URL) async {
     r.section = "osc 7501: native reporters"
@@ -57,8 +149,6 @@ func checkNativeReporters(_ c: LmuxController, _ r: Report, in directory: URL) a
         hook.sessionID = "\(executable)-native-session"
         c.handleHook(hook)
         if agent == .agy {
-            // @feature: osc7501-agent-status.feature
-            // @scenario: Antigravity 回報正在等待使用者
             _ = fm.createFile(atPath: root.appendingPathComponent("blocked").path, contents: Data())
             r.check("Antigravity's OSC report shows the permission prompt",
                     await waitFor(3) { pane.agent.state == .needsInput(.permission) })

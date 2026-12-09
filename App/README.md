@@ -28,6 +28,7 @@ App/scripts/apptest.sh --quick   # main pass only (incl. preview checks); script
 App/scripts/apptest.sh --preview # Markdown/HTML/plain-text preview suite alone (preview-check, WKWebView checks, preview UI)
 App/scripts/apptest.sh --liquid-glass # Liquid Glass chrome, telemetry, workbench, and layout-restore checks
 App/scripts/apptest.sh --statusline   # Claude bridge, Agent HUD quota and mounted window checks
+App/scripts/apptest.sh --agy-native   # Antigravity OSC 7501 approval with the installed agy and a local Gemini mock
 App/scripts/apptest.sh --screenshots DIR   # + DIR/p1-*.png, DIR/p2-*.png, dark and light (offscreen render)
 App/scripts/apptest.sh --real-window [DIR] # CI ONLY (refuses unless GITHUB_ACTIONS=true): VISIBLE window driven by real
                                  #   CGEvents: window drag, traffic lights, titlebar buttons, divider/sidebar/window
