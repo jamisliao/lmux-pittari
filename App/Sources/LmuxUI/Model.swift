@@ -253,6 +253,7 @@ public final class Pane: Identifiable {
     @ObservationIgnored var programGroup: pid_t = 0
     /// The user typed while it waited for them: its next `blocked` is a new ask, not a repeat.
     @ObservationIgnored var programAnswered = false
+    @ObservationIgnored var nativeProgramTurn = NativeProgramTurn()
     /// Fires when the reporter's process exits (kqueue, no polling): a reporter that dies without
     /// `clear` doesn't leave the row running until the next title change.
     @ObservationIgnored var programExitWatch: DispatchSourceProcess?
@@ -848,6 +849,31 @@ public final class Workspace: Identifiable {
     }
 }
 
+/// Correlates one native OSC turn with its hook details and notification entries.
+struct NativeProgramTurn {
+    private static let permissionHistoryLimit = 64
+    var permissionID: String?
+    var permissionMessage: String?
+    var permissionNotification: UUID?
+    var previousPermissionIDs: [String] = []
+    var lastWaitEndedAt: Date?
+    var completionNotification: UUID?
+    var pendingCompletion: SurfaceView.ProgramStatus?
+    var stop: HookEvent?
+    var handoffRegistered = false
+
+    mutating func endWait(at time: Date) {
+        if let permissionID {
+            previousPermissionIDs.append(permissionID)
+            if previousPermissionIDs.count > Self.permissionHistoryLimit { previousPermissionIDs.removeFirst() }
+        }
+        permissionID = nil
+        permissionMessage = nil
+        permissionNotification = nil
+        lastWaitEndedAt = time
+    }
+}
+
 /// One entry of the bell's list: an agent alert (needs input, done, failed) or a CLI notify.
 public struct NotificationEntry: Identifiable, Equatable {
     public let id: UUID
@@ -855,7 +881,7 @@ public struct NotificationEntry: Identifiable, Equatable {
     public let workspaceID: String?
     /// The workspace's title when it was posted (the row shows the current one while it exists).
     public let title: String
-    public let message: String
+    public internal(set) var message: String
     public let kind: String
     public let date: Date
     public var read: Bool
@@ -984,6 +1010,12 @@ public final class AppModel {
     func recordNotification(_ e: NotificationEntry) {
         notifications.insert(e, at: 0)
         if notifications.count > Self.notificationCap { notifications.removeLast(notifications.count - Self.notificationCap) }
+    }
+
+    func updateNotification(_ id: UUID?, message: String) -> Bool {
+        guard let id, let index = notifications.firstIndex(where: { $0.id == id }) else { return false }
+        notifications[index].message = message
+        return true
     }
 
     /// The pane was seen (its unread count went to 0): its entries are read.

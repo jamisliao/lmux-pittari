@@ -1,8 +1,8 @@
 diff --git a/include/ghostty.h b/include/ghostty.h
-index 9a12b9c..e4b704f 100644
+index 9a12b9c..8b21c2d 100644
 --- a/include/ghostty.h
 +++ b/include/ghostty.h
-@@ -914,6 +914,31 @@ typedef struct {
+@@ -914,6 +914,33 @@ typedef struct {
    int8_t progress;
  } ghostty_action_progress_report_s;
  
@@ -29,12 +29,14 @@ index 9a12b9c..e4b704f 100644
 +  ghostty_action_program_status_kind_e kind;
 +  // The reporting program's name ("codex", up to 15 bytes), NUL-terminated; empty if none.
 +  char app[16];
++  // Foreground group observed at PTY read time, or zero when ambiguous.
++  uint64_t foreground_group;
 +} ghostty_action_program_status_s;
 +
  // apprt.action.CommandFinished.C
  typedef struct {
    // -1 if no exit code was reported, otherwise 0-255
-@@ -1016,6 +1041,7 @@ typedef enum {
+@@ -1016,6 +1043,7 @@ typedef enum {
    GHOSTTY_ACTION_COPY_TITLE_TO_CLIPBOARD,
    GHOSTTY_ACTION_MOVE_TAB_TO_NEW_WINDOW,
    GHOSTTY_ACTION_RESIZE_WINDOW,
@@ -42,7 +44,7 @@ index 9a12b9c..e4b704f 100644
  } ghostty_action_tag_e;
  
  typedef union {
-@@ -1054,6 +1080,7 @@ typedef union {
+@@ -1054,6 +1082,7 @@ typedef union {
    ghostty_action_close_tab_mode_e close_tab_mode;
    ghostty_surface_message_childexited_s child_exited;
    ghostty_action_progress_report_s progress_report;
@@ -50,7 +52,7 @@ index 9a12b9c..e4b704f 100644
    ghostty_action_command_finished_s command_finished;
    ghostty_action_start_search_s start_search;
    ghostty_action_search_total_s search_total;
-@@ -1151,6 +1178,8 @@ GHOSTTY_API void ghostty_config_load_default_files(ghostty_config_t);
+@@ -1151,6 +1180,8 @@ GHOSTTY_API void ghostty_config_load_default_files(ghostty_config_t);
  GHOSTTY_API void ghostty_config_load_recursive_files(ghostty_config_t);
  GHOSTTY_API void ghostty_config_finalize(ghostty_config_t);
  GHOSTTY_API bool ghostty_config_get(ghostty_config_t, void*, const char*, uintptr_t);
@@ -59,7 +61,7 @@ index 9a12b9c..e4b704f 100644
  GHOSTTY_API ghostty_input_trigger_s ghostty_config_trigger(ghostty_config_t,
                                                                const char*,
                                                                uintptr_t);
-@@ -1169,6 +1198,8 @@ GHOSTTY_API bool ghostty_app_key(ghostty_app_t, ghostty_input_key_s);
+@@ -1169,6 +1200,8 @@ GHOSTTY_API bool ghostty_app_key(ghostty_app_t, ghostty_input_key_s);
  GHOSTTY_API void ghostty_app_keyboard_changed(ghostty_app_t);
  GHOSTTY_API void ghostty_app_open_config(ghostty_app_t);
  GHOSTTY_API void ghostty_app_update_config(ghostty_app_t, ghostty_config_t);
@@ -68,7 +70,7 @@ index 9a12b9c..e4b704f 100644
  GHOSTTY_API bool ghostty_app_needs_confirm_quit(ghostty_app_t);
  GHOSTTY_API bool ghostty_app_has_global_keybinds(ghostty_app_t);
  GHOSTTY_API void ghostty_app_set_color_scheme(ghostty_app_t, ghostty_color_scheme_e);
-@@ -1189,6 +1220,8 @@ GHOSTTY_API void ghostty_surface_draw(ghostty_surface_t);
+@@ -1189,6 +1222,8 @@ GHOSTTY_API void ghostty_surface_draw(ghostty_surface_t);
  GHOSTTY_API void ghostty_surface_set_content_scale(ghostty_surface_t, double, double);
  GHOSTTY_API void ghostty_surface_set_focus(ghostty_surface_t, bool);
  GHOSTTY_API void ghostty_surface_set_occlusion(ghostty_surface_t, bool);
@@ -77,7 +79,7 @@ index 9a12b9c..e4b704f 100644
  GHOSTTY_API void ghostty_surface_set_size(ghostty_surface_t, uint32_t, uint32_t);
  GHOSTTY_API ghostty_surface_size_s ghostty_surface_size(ghostty_surface_t);
  GHOSTTY_API uint64_t ghostty_surface_foreground_pid(ghostty_surface_t);
-@@ -1204,6 +1237,8 @@ GHOSTTY_API bool ghostty_surface_key_is_binding(ghostty_surface_t,
+@@ -1204,6 +1239,8 @@ GHOSTTY_API bool ghostty_surface_key_is_binding(ghostty_surface_t,
  GHOSTTY_API void ghostty_surface_text(ghostty_surface_t, const char*, uintptr_t);
  GHOSTTY_API void ghostty_surface_paste_text(ghostty_surface_t, const char*, uintptr_t);
  GHOSTTY_API void ghostty_surface_preedit(ghostty_surface_t, const char*, uintptr_t);
@@ -145,7 +147,7 @@ index 369bb23..2bea978 100644
      try self.queueRender();
  }
 diff --git a/src/apprt/action.zig b/src/apprt/action.zig
-index 708898e..69776ac 100644
+index 708898e..56e48dc 100644
 --- a/src/apprt/action.zig
 +++ b/src/apprt/action.zig
 @@ -364,6 +364,9 @@ pub const Action = union(Key) {
@@ -166,7 +168,18 @@ index 708898e..69776ac 100644
  
          test "ghostty.h Action.Key" {
              try lib.checkGhosttyHEnum(Key, "GHOSTTY_ACTION_");
-@@ -1087,3 +1091,27 @@ pub const OpenConfig = enum(c_int) {
+@@ -477,8 +481,8 @@ pub const Action = union(Key) {
+         // At the time of writing, we don't promise ABI compatibility
+         // so we can change this but I want to be aware of it.
+         assert(@sizeOf(CValue) == switch (@sizeOf(usize)) {
+-            4 => 24,
+-            8 => 24,
++            4 => 32,
++            8 => 32,
+             else => unreachable,
+         });
+     }
+@@ -1087,3 +1091,34 @@ pub const OpenConfig = enum(c_int) {
  test {
      _ = compat_testing.refAllDeclsRecursive(@This());
  }
@@ -180,16 +193,23 @@ index 708898e..69776ac 100644
 +    state: State,
 +    kind: Kind = .none,
 +    app: [15]u8 = @splat(0),
++    foreground_group: u64 = 0,
 +
 +    // Sync with: ghostty_action_program_status_s
 +    pub const C = extern struct {
 +        state: State,
 +        kind: Kind,
 +        app: [16]u8,
++        foreground_group: u64,
 +    };
 +
 +    pub fn cval(self: ProgramStatus) C {
-+        var c: C = .{ .state = self.state, .kind = self.kind, .app = @splat(0) };
++        var c: C = .{
++            .state = self.state,
++            .kind = self.kind,
++            .app = @splat(0),
++            .foreground_group = self.foreground_group,
++        };
 +        @memcpy(c.app[0..self.app.len], &self.app);
 +        return c;
 +    }
@@ -308,6 +328,53 @@ index edc7d28..a0ffb4f 100644
      // If are building for a non-MacOS Darwin target (e.g., iOS), we need to
      // disable stack tracing for the time being. This is due to the fact that
      // Zig switched to using _dyld_get_image_header_containing_address and some
+diff --git a/src/pty.zig b/src/pty.zig
+index 82f0f85..f54648e 100644
+--- a/src/pty.zig
++++ b/src/pty.zig
+@@ -270,24 +270,7 @@ const PosixPty = struct {
+     /// is not available on a particular platform.
+     pub fn getProcessInfo(self: *PosixPty, comptime info: ProcessInfo) ?ProcessInfo.Type(info) {
+         return switch (info) {
+-            .foreground_pid => {
+-                switch (builtin.target.os.tag) {
+-                    .linux => {
+-                        const linux = std.os.linux;
+-                        var pgrp: i32 = undefined;
+-                        const rc = linux.tcgetpgrp(self.master, &pgrp);
+-                        switch (rc) {
+-                            0 => return @intCast(pgrp), // SUCCESS
+-                            else => return null, // Anything else
+-                        }
+-                    },
+-                    else => {
+-                        const rc = c.tcgetpgrp(self.master);
+-                        if (rc < 0) return null;
+-                        return @intCast(rc);
+-                    },
+-                }
+-            },
++            .foreground_pid => foregroundGroup(self.master),
+             .tty_name => {
+                 if (self.tty_name) |tty_name| return tty_name;
+
+@@ -320,6 +303,16 @@ const PosixPty = struct {
+             },
+         };
+     }
++    /// Foreground process group at the moment the PTY is sampled.
++    pub fn foregroundGroup(master: posix.fd_t) ?u64 {
++        if (comptime builtin.target.os.tag == .linux) {
++            var group: i32 = 0;
++            if (std.os.linux.tcgetpgrp(master, &group) != 0 or group <= 0) return null;
++            return @intCast(group);
++        }
++        const group = c.tcgetpgrp(master);
++        return if (group > 0) @intCast(group) else null;
++    }
+ };
+
+ /// Windows PTY creation and management.
 diff --git a/src/renderer/Metal.zig b/src/renderer/Metal.zig
 index 581b0ce..d87db9f 100644
 --- a/src/renderer/Metal.zig
@@ -770,11 +837,138 @@ index df70aa3..8fdb71a 100644
  
                  // If there isn't a cursor visual style requested then
                  // we don't render a cursor.
+diff --git a/src/termio/Exec.zig b/src/termio/Exec.zig
+index df57e0f..c5c803a 100644
+--- a/src/termio/Exec.zig
++++ b/src/termio/Exec.zig
+@@ -1375,6 +1375,7 @@ pub const ReadThread = struct {
+         /// The number of valid bytes in each buffer. Set at publish
+         /// time by the gather stage, read by the parse stage.
+         lens: [buffer_count]usize = @splat(0),
++        foreground_groups: [buffer_count]u64 = @splat(0),
+
+         /// Ring state: head is the next slot the gather stage fills,
+         /// tail is the next slot the parse stage consumes, count is
+@@ -1479,7 +1480,7 @@ pub const ReadThread = struct {
+         // order until the gather stage reports the stream is over and
+         // the ring is drained.
+         while (true) {
+-            const batch: []const u8 = batch: {
++            const batch: struct { bytes: []const u8, group: u64 } = batch: {
+                 pipeline.mutex.lockUncancelable(global.io());
+                 defer pipeline.mutex.unlock(global.io());
+                 while (pipeline.count == 0) {
+@@ -1487,12 +1488,15 @@ pub const ReadThread = struct {
+                     pipeline.batch_ready.waitUncancelable(global.io(), &pipeline.mutex);
+                 }
+                 const slot = pipeline.tail;
+-                break :batch pipeline.bufs[slot][0..pipeline.lens[slot]];
++                break :batch .{
++                    .bytes = pipeline.bufs[slot][0..pipeline.lens[slot]],
++                    .group = pipeline.foreground_groups[slot],
++                };
+             };
+
+             // The batch buffer is owned by this stage until we advance
+             // the tail below, so it is safe to read outside the lock.
+-            io.processOutput(batch);
++            io.processOutputFromForeground(batch.bytes, batch.group);
+
+             {
+                 pipeline.mutex.lockUncancelable(global.io());
+@@ -1548,6 +1552,8 @@ pub const ReadThread = struct {
+             .{ .fd = pipeline.idle_read_fd, .events = posix.POLL.IN, .revents = undefined },
+         };
+
++        var previous_group: u64 = 0;
++        var uncertain_group = false;
+         while (true) {
+             // Claim the next free buffer. This blocks only when the
+             // parse stage is a full ring behind, which is exactly when
+@@ -1562,6 +1568,9 @@ pub const ReadThread = struct {
+                 break :buf &pipeline.bufs[pipeline.head];
+             };
+
++            const group_before = if (comptime builtin.target.os.tag.isDarwin()) Pty.foregroundGroup(fd) orelse 0 else 0;
++            if (previous_group != 0 and group_before != previous_group) uncertain_group = true;
++            var queue_drained = false;
+             var total: usize = 0;
+             var bridge_start: ?std.Io.Timestamp = null;
+             var spins: usize = 0;
+@@ -1578,6 +1587,7 @@ pub const ReadThread = struct {
+                     buf[total..],
+                 ) catch |err| switch (err) {
+                     error.WouldBlock => {
++                        queue_drained = true;
+                         // Anything below the threshold is interactive.
+                         if (total < bridge_threshold) break :gather;
+
+@@ -1687,17 +1697,27 @@ pub const ReadThread = struct {
+                 // outer poll detect HUP.
+                 if (n == 0) break :gather;
+
++                queue_drained = false;
+                 total += n;
+
+                 // Each refill gap gets a fresh spin budget.
+                 spins = 0;
+             }
+
++            const group_after = if (comptime builtin.target.os.tag.isDarwin()) Pty.foregroundGroup(fd) orelse 0 else 0;
++            if (group_after == 0 or group_before != group_after) uncertain_group = true;
++            // A PTY does not tag bytes with their writer. Leave pending
++            // bytes unattributed after a foreground handoff until it drains.
++            const batch_group = if (uncertain_group) 0 else group_after;
++            if (queue_drained and group_before == group_after and group_after != 0) uncertain_group = false;
++            previous_group = group_after;
++
+             // Publish the batch (if any) to the parse stage and rotate
+             // to the next buffer.
+             if (total > 0) {
+                 pipeline.mutex.lockUncancelable(global.io());
+                 pipeline.lens[pipeline.head] = total;
++                pipeline.foreground_groups[pipeline.head] = batch_group;
+                 pipeline.head = (pipeline.head + 1) % buffer_count;
+                 pipeline.count += 1;
+                 pipeline.mutex.unlock(global.io());
+diff --git a/src/termio/Termio.zig b/src/termio/Termio.zig
+index 49bd6e0..faeb684 100644
+--- a/src/termio/Termio.zig
++++ b/src/termio/Termio.zig
+@@ -703,10 +703,19 @@ pub fn focusGained(self: *Termio, td: *ThreadData, focused: bool) !void {
+ /// call with pty data but it is also called by the read thread when using
+ /// an exec subprocess.
+ pub fn processOutput(self: *Termio, buf: []const u8) void {
++    self.processOutputFromForeground(buf, 0);
++}
++
++pub fn processOutputFromForeground(self: *Termio, buf: []const u8, group: u64) void {
+     // We are modifying terminal state from here on out and we need
+     // the lock to grab our read data.
+     self.renderer_state.mutex.lockUncancelable(global.io());
+     defer self.renderer_state.mutex.unlock(global.io());
++    const handler = &self.terminal_stream.handler;
++    // Never assign a control sequence left open by the preceding batch to
++    // a different group. Keep its attribution unknown until it terminates.
++    handler.program_status_group = if (self.terminal_stream.parser.state != .ground and
++        handler.program_status_group != group) 0 else group;
+     self.processOutputLocked(buf);
+ }
+
 diff --git a/src/termio/stream_handler.zig b/src/termio/stream_handler.zig
-index 7fbd442..03086d2 100644
+index 7fbd442..daa8fbd 100644
 --- a/src/termio/stream_handler.zig
 +++ b/src/termio/stream_handler.zig
-@@ -389,8 +389,8 @@ pub const StreamHandler = struct {
+@@ -62,6 +62,8 @@ pub const StreamHandler = struct {
+     //---------------------------------------------------------------
+     // Internal state
+
++    program_status_group: u64 = 0,
++
+     /// The APC command handler maintains the APC state. APC is like
+     /// CSI or OSC, but it is a private escape sequence that is used
+     /// to send commands to the terminal emulator. This is used by
+@@ -389,8 +391,8 @@ pub const StreamHandler = struct {
              .title_pop,
              .kitty_dnd,
              .osc_unknown,
@@ -784,7 +978,7 @@ index 7fbd442..03086d2 100644
          }
      }
  
-@@ -1956,6 +1956,30 @@ pub const StreamHandler = struct {
+@@ -1956,6 +1958,33 @@ pub const StreamHandler = struct {
      fn progressReport(self: *StreamHandler, report: terminal.osc.Command.ProgressReport) void {
          self.surfaceMessageWriter(.{ .progress_report = report });
      }
@@ -804,7 +998,10 @@ index 7fbd442..03086d2 100644
 +            },
 +        };
 +        const S = apprt.action.ProgramStatus;
-+        var v: S = .{ .state = std.meta.stringToEnum(S.State, @tagName(report.state)) orelse return };
++        var v: S = .{
++            .state = std.meta.stringToEnum(S.State, @tagName(report.state)) orelse return,
++            .foreground_group = self.program_status_group,
++        };
 +        if (report.readOption(.kind)) |k| v.kind = std.meta.stringToEnum(S.Kind, @tagName(k)) orelse .none;
 +        if (report.readOption(.app)) |a| {
 +            const n = @min(a.len, v.app.len);

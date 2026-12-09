@@ -77,6 +77,7 @@ func runAgents() async -> Int32 {
     r.check("BEL and ST each receive one support reply before primary DA", queried && replies == "ok\nok", replies)
     r.check("capability replies are confined to the requesting PTY", sinks.text(op.id) == unrelated)
     c.closeWorkspace(queryWorkspace)
+    await checkNativeReporters(c, r, in: dir)
     r.section = "osc 7501: any agent"
     let n0 = c.notifier.postedCount
     // The harness's pane runs `cat` in the foreground: what a `cat`-ed file could say.

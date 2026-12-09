@@ -201,7 +201,9 @@ public final class GhosttyRuntime {
             default: kind = nil
             }
             let app = withUnsafeBytes(of: v.app) { String(decoding: $0.prefix { $0 != 0 }, as: UTF8.self) }
-            let status = SurfaceView.ProgramStatus(state: state, kind: kind, app: app, at: Date())
+            let status = SurfaceView.ProgramStatus(
+                state: state, kind: kind, app: app, foregroundGroup: pid_t(truncatingIfNeeded: v.foreground_group)
+            )
             DispatchQueue.main.async { view.onProgramStatus?(status) }
             return true
 

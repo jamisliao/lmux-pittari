@@ -118,6 +118,8 @@ final class Delegate: NSObject, NSApplicationDelegate {
                 code = await runE2EHover()
             } else if args.contains("--e2e-running") {
                 code = await runE2ERunning()
+            } else if args.contains("--e2e-working-indicator") || args.contains("--e2e-native-working-indicator") {
+                code = await runE2ERunning(workingIndicator: args.contains("--e2e-native-working-indicator"))
             } else if args.contains("--command-dock-transport") {
                 code = await runCommandDockTransportE2E()
             } else if args.contains("--command-dock") {

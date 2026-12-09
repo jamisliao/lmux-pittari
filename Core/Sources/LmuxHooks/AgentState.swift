@@ -349,6 +349,7 @@ public struct PaneAgent: Sendable, Equatable {
             toolStream.finalizeRunning(as: .succeeded)
             blockingAgent = nil
             activeSubagents.removeAll()
+            awaitingBackgroundSubagents = false
             subagentActivity.finishRunning()
             if state != .done {
                 state = .done
