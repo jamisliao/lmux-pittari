@@ -771,7 +771,7 @@ index df70aa3..8fdb71a 100644
                  // If there isn't a cursor visual style requested then
                  // we don't render a cursor.
 diff --git a/src/termio/stream_handler.zig b/src/termio/stream_handler.zig
-index 7fbd442..f605534 100644
+index 7fbd442..03086d2 100644
 --- a/src/termio/stream_handler.zig
 +++ b/src/termio/stream_handler.zig
 @@ -389,8 +389,8 @@ pub const StreamHandler = struct {
@@ -784,17 +784,24 @@ index 7fbd442..f605534 100644
          }
      }
  
-@@ -1956,6 +1956,23 @@ pub const StreamHandler = struct {
+@@ -1956,6 +1956,30 @@ pub const StreamHandler = struct {
      fn progressReport(self: *StreamHandler, report: terminal.osc.Command.ProgressReport) void {
          self.surfaceMessageWriter(.{ .progress_report = report });
      }
 +
-+    /// lmux: pass a program status report (OSC 7501) on to the apprt. Queries
-+    /// get no reply (programs may report anyway, as Codex does).
++    /// lmux: forward OSC 7501 reports to the apprt and answer capability
++    /// queries on this PTY, in order with other terminal replies.
 +    fn programStatus(self: *StreamHandler, cmd: terminal.osc.Command.ProgramStatus) void {
 +        const report = switch (cmd) {
 +            .report => |r| r,
-+            .query => return,
++            .query => |terminator| {
++                const reply = "\x1b]7501;" ++ terminal.osc.program_status.query_reply;
++                self.messageWriter(.{ .write_stable = switch (terminator) {
++                    .st => reply ++ "\x1b\\",
++                    .bel => reply ++ "\x07",
++                } });
++                return;
++            },
 +        };
 +        const S = apprt.action.ProgramStatus;
 +        var v: S = .{ .state = std.meta.stringToEnum(S.State, @tagName(report.state)) orelse return };

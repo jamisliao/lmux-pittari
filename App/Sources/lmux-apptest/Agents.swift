@@ -43,6 +43,41 @@ func runAgents() async -> Int32 {
     let other = c.newWorkspace(select: false)
     let op = other.panes[0]
     _ = await sinks.waitReady(op.id)
+
+    // @feature: osc7501-agent-status.feature
+    // @scenario: 終端機回覆能力查詢
+    r.section = "osc 7501: capability query"
+    let queryResult = dir.appendingPathComponent("query-result")
+    let queryProbe = script("query-probe", #"""
+    exec /usr/bin/python3 - "\#(queryResult.path)" <<'PY'
+    import os, pathlib, select, sys, time, tty
+
+    terminal = os.open("/dev/tty", os.O_RDWR)
+    tty.setraw(terminal)
+    reply = b"\x1b]7501;?:states=idle,working,done,blocked,error:kinds=permission,question,auth"
+    results = []
+    for ending in (b"\x07", b"\x1b\\"):
+        os.write(terminal, b"\x1b]7501;?" + ending)
+        os.write(terminal, b"\x1b[c")
+        answer = b""
+        deadline = time.monotonic() + 1
+        while (remaining := deadline - time.monotonic()) > 0:
+            if select.select([terminal], [], [], remaining)[0]:
+                answer += os.read(terminal, 4096)
+        expected = reply + ending
+        results.append("ok" if answer.startswith(expected + b"\x1b[?") and
+                       answer.count(b"\x1b]7501;") == 1 else answer.hex() or "missing")
+    pathlib.Path(sys.argv[1]).write_text("\n".join(results))
+    PY
+    """#)
+    let unrelated = sinks.text(op.id)
+    let queryWorkspace = c.newWorkspace(select: false, program: queryProbe.path)
+    let queried = await waitFor(6) { fm.fileExists(atPath: queryResult.path) }
+    let replies = (try? String(contentsOf: queryResult, encoding: .utf8)) ?? "probe did not finish"
+    r.check("BEL and ST each receive one support reply before primary DA", queried && replies == "ok\nok", replies)
+    r.check("capability replies are confined to the requesting PTY", sinks.text(op.id) == unrelated)
+    c.closeWorkspace(queryWorkspace)
+    r.section = "osc 7501: any agent"
     let n0 = c.notifier.postedCount
     // The harness's pane runs `cat` in the foreground: what a `cat`-ed file could say.
     c.programStatus(op, report(.blocked, "question"))

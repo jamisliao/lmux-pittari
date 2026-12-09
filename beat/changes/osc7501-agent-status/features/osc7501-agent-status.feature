@@ -9,6 +9,7 @@
   這樣 我能及時知道哪一個 tab 正在執行或需要我回應
 
   @e2e @happy-path
+  # @covered-by: App/Sources/lmux-apptest/Agents.swift
   場景: 終端機回覆能力查詢
     假設 程式在一個 **終端機 tab** 執行
     當 該程式送出 **OSC 7501 能力查詢**
