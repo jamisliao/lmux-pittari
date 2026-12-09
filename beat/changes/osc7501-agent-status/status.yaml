@@ -1,6 +1,6 @@
 name: osc7501-agent-status
 created: 2026-12-09
-phase: implement
+phase: verify
 preset: full
 pipeline:
   proposal: { status: done }
