@@ -254,6 +254,9 @@ public final class Pane: Identifiable {
     /// The user typed while it waited for them: its next `blocked` is a new ask, not a repeat.
     @ObservationIgnored var programAnswered = false
     @ObservationIgnored var nativeProgramTurn = NativeProgramTurn()
+    @ObservationIgnored var nativeInvalidatedAtNanos: UInt64?
+    @ObservationIgnored var nativeReporterShell: NativeReporterShell?
+    @ObservationIgnored var nativeHookGroup: pid_t?
     /// Fires when the reporter's process exits (kqueue, no polling): a reporter that dies without
     /// `clear` doesn't leave the row running until the next title change.
     @ObservationIgnored var programExitWatch: DispatchSourceProcess?
@@ -857,7 +860,10 @@ public final class Workspace: Identifiable {
 /// Correlates one native OSC turn with its hook details and notification entries.
 struct NativeProgramTurn {
     private static let permissionHistoryLimit = 64
+    let id = UUID()
     var startedAt: Date?
+    var previousTurnEndedAt: Date?
+    var observedStart = false
     var expectsStop = false
     var permissionID: String?
     var permissionMessage: String?
@@ -872,6 +878,7 @@ struct NativeProgramTurn {
     var completionNotificationDeferred = false
     var antigravityBackground = false
     var stop: HookEvent?
+    var stopObservedAt: Date?
     var handoffRegistered = false
 
     mutating func endWait(at time: Date) {
@@ -884,6 +891,13 @@ struct NativeProgramTurn {
         permissionNotification = nil
         lastWaitEndedAt = time
     }
+}
+
+struct NativeReporterShell: Equatable {
+    let pid: pid_t
+    let group: pid_t
+    let startedSeconds: UInt64
+    let startedMicroseconds: UInt64
 }
 
 /// One entry of the bell's list: an agent alert (needs input, done, failed) or a CLI notify.

@@ -103,7 +103,8 @@ extension LmuxController {
     private func usageLimitPassed(_ p: Pane) {
         let focused = isPaneFocused(p)
         var a = p.agent
-        let t = a.usageLimitPassed(focused: focused, knownReset: p.usageLimitKnownReset)
+        let t = a.usageLimitPassed(focused: focused, knownReset: p.usageLimitKnownReset,
+                                   reportCompletion: p.nativeProgramTurn.pendingCompletion == nil)
         p.usageLimitDeadline = nil
         guard a != p.agent else { return }
         p.agent = a

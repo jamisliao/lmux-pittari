@@ -202,13 +202,27 @@ private func checkNativeReporterExit(_ c: LmuxController, _ r: Report, in root: 
         report("blocked")
         wait("report-done")
         report("done")
+    if instance == "second":
+        wait("report-second-done")
+        report("done")
     wait("leave-" + instance)
     if instance == "first":
         os.write(pty, b"\x1b]7501;state=done:app=claude-code")
     termios.tcsetattr(pty, termios.TCSANOW, previous)
     """#.write(to: cli, atomically: true, encoding: .utf8)
     chmod(cli.path, 0o755)
-    try! "#!/bin/bash\nset -m\n'\(cli.path)' first\nread -rs x\n'\(cli.path)' second\nread -rs x\n".write(
+    try! """
+    #!/bin/bash
+    set -m
+    '\(cli.path)' first
+    read -rs x
+    '\(cli.path)' second
+    read -rs x
+    '\(cli.path)' third
+    read -rs x
+    /bin/bash -c 'while [[ ! -e "$1" ]]; do /bin/sleep 0.05; done' bash '\(root.path)/leave-nested-shell'
+    read -rs x
+    """.write(
         to: launcher, atomically: true, encoding: .utf8
     )
     chmod(launcher.path, 0o755)
@@ -264,6 +278,11 @@ private func checkNativeReporterExit(_ c: LmuxController, _ r: Report, in root: 
     r.check("the shell took the foreground when the reporter exited", firstExited)
 
     // @scenario: agent 在退出前送出的結尾回報仍可完成回合
+    c.programMayBeGone(pane)
+    var end = HookEvent(paneID: pane.id, name: "SessionEnd")
+    end.sessionID = session.sessionID
+    end.claudePGID = originalGroup
+    c.handleHook(end)
     receive(pending)
     receive(pending)
     c.checkClaudeStillRunning(pane)
@@ -282,15 +301,45 @@ private func checkNativeReporterExit(_ c: LmuxController, _ r: Report, in root: 
     r.check("a real OSC split between two foreground jobs stays unattributed",
             crossingBoundary?.foregroundGroup == 0 && pane.agent.state == .running && completions() == before)
 
+    let secondGroup = pane.foregroundPID
+    session.source = "startup"
+    session.sessionID = "exit-native-second"
+    session.claudePID = secondGroup
+    session.claudePGID = secondGroup
+    c.handleHook(session)
+    var secondPrompt = HookEvent(paneID: pane.id, name: "UserPromptSubmit")
+    secondPrompt.sessionID = session.sessionID
+    secondPrompt.claudePGID = secondGroup
+    c.handleHook(secondPrompt)
+    touch("report-second-done")
+    let secondCaptured = await waitFor(2) { crossingBoundary?.foregroundGroup == secondGroup }
+    r.check("an attributed result awaiting Stop stays pending before exit",
+            secondCaptured && pane.agent.state == .running && completions() == before)
     touch("leave-second")
+    r.check("an accepted pending completion publishes once after exit",
+            await waitFor(3) { pane.agent.state == .done && completions() == before + 1 })
+    surface.sendText("next\n")
+    let thirdStarted = await waitFor(5) { pane.agent.state == .running && pane.foregroundPID != secondGroup }
+    let thirdGroup = pane.foregroundPID
+    let staleThird = SurfaceView.ProgramStatus(state: .done, app: "claude-code", foregroundGroup: thirdGroup)
+    touch("leave-third")
+    let thirdExited = await waitFor(5) { pane.agent.state == .idle }
 
     // @scenario: agent 離開後清除進行中的狀態
     r.check("exiting without done clears running without producing a completion",
-            await waitFor(5) { pane.agent.state == .idle } && completions() == before)
+            thirdStarted && thirdExited && completions() == before + 1)
 
     // @scenario: 其他程式無法借用 agent 身分回報
     receive(.init(state: .working, app: "claude-code", foregroundGroup: pane.foregroundPID))
     r.check("the shell cannot report as the departed agent", pane.agent.state == .idle && pane.programApp == nil)
+
+    let outerShell = pane.foregroundPID
+    surface.sendText("child-shell\n")
+    let nestedShell = await waitFor(5) { pane.foregroundPID > 0 && pane.foregroundPID != outerShell }
+    receive(staleThird)
+    r.check("a new Bash job is not the shell eligible for a departed reporter's result",
+            nestedShell && pane.agent.state == .idle && completions() == before + 1)
+    touch("leave-nested-shell")
 
     let jobControl = root.appendingPathComponent("job-control")
     try! """
@@ -338,6 +387,25 @@ private func checkNativeReporterExit(_ c: LmuxController, _ r: Report, in root: 
     c.handleHook(lateEnd)
     r.check("the old SessionEnd cannot unbind a same-name foreground successor",
             successor && suspended.programApp == "claude-code" && suspended.agent.state == .running)
+
+    let successorGroup = suspended.foregroundPID
+    var successorSession = HookEvent(paneID: suspended.id, name: "SessionStart")
+    successorSession.sessionID = "explicitly-cleared"
+    successorSession.claudePGID = successorGroup
+    c.handleHook(successorSession)
+    c.programStatus(suspended, .init(state: .clear, app: "claude-code", foregroundGroup: successorGroup))
+    touch("leave-successor")
+    let successorExited = await waitFor(5) { suspended.foregroundPID > 0 && suspended.foregroundPID != successorGroup }
+    try? fm.removeItem(at: root.appendingPathComponent("leave-successor"))
+    suspended.surface?.sendText("successor\n")
+    let thirdOwnsForeground = await waitFor(5) {
+        suspended.programApp == "claude-code" && suspended.programGroup != successorGroup && suspended.agent.state == .running
+    }
+    lateEnd.sessionID = successorSession.sessionID
+    lateEnd.claudePGID = successorGroup
+    c.handleHook(lateEnd)
+    r.check("clear retains enough ownership history to reject the old SessionEnd",
+            successorExited && thirdOwnsForeground && suspended.programApp == "claude-code" && suspended.agent.state == .running)
 }
 
 @MainActor
@@ -377,8 +445,26 @@ private func checkNativeLifecycle(_ c: LmuxController, _ r: Report, _ pane: Pane
     r.check("Clear Status detaches the native reporter", pane.programApp == nil)
     hook("Stop") { $0.sentAtNanos = beforeClear }
     r.check("a Stop sent before Clear Status does not restore a cleared result", pane.agent.state == .idle)
+    hook("PreCompact") { $0.sentAtNanos = beforeClear }
+    r.check("an earlier compaction cannot reopen a manually cleared pane", pane.agent.state == .idle)
     report(.working)
     r.check("Clear Status accepts a fresh identical working report", pane.agent.state == .running)
+    let beforeOSCClear = clock_gettime_nsec_np(CLOCK_REALTIME)
+    let beforeClearedNotice = count("done")
+    report(.clear)
+    hook("Stop") { $0.sentAtNanos = beforeOSCClear }
+    r.check("OSC clear blocks a late Stop from falling back to hook completion",
+            pane.agent.state == .idle && count("done") == beforeClearedNotice)
+    hook("UserPromptSubmit")
+    report(.working)
+    report(.done)
+    let beforeSessionClear = clock_gettime_nsec_np(CLOCK_REALTIME)
+    let hadPendingCompletion = pane.nativeProgramTurn.pendingCompletion != nil
+    hook("SessionStart") { $0.source = "clear" }
+    hook("Stop") { $0.sentAtNanos = beforeSessionClear }
+    r.check("clearing a session invalidates its accepted but unpublished completion",
+            hadPendingCompletion && pane.nativeProgramTurn.pendingCompletion == nil && count("done") == beforeClearedNotice)
+    report(.working)
 
     hook("UserPromptSubmit")
     let oldTime = clock_gettime_nsec_np(CLOCK_REALTIME)
@@ -418,6 +504,39 @@ private func checkNativeLifecycle(_ c: LmuxController, _ r: Report, _ pane: Pane
     hook("PreToolUse") { $0.toolName = "Read" }
     r.check("a tool hook releases completion held by the usage wait",
             pane.agent.usageLimitResets == nil && pane.agent.state == .done)
+
+    hook("UserPromptSubmit")
+    report(.working)
+    let beforeLateLimit = count("done")
+    let limitSentAt = clock_gettime_nsec_np(CLOCK_REALTIME)
+    report(.done)
+    hook("StopFailure") {
+        $0.sentAtNanos = limitSentAt
+        $0.errorType = "rate_limit"
+        $0.lastAssistantMessage = "You've hit your limit · resets 6pm (Asia/Taipei)"
+    }
+    hook("Notification") { $0.notificationType = "quota_auto_resume_stale" }
+    r.check("a quota hook received after OSC done keeps the previously accepted result",
+            await waitFor(5) { pane.agent.state == .done && count("done") == beforeLateLimit + 1 })
+
+    hook("Stop")
+    report(.done)
+    await sleepMs(20)
+    let promptSentAt = clock_gettime_nsec_np(CLOCK_REALTIME)
+    await sleepMs(20)
+    report(.working)
+    let provisionalTurn = pane.nativeProgramTurn.id
+    let beforeLatePrompt = count("done")
+    report(.done)
+    hook("UserPromptSubmit") {
+        $0.sentAtNanos = promptSentAt
+        $0.claudePGID = pane.foregroundPID
+    }
+    r.check("a matching start hook promotes the existing provisional turn",
+            pane.nativeProgramTurn.expectsStop && pane.nativeProgramTurn.id == provisionalTurn,
+            "state=\(pane.agent.state), observed=\(pane.nativeProgramTurn.observedStart), session=\(pane.claudeSessionID != nil), group=\(pane.programGroup) foreground=\(pane.foregroundPID)")
+    r.check("the earlier same-turn prompt confirms an OSC-started turn without Stop",
+            await waitFor(5) { pane.agent.state == .done && count("done") == beforeLatePrompt + 1 })
 
     c.clearStatus(pane)
     report(.idle)

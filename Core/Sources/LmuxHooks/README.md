@@ -43,3 +43,5 @@ The bridge preserves the configured status line command's stdin and output while
 ## Usage limits and terminal status
 
 `PaneAgent.resumeFromUsageLimit(on:)` lets the App apply the main-agent hook rules for ending a usage-limit wait while OSC controls ordinary pane state. It clears the limit without changing the visible agent state or emitting a notification.
+
+When an OSC completion is waiting, the App preserves the background pause while handling a recoverable rate-limit failure. The usage-limit deadline can also clear the limit without announcing completion, leaving the App to publish the accepted result once its other conditions are met.

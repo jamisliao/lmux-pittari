@@ -125,7 +125,7 @@ public struct PaneAgent: Sendable, Equatable {
     }
 
     @discardableResult
-    public mutating func handle(_ e: HookEvent, focused: Bool) -> AgentTransition {
+    public mutating func handle(_ e: HookEvent, focused: Bool, preserveBackgroundOnRateLimit: Bool = false) -> AgentTransition {
         recordToolEvent(e)
         let from = state
         var alert: AgentAlert?
@@ -282,10 +282,13 @@ public struct PaneAgent: Sendable, Equatable {
             }
         case .stopFailure:
             guard !e.isSubagent else { break }
-            activeSubagents.removeAll()
-            awaitingBackgroundSubagents = false
+            let resets = Self.usageLimitResetTime(error: e.errorType, message: e.lastAssistantMessage)
+            if resets == nil || !preserveBackgroundOnRateLimit {
+                activeSubagents.removeAll()
+                awaitingBackgroundSubagents = false
+            }
             blockingAgent = nil
-            if let resets = Self.usageLimitResetTime(error: e.errorType, message: e.lastAssistantMessage) {
+            if let resets {
                 usageLimitResets = resets
                 usageLimitZone = Self.usageLimitZoneName(message: e.lastAssistantMessage)
                 state = .running
@@ -423,10 +426,11 @@ public struct PaneAgent: Sendable, Equatable {
     /// said it won't: the user's turn, as with `quota_auto_resume_stale`. A no-op unless waiting.
     /// `knownReset` false: the reset time couldn't be read, so the alert claims no reset.
     @discardableResult
-    public mutating func usageLimitPassed(focused: Bool, knownReset: Bool = true) -> AgentTransition {
+    public mutating func usageLimitPassed(focused: Bool, knownReset: Bool = true, reportCompletion: Bool = true) -> AgentTransition {
         let from = state
         guard usageLimitResets != nil else { return AgentTransition(from: from, to: state, alert: nil, notify: nil) }
         clearUsageLimit()
+        guard reportCompletion else { return AgentTransition(from: from, to: state, alert: nil, notify: nil) }
         blockingAgent = nil
         state = .done
         let alert = AgentAlert.done(lastMessage: knownReset ? "Usage limit reset" : "Usage limit wait ended")

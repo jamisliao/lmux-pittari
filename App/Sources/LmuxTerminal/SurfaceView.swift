@@ -81,13 +81,17 @@ open class SurfaceView: NSView, NSTextInputClient {
         public var app: String
         /// When it came (on libghostty's thread, before the hop to the main queue).
         public var at: Date
+        /// Realtime when the native callback observed this report.
+        public var observedAtNanos: UInt64?
         /// Foreground process group observed when Ghostty read the PTY. Zero means it was ambiguous.
         public var foregroundGroup: pid_t?
-        public init(state: State, kind: String? = nil, app: String, at: Date = Date(), foregroundGroup: pid_t? = nil) {
+        public init(state: State, kind: String? = nil, app: String, at: Date = Date(), foregroundGroup: pid_t? = nil,
+                    observedAtNanos: UInt64? = nil) {
             self.state = state
             self.kind = kind
             self.app = app
             self.at = at
+            self.observedAtNanos = observedAtNanos
             self.foregroundGroup = foregroundGroup
         }
     }
