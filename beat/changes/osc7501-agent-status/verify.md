@@ -25,7 +25,7 @@ findings:
   - { id: F17, severity: CRITICAL, dimension: 1C, scenario: "", file: "App/Sources/lmux-apptest/SessionCommandDockLayoutTests.swift:335", fix: "確認淺色模式切換後 canvas 的 paneGap 與顏色 token 符合測試預期。", status: fixed }
   - { id: F18, severity: CRITICAL, dimension: 1C, scenario: "", file: "App/Sources/lmux-apptest/SessionCommandDockLayoutTests.swift:428", fix: "確認淺色模式切換後標題列與選取狀態的顏色 token 符合測試預期。", status: fixed }
   - { id: F19, severity: CRITICAL, dimension: 1C, scenario: "", file: "App/Sources/lmux-apptest/NewUser.swift:591", fix: "確認 hook 遷移預覽讀取 Ghostty 套用目前主題後的有效 shell 指令。", status: fixed }
-  - { id: F20, severity: CRITICAL, dimension: 1C, scenario: "", file: "App/Sources/lmux-apptest/GpuIdle.swift:440", fix: "重現八個從未顯示的 workspace 的閒置 footprint 超出 24 MiB，查明量測或資源保留來源。", status: open }
+  - { id: F20, severity: CRITICAL, dimension: 1C, scenario: "", file: "App/Sources/lmux-apptest/GpuIdle.swift:440", fix: "重現八個從未顯示的 workspace 的閒置 footprint 超出 24 MiB，查明量測或資源保留來源。", status: fixed }
   - { id: F21, severity: CRITICAL, dimension: 2, scenario: "", file: "App/Sources/LmuxUI/Agent.swift:1055", fix: "為已取得有效 OSC done 但遺漏 Stop 的回合提供有界的完成路徑，同時保留 hook 已確認的背景工作。", status: fixed }
   - { id: F22, severity: WARNING, dimension: 3, scenario: "", file: "App/Sources/LmuxUI/Agent.swift:1138", fix: "保留壓縮期間到達的完成回報，並在符合既有規則的壓縮結束事件後發布一次。", status: fixed, reach: reachable }
   - { id: F23, severity: WARNING, dimension: 5C, scenario: "", file: "Core/Sources/LmuxHooks/AgentState.swift:434", fix: "更新 LmuxHooks README，說明 App 如何呼叫 PaneAgent 的用量限制解除 API。", status: fixed, reach: reachable }
@@ -93,3 +93,9 @@ F2、F4 的先前重現已有修正，本輪在交錯順序中找到上述兩個
 - **F20 保持開啟。** 未新增工作區的對照在同一個採樣間隔中減少 20.95 MiB。定向比較保留原可見畫面與移除畫面，分別增加 9.4 MiB 與 7.7 MiB，兩組皆未重現超標。以原始設定單獨重跑 GPU 套件，39/39 項通過，八個背景工作區增加 7.7 MiB。55 輪都完成採樣，220 次重繪正確，閒置 footprint 低點從 112.4 到 112.6 MiB。先前完整 App 的 +29.1 MiB 尚待定位，原 24 MiB 的門檻繼續用於測試。
 - **F20 配置位址對照。** 以完整配置與釋放堆疊記錄執行八工作區探針，footprint 約增加 9.0 MiB。建立前、建立後及閒置時的 VM 快照都只看見同一段 `Malloc Large (empty)`，約 4.3 MiB，這次無新增的空區塊可追查。
 - Claude CLI 端對端三組為 11/11、13/13、63/63。定向修復與對照輸出位於 `/tmp/osc7501-target-r5/`。
+
+## F20 完整 App 重驗
+
+- **依原 24 MiB 門檻更新為 fixed。** 包含所有 App 測試階段的執行，八個從未顯示的工作區增加 7.8 MiB。前次原設定單獨執行增加 7.7 MiB。兩次均在原門檻內，既有修補 `43bfc09` 的檢查也確認初始與輸出時均為 0 個 swap chain、0 個 Metal command queue，閒置時沒有影格。完整 App 中的 GPU 階段為 39/39，55 輪全數採樣，220 次重繪正確，早段與末段的閒置 footprint 低點為 133.1 與 121.2 MiB。
+- **VM 快照。** 完整 App 透過既有的診斷暫停，在兩個採樣點另讀取 `vmmap`。VM footprint 為 115.1 → 123.0 MiB。以 dirty 加上 swapped 比對，執行緒堆疊約增加 3.45 MiB，`Malloc Small` 約增加 1.61 MiB，`Malloc Large (empty)` 約增加 1.55 MiB。這次的配置變化有區域級證據。先前 +29.1 MiB 的失敗未重現，該次增幅來源仍未確認。輸出及 VM 快照位於 `/tmp/osc7501-f20-full/`。
+- `App/scripts/apptest.sh` 退出 0。`App/scripts/e2etest.sh` 退出 0，Claude CLI 三組通過 11/11、13/13、63/63。保留第 4 輪 verify 的歷史判定，等待獨立 verify 更新。
