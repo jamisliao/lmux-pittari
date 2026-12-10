@@ -277,8 +277,9 @@ App/scripts/readme.sh hero       # site hero video (2000 px, H.264 CRF 21 / VP9 
 - Headless only: `LMUX_WINDOW_SIZE=1728x1080` (window size in points, default 1280x800) and
   `LMUX_HEADLESS_BACKGROUND=1` (the window counts as not key, like lmux behind another app: no pane is
   focused, so no cursor blinks and idle panes release their GPU memory), for memory budgets.
-- GPU memory: an unfocused pane that hasn't drawn for 3 s releases its render resources and Metal command
-  queue (`scripts/ghostty.patch`); once every pane is idle, Metal frees its per-process driver memory
+- GPU memory: background workspaces and restored terminals start their PTYs immediately and defer Metal
+  rendering until first shown. An unfocused pane that hasn't drawn for 3 s releases its render resources
+  and Metal command queue (`scripts/ghostty.patch`); once every pane is idle, Metal frees its per-process driver memory
   (~115 MB on Apple silicon). A pane only has focus while the window is key (as in Ghostty), so in the
   background everything goes idle; the focused pane keeps its resources, the others rebuild in ~3 ms.
   `bundle.sh` checks the shipped TTF fonts register with CoreText (`App/scripts/check-fonts.swift`).

@@ -166,10 +166,10 @@ private enum CloseProbe: String {
 }
 
 @MainActor
-private func pauseForMemorySnapshot(in directory: String, round: Int) async {
+private func pauseForMemorySnapshot(in directory: String, stage: String) async {
     let base = URL(fileURLWithPath: directory)
-    let marker = base.appendingPathComponent("round-\(round).pid")
-    let acknowledged = base.appendingPathComponent("round-\(round).done")
+    let marker = base.appendingPathComponent("\(stage).pid")
+    let acknowledged = base.appendingPathComponent("\(stage).done")
     try? String(getpid()).write(to: marker, atomically: true, encoding: .utf8)
     _ = await waitFor(15) { FileManager.default.fileExists(atPath: acknowledged.path) }
 }
@@ -232,7 +232,7 @@ private func diagnoseOpenClose(_ mode: CloseProbe, controller c: LmuxController,
         let second = snapshot(round, "second")
         if let first, let second { floors.append(min(first, second)) }
         if let dir = env["LMUX_GPU_CLOSE_SNAPSHOT_DIR"], round == 3 || round == 4 {
-            await pauseForMemorySnapshot(in: dir, round: round)
+            await pauseForMemorySnapshot(in: dir, stage: "round-\(round)")
         }
     }
     if floors.count == 6 {
@@ -510,6 +510,9 @@ func runGpuIdle(control: Bool = false) async -> Int32 {
         let controlStart = IdleSample(panes: visible)
         await sleepMs(idleRelease)
         let beforeSample = IdleSample(panes: visible)
+        if let dir = env["LMUX_GPU_HIDDEN_SNAPSHOT_DIR"] {
+            await pauseForMemorySnapshot(in: dir, stage: "before-hidden")
+        }
         let validBaseline = baselineReleased
             && beforeSample.map { $0.swapChains == 0 && $0.commandQueues == 0 && $0.missingStates == 0 } == true
         r.check("visible baseline has released its GPU resources", validBaseline)
@@ -524,6 +527,10 @@ func runGpuIdle(control: Bool = false) async -> Int32 {
         }
         let afterReady = IdleSample(panes: panes)
         r.check("all eight unseen pane programs started", ready == 8, "\(ready)/8")
+        r.check("unseen panes do not allocate swap chains or command queues at startup",
+                [afterCreate, afterReady].allSatisfy { sample in
+                    sample.map { $0.swapChains == 0 && $0.commandQueues == 0 && $0.missingStates == 0 } == true
+                }, "command queues: \(afterCreate?.commandQueues ?? -1) at creation, \(afterReady?.commandQueues ?? -1) after output")
         await sleepMs(idleRelease)
         _ = await waitFor(2) {
             panes.allSatisfy { pane in
@@ -532,6 +539,9 @@ func runGpuIdle(control: Bool = false) async -> Int32 {
             }
         }
         let sample = IdleSample(panes: panes)
+        if let dir = env["LMUX_GPU_HIDDEN_SNAPSHOT_DIR"] {
+            await pauseForMemorySnapshot(in: dir, stage: "hidden-idle")
+        }
         r.check("all eight unseen panes release their GPU resources",
                 panes.count == 8 && sample.map { $0.swapChains == 0 && $0.commandQueues == 0 && $0.missingStates == 0 } == true,
                 "\(sample?.swapChains ?? -1) swap chains, \(sample?.commandQueues ?? -1) Metal queues, \(sample?.missingStates ?? -1) missing")
@@ -565,6 +575,11 @@ func runGpuIdle(control: Bool = false) async -> Int32 {
                 hiddenUnderBudget,
                 String(format: "%+.1f MiB for 8 (%.1f MiB before defensive layer clearing, %.1f MiB after)",
                        delta, held, cleared))
+        if let pane = panes.first {
+            pane.surface?.layer?.display()
+            r.check("synchronous display cannot initialize an unseen pane's GPU resources",
+                    resourceState(pane).map { $0 & resourceMask == 0 } == true && frame(pane) == nil)
+        }
         for w in hidden { c.closeWorkspace(w) }
         c.select(wsA); unfocusAll()
     }
@@ -649,7 +664,7 @@ func runGpuIdle(control: Bool = false) async -> Int32 {
             }
         }
         if let dir = env["LMUX_GPU_CLOSE_SNAPSHOT_DIR"], round == 3 || round == 4 {
-            await pauseForMemorySnapshot(in: dir, round: round)
+            await pauseForMemorySnapshot(in: dir, stage: "round-\(round)")
         }
     }
     let completeCloseSamples = openClose.count == 6

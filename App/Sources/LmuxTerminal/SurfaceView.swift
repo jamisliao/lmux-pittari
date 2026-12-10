@@ -19,12 +19,14 @@ public struct SurfaceOptions {
     /// lmux: text written to the pty as if typed once the shell starts
     /// (e.g. `claude --resume <id>\n` when restoring a session).
     public var initialInput: String?
+    public var startHidden: Bool
     public init(command: String? = nil, workingDirectory: String? = nil, environment: [String: String] = [:],
-                initialInput: String? = nil) {
+                initialInput: String? = nil, startHidden: Bool = false) {
         self.command = command
         self.workingDirectory = workingDirectory
         self.environment = environment
         self.initialInput = initialInput
+        self.startHidden = startHidden
     }
 }
 
@@ -176,6 +178,7 @@ open class SurfaceView: NSView, NSTextInputClient {
 
     public init(app: ghostty_app_t, options: SurfaceOptions = .init()) {
         super.init(frame: NSRect(x: 0, y: 0, width: 800, height: 600))
+        occlusionVisible = !options.startHidden
 
         self.eventMonitor = NSEvent.addLocalMonitorForEvents(matching: [.keyUp, .leftMouseDown]) { [weak self] event in
             self?.localEventHandler(event) ?? event
@@ -290,6 +293,7 @@ open class SurfaceView: NSView, NSTextInputClient {
         config.scale_factor = Double(NSScreen.main?.backingScaleFactor ?? 2)
         config.font_size = 0
         config.context = GHOSTTY_SURFACE_CONTEXT_WINDOW
+        config.start_hidden = o.startHidden
 
         let keys = Array(o.environment.keys)
         let cKeys = keys.map { strdup($0) }

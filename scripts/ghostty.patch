@@ -1,8 +1,16 @@
 diff --git a/include/ghostty.h b/include/ghostty.h
-index 9a12b9c..8b21c2d 100644
+index 9a12b9c..49b2181 100644
 --- a/include/ghostty.h
 +++ b/include/ghostty.h
-@@ -914,6 +914,33 @@ typedef struct {
+@@ -518,6 +518,7 @@ typedef struct {
+   const char* initial_input;
+   bool wait_after_command;
+   ghostty_surface_context_e context;
++  bool start_hidden;
+ } ghostty_surface_config_s;
+
+ typedef struct {
+@@ -914,6 +915,33 @@ typedef struct {
    int8_t progress;
  } ghostty_action_progress_report_s;
  
@@ -36,7 +44,7 @@ index 9a12b9c..8b21c2d 100644
  // apprt.action.CommandFinished.C
  typedef struct {
    // -1 if no exit code was reported, otherwise 0-255
-@@ -1016,6 +1043,7 @@ typedef enum {
+@@ -1016,6 +1044,7 @@ typedef enum {
    GHOSTTY_ACTION_COPY_TITLE_TO_CLIPBOARD,
    GHOSTTY_ACTION_MOVE_TAB_TO_NEW_WINDOW,
    GHOSTTY_ACTION_RESIZE_WINDOW,
@@ -44,7 +52,7 @@ index 9a12b9c..8b21c2d 100644
  } ghostty_action_tag_e;
  
  typedef union {
-@@ -1054,6 +1082,7 @@ typedef union {
+@@ -1054,6 +1083,7 @@ typedef union {
    ghostty_action_close_tab_mode_e close_tab_mode;
    ghostty_surface_message_childexited_s child_exited;
    ghostty_action_progress_report_s progress_report;
@@ -52,7 +60,7 @@ index 9a12b9c..8b21c2d 100644
    ghostty_action_command_finished_s command_finished;
    ghostty_action_start_search_s start_search;
    ghostty_action_search_total_s search_total;
-@@ -1151,6 +1180,8 @@ GHOSTTY_API void ghostty_config_load_default_files(ghostty_config_t);
+@@ -1151,6 +1181,8 @@ GHOSTTY_API void ghostty_config_load_default_files(ghostty_config_t);
  GHOSTTY_API void ghostty_config_load_recursive_files(ghostty_config_t);
  GHOSTTY_API void ghostty_config_finalize(ghostty_config_t);
  GHOSTTY_API bool ghostty_config_get(ghostty_config_t, void*, const char*, uintptr_t);
@@ -61,7 +69,7 @@ index 9a12b9c..8b21c2d 100644
  GHOSTTY_API ghostty_input_trigger_s ghostty_config_trigger(ghostty_config_t,
                                                                const char*,
                                                                uintptr_t);
-@@ -1169,6 +1200,8 @@ GHOSTTY_API bool ghostty_app_key(ghostty_app_t, ghostty_input_key_s);
+@@ -1169,6 +1201,8 @@ GHOSTTY_API bool ghostty_app_key(ghostty_app_t, ghostty_input_key_s);
  GHOSTTY_API void ghostty_app_keyboard_changed(ghostty_app_t);
  GHOSTTY_API void ghostty_app_open_config(ghostty_app_t);
  GHOSTTY_API void ghostty_app_update_config(ghostty_app_t, ghostty_config_t);
@@ -70,7 +78,7 @@ index 9a12b9c..8b21c2d 100644
  GHOSTTY_API bool ghostty_app_needs_confirm_quit(ghostty_app_t);
  GHOSTTY_API bool ghostty_app_has_global_keybinds(ghostty_app_t);
  GHOSTTY_API void ghostty_app_set_color_scheme(ghostty_app_t, ghostty_color_scheme_e);
-@@ -1189,6 +1222,8 @@ GHOSTTY_API void ghostty_surface_draw(ghostty_surface_t);
+@@ -1189,6 +1223,8 @@ GHOSTTY_API void ghostty_surface_draw(ghostty_surface_t);
  GHOSTTY_API void ghostty_surface_set_content_scale(ghostty_surface_t, double, double);
  GHOSTTY_API void ghostty_surface_set_focus(ghostty_surface_t, bool);
  GHOSTTY_API void ghostty_surface_set_occlusion(ghostty_surface_t, bool);
@@ -79,7 +87,7 @@ index 9a12b9c..8b21c2d 100644
  GHOSTTY_API void ghostty_surface_set_size(ghostty_surface_t, uint32_t, uint32_t);
  GHOSTTY_API ghostty_surface_size_s ghostty_surface_size(ghostty_surface_t);
  GHOSTTY_API uint64_t ghostty_surface_foreground_pid(ghostty_surface_t);
-@@ -1204,6 +1239,8 @@ GHOSTTY_API bool ghostty_surface_key_is_binding(ghostty_surface_t,
+@@ -1204,6 +1240,8 @@ GHOSTTY_API bool ghostty_surface_key_is_binding(ghostty_surface_t,
  GHOSTTY_API void ghostty_surface_text(ghostty_surface_t, const char*, uintptr_t);
  GHOSTTY_API void ghostty_surface_paste_text(ghostty_surface_t, const char*, uintptr_t);
  GHOSTTY_API void ghostty_surface_preedit(ghostty_surface_t, const char*, uintptr_t);
@@ -89,10 +97,38 @@ index 9a12b9c..8b21c2d 100644
  GHOSTTY_API bool ghostty_surface_mouse_button(ghostty_surface_t,
                                                   ghostty_input_mouse_state_e,
 diff --git a/src/Surface.zig b/src/Surface.zig
-index 369bb23..2bea978 100644
+index 369bb23..91deb7e 100644
 --- a/src/Surface.zig
 +++ b/src/Surface.zig
-@@ -1186,6 +1186,17 @@ pub fn handleMessage(self: *Surface, msg: Message) !void {
+@@ -604,6 +604,11 @@ pub fn init(
+     );
+     errdefer render_thread.deinit();
+
++    // Initialize the draw paths with the same visibility as the surface and terminal.
++    const visible = if (comptime apprt.runtime == apprt.embedded) !rt_surface.start_hidden else true;
++    renderer_impl.visible = visible;
++    render_thread.flags.visible = visible;
++
+     // Create the IO thread
+     var io_thread = try termio.Thread.init(alloc);
+     errdefer io_thread.deinit();
+@@ -641,6 +646,7 @@ pub fn init(
+         .io_thread = io_thread,
+         .io_thr = undefined,
+         .size = size,
++        .visible = visible,
+         .config = derived_config,
+
+         // Our conditional state is initialized to the app state. This
+@@ -723,6 +729,7 @@ pub fn init(
+     // Outside the block, IO has now taken ownership of our temporary state
+     // so we can just defer this and not the subcomponents.
+     errdefer self.io.deinit();
++    self.io.terminal.flags.visible = visible;
+
+     // Report initial cell size on surface creation
+     _ = try rt_app.performAction(
+@@ -1186,6 +1193,17 @@ pub fn handleMessage(self: *Surface, msg: Message) !void {
              };
          },
  
@@ -110,7 +146,7 @@ index 369bb23..2bea978 100644
          .selection_scroll_tick => |active| {
              self.selection_scroll_active = active;
              try self.selectionScrollTick();
-@@ -2667,6 +2678,12 @@ fn balancePaddingIfNeeded(self: *Surface) void {
+@@ -2667,6 +2685,12 @@ fn balancePaddingIfNeeded(self: *Surface) void {
  ///
  /// The preedit input must be UTF-8 encoded.
  pub fn preeditCallback(self: *Surface, preedit_: ?[]const u8) !void {
@@ -123,7 +159,7 @@ index 369bb23..2bea978 100644
      // log.debug("text preeditCallback value={any}", .{preedit_});
  
      // Crash metadata in case we crash in here
-@@ -2711,7 +2728,13 @@ pub fn preeditCallback(self: *Surface, preedit_: ?[]const u8) !void {
+@@ -2711,7 +2735,13 @@ pub fn preeditCallback(self: *Surface, preedit_: ?[]const u8) !void {
      const Codepoint = rendererpkg.State.Preedit.Codepoint;
      var codepoints: std.ArrayList(Codepoint) = .empty;
      defer codepoints.deinit(self.alloc);
@@ -138,7 +174,7 @@ index 369bb23..2bea978 100644
          const width: usize = @intCast(unicode.table.get(cp).width);
  
          // I've never seen a preedit text with a zero-width character. In
-@@ -2733,6 +2756,7 @@ pub fn preeditCallback(self: *Surface, preedit_: ?[]const u8) !void {
+@@ -2733,6 +2763,7 @@ pub fn preeditCallback(self: *Surface, preedit_: ?[]const u8) !void {
  
      self.renderer_state.preedit = .{
          .codepoints = try codepoints.toOwnedSlice(self.alloc),
@@ -215,10 +251,36 @@ index 708898e..56e48dc 100644
 +    }
 +};
 diff --git a/src/apprt/embedded.zig b/src/apprt/embedded.zig
-index 697f0a7..28364ef 100644
+index 697f0a7..5f97f6f 100644
 --- a/src/apprt/embedded.zig
 +++ b/src/apprt/embedded.zig
-@@ -1122,7 +1122,12 @@ pub const Surface = struct {
+@@ -452,6 +452,7 @@ pub const Surface = struct {
+     content_scale: apprt.ContentScale,
+     size: apprt.SurfaceSize,
+     cursor_pos: apprt.CursorPos,
++    start_hidden: bool,
+     inspector: ?*Inspector = null,
+
+     /// The current title of the surface. The embedded apprt saves this so
+@@ -499,6 +500,9 @@ pub const Surface = struct {
+
+         /// Context for the new surface
+         context: apprt.surface.NewSurfaceContext = .window,
++
++        /// lmux: defer rendering until the first visible occlusion update.
++        start_hidden: bool = false,
+     };
+
+     pub fn init(self: *Surface, app: *App, opts: Options) !void {
+@@ -513,6 +517,7 @@ pub const Surface = struct {
+             },
+             .size = .{ .width = 800, .height = 600 },
+             .cursor_pos = .{ .x = -1, .y = -1 },
++            .start_hidden = opts.start_hidden,
+         };
+
+         // Add ourselves to the list of surfaces on the app.
+@@ -1122,7 +1127,12 @@ pub const Surface = struct {
      }
  
      pub fn preeditCallback(self: *Surface, preedit_: ?[]const u8) void {
@@ -232,7 +294,7 @@ index 697f0a7..28364ef 100644
              log.err("error in preedit callback err={}", .{err});
              return;
          };
-@@ -1818,6 +1823,15 @@ pub const CAPI = struct {
+@@ -1818,6 +1828,15 @@ pub const CAPI = struct {
          return v.core_app.needsConfirmQuit();
      }
  
@@ -248,7 +310,7 @@ index 697f0a7..28364ef 100644
      /// Returns true if the app has global keybinds.
      export fn ghostty_app_has_global_keybinds(v: *App) bool {
          return v.hasGlobalKeybinds();
-@@ -2048,6 +2062,11 @@ pub const CAPI = struct {
+@@ -2048,6 +2067,11 @@ pub const CAPI = struct {
          surface.occlusionCallback(visible);
      }
  
@@ -260,7 +322,7 @@ index 697f0a7..28364ef 100644
      /// Filter the mods if necessary. This handles settings such as
      /// `macos-option-as-alt`. The filtered mods should be used for
      /// key translation but should NOT be sent back via the `_key`
-@@ -2138,6 +2157,17 @@ pub const CAPI = struct {
+@@ -2138,6 +2162,17 @@ pub const CAPI = struct {
          surface.preeditCallback(if (len == 0) null else ptr[0..len]);
      }
  
@@ -376,7 +438,7 @@ index 82f0f85..f54648e 100644
 
  /// Windows PTY creation and management.
 diff --git a/src/renderer/Metal.zig b/src/renderer/Metal.zig
-index 581b0ce..d87db9f 100644
+index 581b0ce..023ba6f 100644
 --- a/src/renderer/Metal.zig
 +++ b/src/renderer/Metal.zig
 @@ -44,8 +44,12 @@ layer: IOSurfaceLayer,
@@ -394,7 +456,26 @@ index 581b0ce..d87db9f 100644
  
  /// Alpha blending mode
  blending: configpkg.Config.AlphaBlending,
-@@ -137,7 +141,7 @@ pub fn init(
+@@ -65,11 +69,6 @@ pub fn init(
+
+     _ = alloc;
+
+-    // Create a MTLCommandQueue for our app-scoped MTLDevice.
+-    const mtl_device = device.device;
+-    const queue = mtl_device.msgSend(objc.Object, objc.sel("newCommandQueue"), .{});
+-    errdefer queue.release();
+-
+     const ViewInfo = struct {
+         view: objc.Object,
+         scaleFactor: f64,
+@@ -131,13 +130,13 @@ pub fn init(
+     return .{
+         .layer = layer,
+         .device = device,
+-        .queue = queue,
++        .queue = null, // lmux: allocate in beginFrame, including on the first draw.
+         .blending = opts.config.blending,
+     };
  }
  
  pub fn deinit(self: *Metal) void {
@@ -403,7 +484,7 @@ index 581b0ce..d87db9f 100644
  
      // The MTLDevice is app-scoped and destroyed
      // by the render device, not by us.
-@@ -235,6 +239,7 @@ pub fn initTarget(self: *const Metal, width: usize, height: usize) !Target {
+@@ -235,6 +234,7 @@ pub fn initTarget(self: *const Metal, width: usize, height: usize) !Target {
  
  /// Present the provided target.
  pub inline fn present(self: *Metal, target: Target, sync: bool) !void {
@@ -411,7 +492,7 @@ index 581b0ce..d87db9f 100644
      if (sync) {
          self.layer.setSurfaceSync(target.surface);
      } else {
-@@ -374,14 +379,36 @@ pub fn initAtlasTexture(
+@@ -374,14 +374,36 @@ pub fn initAtlasTexture(
      );
  }
  
@@ -498,7 +579,7 @@ index 1184221..ed8475a 100644
      /// along with any codepoint offset necessary to fit the preedit
      /// into the available space.
 diff --git a/src/renderer/Thread.zig b/src/renderer/Thread.zig
-index 19d43f5..d164de2 100644
+index 19d43f5..bd384f3 100644
 --- a/src/renderer/Thread.zig
 +++ b/src/renderer/Thread.zig
 @@ -19,6 +19,10 @@ const log = std.log.scoped(.renderer_thread);
@@ -564,7 +645,26 @@ index 19d43f5..d164de2 100644
  
      // Send an initial wakeup message so that we render right away.
      try self.wakeup.notify();
-@@ -469,6 +490,54 @@ fn drawFrame(self: *Thread, now: bool) void {
+@@ -313,6 +334,8 @@ fn drainMailbox(self: *Thread) !void {
+                 // Visibility affects our QoS class
+                 self.setQosClass();
+
++                self.renderer.setVisible(v);
++
+                 // If we became visible then we immediately rebuild cells
+                 // (renderCallback skips updateFrame while invisible) and
+                 // draw. Going through renderCallback also reschedules
+@@ -320,9 +343,6 @@ fn drainMailbox(self: *Thread) !void {
+                 // while we were invisible.
+                 if (v) _ = renderCallback(self, undefined, undefined, {});
+
+-                // Notify the renderer so it can update any state.
+-                self.renderer.setVisible(v);
+-
+                 // Note that we're explicitly today not stopping any
+                 // cursor timers, draw timers, etc. These things have very
+                 // little resource cost and properly maintaining their active
+@@ -469,6 +489,54 @@ fn drawFrame(self: *Thread, now: bool) void {
  
      self.renderer.drawFrame(false) catch |err|
          log.warn("error drawing err={}", .{err});
@@ -619,7 +719,7 @@ index 19d43f5..d164de2 100644
  }
  
  fn wakeupCallback(
-@@ -496,6 +565,8 @@ fn wakeupCallback(
+@@ -496,6 +564,8 @@ fn wakeupCallback(
      // it here covers output, resize, and viewport scrolling uniformly.
      t.compression.wake(t);
  
@@ -629,7 +729,7 @@ index 19d43f5..d164de2 100644
      // a configuration to introduce a delay to coalesce renders, we can
      // use this.
 diff --git a/src/renderer/generic.zig b/src/renderer/generic.zig
-index df70aa3..8fdb71a 100644
+index df70aa3..5f58a2e 100644
 --- a/src/renderer/generic.zig
 +++ b/src/renderer/generic.zig
 @@ -114,6 +114,8 @@ pub fn Renderer(comptime GraphicsAPI: type) type {
@@ -691,21 +791,32 @@ index df70aa3..8fdb71a 100644
              // If our API has to do things on loop exit, let it.
              if (@hasDecl(GraphicsAPI, "loopExit")) {
                  self.api.loopExit();
-@@ -1225,6 +1249,13 @@ pub fn Renderer(comptime GraphicsAPI: type) type {
-             if (!visible) {
+@@ -1218,15 +1242,18 @@ pub fn Renderer(comptime GraphicsAPI: type) type {
+         ///
+         /// Must be called on the render thread.
+         pub fn setVisible(self: *Self, visible: bool) void {
+-            self.visible = visible;
+-            self.syncDisplayLink(null, null);
+-
+-            // When we're hidden, release our GPU resources.
+-            if (!visible) {
++            {
                  self.draw_mutex.lockUncancelable(global.io());
                  defer self.draw_mutex.unlock(global.io());
-+                // lmux: the target on screen is set aside first, so that it is
-+                // let go of without being emptied (`releaseIdleTarget`): the
-+                // layer keeps it, and a window that can't be seen still has
-+                // its last frame in Mission Control and Stage Manager. lmux
-+                // clears the layer of a pane that left the window. Not while
-+                // frames fail: which one is on screen is unknown.
-+                if (self.health.load(.seq_cst) == .healthy) _ = self.releaseSwapChainKeepingTarget();
-                 self.releaseGpuResources();
+-                self.releaseGpuResources();
++                self.visible = visible;
++
++                // Preserve the presented target for an occluded window's thumbnail.
++                if (!visible) {
++                    if (self.health.load(.seq_cst) == .healthy) _ = self.releaseSwapChainKeepingTarget();
++                    self.releaseGpuResources();
++                }
              }
++            self.syncDisplayLink(null, null);
          }
-@@ -1242,6 +1273,7 @@ pub fn Renderer(comptime GraphicsAPI: type) type {
+
+         /// Release the GPU resources we hold while the surface is not
+@@ -1242,6 +1269,7 @@ pub fn Renderer(comptime GraphicsAPI: type) type {
          /// Caller must lock the draw mutex before calling this function.
          /// Resources that are already released are skipped.
          pub fn releaseGpuResources(self: *Self) void {
@@ -713,7 +824,7 @@ index df70aa3..8fdb71a 100644
              if (self.swap_chain) |*sc| {
                  // Waits for any in-flight frames to complete, then
                  // frees all GPU resources.
-@@ -1255,6 +1287,75 @@ pub fn Renderer(comptime GraphicsAPI: type) type {
+@@ -1255,6 +1283,75 @@ pub fn Renderer(comptime GraphicsAPI: type) type {
              }
          }
  
@@ -789,10 +900,12 @@ index df70aa3..8fdb71a 100644
          /// Create the display link if needed, then ask it to match the
          /// current surface state: bound to `display_id` if one is given,
          /// and running only while the surface is visible and has
-@@ -1724,6 +1825,13 @@ pub fn Renderer(comptime GraphicsAPI: type) type {
+@@ -1724,6 +1821,15 @@ pub fn Renderer(comptime GraphicsAPI: type) type {
              const sync_display_link = locked: {
                  self.draw_mutex.lockUncancelable(global.io());
                  defer self.draw_mutex.unlock(global.io());
++                // The CALayer can request a synchronous draw while occluded.
++                if (!self.visible) return;
 +                // Both the CALayer and the embedded Surface API draw here.
 +                // A synchronous rebuild can occur after the idle timer stopped.
 +                const needs_idle_rearm = sync and self.swap_chain == null;
@@ -803,7 +916,7 @@ index df70aa3..8fdb71a 100644
                  break :locked try self.drawFrameLocked(sync);
              };
  
-@@ -1779,6 +1887,7 @@ pub fn Renderer(comptime GraphicsAPI: type) type {
+@@ -1779,6 +1885,7 @@ pub fn Renderer(comptime GraphicsAPI: type) type {
                          self.api,
                          self.has_custom_shaders,
                      );
@@ -811,7 +924,7 @@ index df70aa3..8fdb71a 100644
                      break :rebuild .{ &self.swap_chain.?, true };
                  };
  
-@@ -1807,6 +1916,7 @@ pub fn Renderer(comptime GraphicsAPI: type) type {
+@@ -1807,6 +1914,7 @@ pub fn Renderer(comptime GraphicsAPI: type) type {
              }
              self.cells_rebuilt = false;
              self.images_rebuilt = false;
@@ -819,7 +932,7 @@ index df70aa3..8fdb71a 100644
  
              // Wait for a frame to be available.
              const frame = swap_chain.nextFrame();
-@@ -2780,7 +2890,16 @@ pub fn Renderer(comptime GraphicsAPI: type) type {
+@@ -2780,7 +2888,16 @@ pub fn Renderer(comptime GraphicsAPI: type) type {
                  };
  
                  // If we have preedit text, we don't setup a cursor

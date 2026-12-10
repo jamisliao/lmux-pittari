@@ -649,7 +649,7 @@ public final class LmuxController: NSObject, NSWindowDelegate {
 
     func makePane(id: String = UUID().uuidString, cwd: String?, initialInput: String? = nil,
                   command: String? = nil, extraEnvironment: [String: String] = [:],
-                  verificationSettings: URL? = nil) -> Pane {
+                  verificationSettings: URL? = nil, startHidden: Bool = false) -> Pane {
         let token = Self.randomToken()
         var env: [String: String] = [
             "LMUX_PANE_ID": id,
@@ -675,7 +675,7 @@ public final class LmuxController: NSObject, NSWindowDelegate {
         }
         let validCwd = cwd.flatMap { FileManager.default.fileExists(atPath: $0) ? $0 : nil }
         let opts = SurfaceOptions(command: command ?? paths.paneCommand, workingDirectory: validCwd,
-                                  environment: env, initialInput: initialInput)
+                                  environment: env, initialInput: initialInput, startHidden: startHidden)
         let surface = SurfaceView(app: runtime.app!, options: opts)
         surface.focusDidChange(false)
         let pane = Pane(id: id, surface: surface)
@@ -927,7 +927,7 @@ public final class LmuxController: NSObject, NSWindowDelegate {
         let dir = cwd ?? (LmuxConfig.newWorkspaceInherits() ? model.selected?.focusedPane?.cwd : nil)
             ?? LmuxConfig.workingDirectory()
         let pane = makePane(cwd: dir, initialInput: command.map { $0.hasSuffix("\n") ? $0 : $0 + "\n" },
-                            command: program)
+                            command: program, startHidden: !select && model.selected != nil)
         pane.startedPlain = command == nil && program == nil
         if command != nil { pane.lastSentAt = Date() }
         return insertWorkspace(pane, select: select)
