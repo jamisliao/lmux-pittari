@@ -6,7 +6,7 @@ mode: incremental
 round: 2
 base: 1675cbc
 findings:
-  - { id: F1, severity: CRITICAL, dimension: 3, scenario: "Claude 主回合完成後仍有背景子 agent", file: "App/Sources/LmuxUI/Agent.swift:1060", fix: "協調未收到開始 hook 的回合與晚到的背景 Stop，確保最後一個背景工作結束時只發布一次完成。", status: open }
+  - { id: F1, severity: CRITICAL, dimension: 3, scenario: "Claude 主回合完成後仍有背景子 agent", file: "App/Sources/LmuxUI/Agent.swift:1060", fix: "協調未收到開始 hook 的回合與晚到的背景 Stop，確保最後一個背景工作結束時只發布一次完成。", status: fixed }
   - { id: F2, severity: CRITICAL, dimension: 3, scenario: "agent 在退出前送出的結尾回報仍可完成回合", file: "App/Sources/LmuxUI/Agent.swift:1205", fix: "保留已確認結果的執行來源跨越 clear、SessionEnd 及 shell 標題清理，並在後續工作接手時撤銷舊結尾資格。", status: fixed }
   - { id: F3, severity: CRITICAL, dimension: 3, scenario: "", file: "App/Sources/LmuxUI/Agent.swift:1293", fix: "偵測沒有標題變更或 hook 的前景群組換手，並限制 SessionEnd 只清理原執行的綁定。", status: fixed }
   - { id: F4, severity: CRITICAL, dimension: 3, scenario: "", file: "App/Sources/LmuxUI/Agent.swift:243", fix: "讓回合邊界只向前移，在確認取消或 Clear Status 後拒絕較早的 hook 與 OSC 回報。", status: fixed }
@@ -81,4 +81,4 @@ F5、F7、F8、F10–F15 的既有修正通過複查。F8 使用真實 Antigravi
 - F9 與 F16 的回歸測試涵蓋已發布通知第一次補入細節，以及 `lmux send` 的畫面判定先於 OSC。
 - F21 的回歸測試一併覆蓋遺漏 Stop 且 OSC 只回報 done，以及隨後再收到 idle 的順序。
 - F1 的回歸測試涵蓋子 agent 的 Stop 先於主回合 Stop 送達。來自主回合較早時間點的清單會保留仍在執行的子 agent，最後一個子 agent 結束時只發布一次完成。
-- F1 尚需決定可接受的通知時機。現行修正等候 Stop 最多 3 秒，已知背景工作仍阻擋完成。若背景 Stop 在期限後才到，pane 恢復執行中，最後更新原通知而不再發一筆。此時第一筆通知仍可能早於背景工作結束。
+- F1 新增 3 秒後才收到主回合 Stop 的回歸案例。Claude 已有 hook session、當前回合只由 OSC 辨識開始時，回歸測試驗證 `lmux wait` 能先完成，通知等到主回合 Stop 確認，或等最後一個背景子 agent 結束。已收到開始 hook 的 F9／F21 回合仍保留基本通知備援。

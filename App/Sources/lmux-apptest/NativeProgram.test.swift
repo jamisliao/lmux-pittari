@@ -495,6 +495,37 @@ private func checkNativeLifecycle(_ c: LmuxController, _ r: Report, _ pane: Pane
             pane.agent.state == .done && count("done") == beforeLateBackground + 1)
 
     report(.working)
+    let beforeUnconfirmedStop = count("done")
+    let desktopBeforeStop = c.notifier.postedCount
+    async let completionWait = runProcess(cli, ["wait", pane.id, "--until", "done", "--timeout", "5"], env: cliEnv)
+    let waiting = await waitFor(2) { c.waits.count == 1 }
+    report(.done)
+    let completion = await completionWait
+    r.check("an OSC-started turn with a missing Stop still releases lmux wait",
+            waiting && completion.status == 0 && pane.agent.state == .done)
+    r.check("an OSC-started Claude turn does not notify without a main Stop",
+            count("done") == beforeUnconfirmedStop && c.notifier.postedCount == desktopBeforeStop)
+    report(.idle)
+    hook("Stop") { $0.backgroundSubagentIDs = ["after-deadline"] }
+    r.check("a background Stop after recovery keeps notification pending",
+            pane.agent.state == .running && count("done") == beforeUnconfirmedStop)
+    hook("SubagentStop") { $0.agentID = "after-deadline" }
+    r.check("a worker revealed after the deadline releases the first notification on finish",
+            pane.agent.state == .done && count("done") == beforeUnconfirmedStop + 1)
+
+    report(.working)
+    let beforeLateFinalStop = count("done")
+    report(.done)
+    let recoveredBeforeFinalStop = await waitFor(5) { pane.agent.state == .done }
+    r.check("a provisional OSC completion does not publish a generic notice",
+            recoveredBeforeFinalStop && count("done") == beforeLateFinalStop)
+    for _ in 0..<2 { hook("Stop") { $0.lastAssistantMessage = "Confirmed without background work" } }
+    r.check("a late final Stop publishes the saved reply once",
+            count("done") == beforeLateFinalStop + 1
+            && c.model.notifications.first { $0.paneID == pane.id && $0.kind == "done" }?.message
+                == "Confirmed without background work")
+
+    report(.working)
     let beforeReorderedStop = count("done")
     report(.done)
     let parentStopTime = clock_gettime_nsec_np(CLOCK_REALTIME)

@@ -869,6 +869,7 @@ struct NativeProgramTurn {
     var failureNotification: UUID?
     var pendingCompletion: SurfaceView.ProgramStatus?
     var completionGraceExpired = false
+    var completionNotificationDeferred = false
     var antigravityBackground = false
     var stop: HookEvent?
     var handoffRegistered = false

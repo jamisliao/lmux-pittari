@@ -500,6 +500,9 @@ extension LmuxController {
         if usesNativeOSC, !e.isSubagent, e.kind == .stopFailure, let notification {
             pane.nativeProgramTurn.failureNotification = notification
         }
+        if usesNativeOSC, !e.isSubagent, e.kind == .stop, let notification {
+            pane.nativeProgramTurn.completionNotification = notification
+        }
         if usesNativeOSC { releaseNativeCompletion(pane) }
     }
 
@@ -1024,13 +1027,21 @@ extension LmuxController {
             if event.backgroundSubagentIDs?.isEmpty == false || event.fullyIdle == false {
                 if let completion = pane.nativeProgramTurn.reportedCompletion {
                     // A Stop can declare background work after the recovery deadline. Keep
-                    // the completion for the last child and reuse the already published entry.
+                    // the completion for the last child and preserve any existing notice.
                     pane.nativeProgramTurn.pendingCompletion = completion
                     pane.programReport = nil
                 }
                 return agent.handle(event, focused: focused)
             }
             agent.recordToolEvent(event)
+            if agent.state == .done, !pane.failed, pane.nativeProgramTurn.completionNotificationDeferred {
+                pane.nativeProgramTurn.completionNotificationDeferred = false
+                let alert = AgentAlert.done(lastMessage: event.lastAssistantMessage)
+                var transition = agent.report(.done, focused: focused)
+                transition.alert = alert
+                transition.notify = focused ? nil : alert
+                return transition
+            }
             if agent.state == .done, !pane.failed, let line = event.lastAssistantMessage.flatMap(Self.firstLine),
                model.updateNotification(pane.nativeProgramTurn.completionNotification, message: line) {
                 pane.alertDetail = line
@@ -1239,8 +1250,16 @@ extension LmuxController {
         let reply = nativeAgent == nil ? nil : pane.nativeProgramTurn.stop?.lastAssistantMessage
         let t = agent.report(state, message: message, lastMessage: reply, focused: focused)
         if agent != pane.agent { pane.agent = agent }
+        let turn = pane.nativeProgramTurn
+        // A hook-bound Claude turn started by OSC can recover its state on timeout. Its
+        // first main Stop may still reveal background children, so defer the notice.
+        let deferCompletionNotification = nativeAgent == .claude && s.state == .done && t.alert != nil
+            && turn.completionGraceExpired && !turn.expectsStop && turn.stop == nil
         let notification: UUID?
-        if nativeAgent != nil, s.state == .done, let previous = pane.nativeProgramTurn.completionNotification {
+        if deferCompletionNotification {
+            pane.nativeProgramTurn.completionNotificationDeferred = true
+            notification = apply(nil, to: pane, focused: focused)
+        } else if nativeAgent != nil, s.state == .done, let previous = turn.completionNotification {
             if let detail = reply.flatMap(Self.firstLine), model.updateNotification(previous, message: detail) {
                 pane.alertDetail = detail
             }
@@ -1250,7 +1269,10 @@ extension LmuxController {
         }
         if nativeAgent != nil, let notification {
             if s.state == .blocked { pane.nativeProgramTurn.permissionNotification = notification }
-            if s.state == .done { pane.nativeProgramTurn.completionNotification = notification }
+            if s.state == .done {
+                pane.nativeProgramTurn.completionNotification = notification
+                pane.nativeProgramTurn.completionNotificationDeferred = false
+            }
             if s.state == .error { pane.nativeProgramTurn.failureNotification = notification }
         }
         if nativeAgent != nil { registerNativeCommandHandoff(pane) }
