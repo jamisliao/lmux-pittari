@@ -157,6 +157,94 @@ private func cpuSeconds() -> Double {
     return Double(u.ru_utime.tv_sec + u.ru_stime.tv_sec) + Double(u.ru_utime.tv_usec + u.ru_stime.tv_usec) / 1e6
 }
 
+private enum CloseProbe: String {
+    case wait, hidden, shown, draw, readback
+
+    var opensWorkspace: Bool { self != .wait }
+    var showsWorkspace: Bool { self != .wait && self != .hidden }
+    var readsPixels: Bool { self == .readback }
+}
+
+@MainActor
+private func pauseForMemorySnapshot(in directory: String, round: Int) async {
+    let base = URL(fileURLWithPath: directory)
+    let marker = base.appendingPathComponent("round-\(round).pid")
+    let acknowledged = base.appendingPathComponent("round-\(round).done")
+    try? String(getpid()).write(to: marker, atomically: true, encoding: .utf8)
+    _ = await waitFor(15) { FileManager.default.fileExists(atPath: acknowledged.path) }
+}
+
+@MainActor
+private func diagnoseOpenClose(_ mode: CloseProbe, controller c: LmuxController, report r: Report,
+                               home: Workspace, visible: [Pane], program: String) async -> Int32 {
+    r.section = "gpu idle: close probe"
+    let clock = ContinuousClock()
+    func snapshot(_ round: Int, _ stage: String) -> UInt64? {
+        guard let info = taskVMInfo() else { return nil }
+        print("      close probe mode=\(mode.rawValue) round=\(round) stage=\(stage) "
+            + "footprint=\(info.phys_footprint) resident=\(info.resident_size) internal=\(info.internal) "
+            + "compressed=\(info.compressed) external=\(info.external) reusable=\(info.reusable) "
+            + "graphics=\(info.ledger_tag_graphics_footprint) graphicsCompressed=\(info.ledger_tag_graphics_footprint_compressed) "
+            + "graphicsOutsideFootprint=\(info.ledger_tag_graphics_nofootprint) regions=\(info.region_count)")
+        return info.phys_footprint
+    }
+    await sleepMs(idleRelease)
+    var floors: [UInt64] = []
+    var fixturesReady = true
+    var surfacesReleased = true
+    for round in 1...6 {
+        let deadline = clock.now + .milliseconds(1600)
+        if mode.opensWorkspace {
+            let workspace = c.newWorkspace(select: mode.showsWorkspace, program: program)
+            let first = workspace.panes[0]
+            let panes = [first] + [c.split(first, .right, program: program),
+                                   c.split(first, .down, program: program)].compactMap { $0 }
+            for pane in panes {
+                if await sinks.waitReady(pane.id) {
+                    if mode != .shown { band(pane) }
+                } else {
+                    fixturesReady = false
+                }
+                pane.surface?.focusDidChange(false)
+            }
+            if mode.readsPixels {
+                let drew = await waitFor(1) { panes.allSatisfy { (stats($0)?.red ?? 0) > 0 } }
+                fixturesReady = fixturesReady && drew
+            }
+            try? await clock.sleep(until: deadline)
+            let presented = panes.count { frame($0) != nil }
+            print("      close probe mode=\(mode.rawValue) round=\(round) presented=\(presented)")
+            fixturesReady = fixturesReady && panes.count == 3 && (mode.showsWorkspace ? presented == 3 : presented == 0)
+            c.closeWorkspace(workspace)
+            surfacesReleased = surfacesReleased && panes.allSatisfy { $0.surface?.surface == nil }
+        } else {
+            try? await clock.sleep(until: deadline)
+        }
+        c.select(home)
+        await sleepMs(300)
+        for pane in visible { pane.surface?.focusDidChange(false) }
+        await sleepMs(idleRelease)
+        _ = snapshot(round, "beforeRelief")
+        malloc_zone_pressure_relief(nil, 0)
+        let first = snapshot(round, "first")
+        await sleepMs(2000)
+        malloc_zone_pressure_relief(nil, 0)
+        let second = snapshot(round, "second")
+        if let first, let second { floors.append(min(first, second)) }
+        if let dir = env["LMUX_GPU_CLOSE_SNAPSHOT_DIR"], round == 3 || round == 4 {
+            await pauseForMemorySnapshot(in: dir, round: round)
+        }
+    }
+    if floors.count == 6 {
+        print("      close probe mode=\(mode.rawValue) changeMiB=\(Double(Int64(floors[5]) - Int64(floors[1])) / 1_048_576)"
+            + " floors=\(floors.map { String(format: "%.2f", mb($0)) }.joined(separator: ","))")
+    }
+    r.check("six post-close comparisons have both memory samples", floors.count == 6)
+    r.check("the requested workload ran with the expected visible frames", fixturesReady)
+    r.check("temporary panes released their native surfaces", surfacesReleased)
+    return finish(r, c)
+}
+
 @MainActor
 func runGpuIdle(control: Bool = false) async -> Int32 {
     let r = Report()
@@ -221,6 +309,9 @@ func runGpuIdle(control: Bool = false) async -> Int32 {
     _ = await waitFor(3) { visible.allSatisfy { (stats($0)?.red ?? 0) > 0 } }
     let perBand = visible.compactMap { stats($0)?.red }.min() ?? 0
     r.check("(setup) every visible pane drew its red band", perBand > 100 && visible.allSatisfy(frameFits), "\(perBand) px per band")
+    if let name = env["LMUX_GPU_CLOSE_PROBE"], let mode = CloseProbe(rawValue: name) {
+        return await diagnoseOpenClose(mode, controller: c, report: r, home: wsA, visible: visible, program: prog)
+    }
 
     // ------------------------------------------------------------ release really frees memory
     r.section = "gpu idle: release"
@@ -557,6 +648,9 @@ func runGpuIdle(control: Bool = false) async -> Int32 {
                 print("        workspace \(workspace.id) \(Unmanaged.passUnretained(workspace).toOpaque())")
             }
         }
+        if let dir = env["LMUX_GPU_CLOSE_SNAPSHOT_DIR"], round == 3 || round == 4 {
+            await pauseForMemorySnapshot(in: dir, round: round)
+        }
     }
     let completeCloseSamples = openClose.count == 6
     var flat = completeCloseSamples && openClose[5] - openClose[1] < 8
@@ -590,7 +684,8 @@ func runGpuIdle(control: Bool = false) async -> Int32 {
     r.check("a workspace of 3 drawing panes opened and closed 6 times: memory flat after the 2nd (within 8MB)",
             flat, openClose.map { String(format: "%.1f", $0) }.joined(separator: " ") + " MiB"
                 + (settled.isEmpty ? "" : " before settling"))
-    if !flat || !settled.isEmpty || closedDrawnFrames != 0 || retainedFrameLayers != 0 || env["LMUX_GPU_IDLE_DEBUG"] != nil {
+    if !flat || !settled.isEmpty || closedDrawnFrames != 0 || retainedFrameLayers != 0 || env["LMUX_GPU_IDLE_DEBUG"] != nil
+        || env["LMUX_GPU_CLOSE_SNAPSHOT_DIR"] != nil {
         for line in closeDiagnostics { print(line) }
     }
 
