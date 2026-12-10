@@ -202,8 +202,8 @@ private func checkNativeReporterExit(_ c: LmuxController, _ r: Report, in root: 
         report("blocked")
         wait("report-done")
         report("done")
-    if instance == "second":
-        wait("report-second-done")
+    if instance in ("second", "nested", "cleared"):
+        wait("report-" + instance + "-done")
         report("done")
     wait("leave-" + instance)
     if instance == "first":
@@ -307,16 +307,14 @@ private func checkNativeReporterExit(_ c: LmuxController, _ r: Report, in root: 
     session.claudePID = secondGroup
     session.claudePGID = secondGroup
     c.handleHook(session)
-    var secondPrompt = HookEvent(paneID: pane.id, name: "UserPromptSubmit")
-    secondPrompt.sessionID = session.sessionID
-    secondPrompt.claudePGID = secondGroup
-    c.handleHook(secondPrompt)
+    receive(.init(state: .idle, app: "claude-code", foregroundGroup: secondGroup))
+    receive(.init(state: .working, app: "claude-code", foregroundGroup: secondGroup))
     touch("report-second-done")
     let secondCaptured = await waitFor(2) { crossingBoundary?.foregroundGroup == secondGroup }
     r.check("an attributed result awaiting Stop stays pending before exit",
             secondCaptured && pane.agent.state == .running && completions() == before)
     touch("leave-second")
-    r.check("an accepted pending completion publishes once after exit",
+    r.check("a hook-bound OSC-only turn publishes its pending completion once after exit without Stop",
             await waitFor(3) { pane.agent.state == .done && completions() == before + 1 })
     surface.sendText("next\n")
     let thirdStarted = await waitFor(5) { pane.agent.state == .running && pane.foregroundPID != secondGroup }
@@ -340,6 +338,82 @@ private func checkNativeReporterExit(_ c: LmuxController, _ r: Report, in root: 
     r.check("a new Bash job is not the shell eligible for a departed reporter's result",
             nestedShell && pane.agent.state == .idle && completions() == before + 1)
     touch("leave-nested-shell")
+
+    let inner = root.appendingPathComponent("inner")
+    try! """
+    #!/bin/bash
+    set -m
+    printf '%s' "$$" > '\(root.path)'/"$1-shell"
+    '\(cli.path)' "$1"
+    read -rs x
+    """.write(to: inner, atomically: true, encoding: .utf8)
+    let outer = root.appendingPathComponent("outer")
+    try! """
+    #!/bin/bash
+    set -m
+    /bin/bash '\(inner.path)' "$1"
+    read -rs x
+    """.write(to: outer, atomically: true, encoding: .utf8)
+
+    for instance in ["nested", "cleared"] {
+        let script = root.appendingPathComponent("launch-\(instance)")
+        let shell = instance == "nested" ? outer : inner
+        try! """
+        #!/bin/sh
+        exec /bin/bash '\(shell.path)' '\(instance)'
+        """.write(to: script, atomically: true, encoding: .utf8)
+        chmod(script.path, 0o755)
+        let workspace = c.newWorkspace(select: false, program: script.path)
+        defer { c.closeWorkspace(workspace) }
+        let reporter = workspace.panes[0]
+        let started = await waitFor(5) { reporter.programApp == "claude-code" && reporter.agent.state == .running }
+        r.check("\(instance) reporter entered the foreground", started)
+        guard started else { continue }
+        let reporterGroup = reporter.foregroundPID
+        var start = HookEvent(paneID: reporter.id, name: "SessionStart")
+        start.sessionID = "exit-\(instance)"
+        start.claudePGID = reporterGroup
+        c.handleHook(start)
+        c.programStatus(reporter, .init(state: .idle, app: "claude-code", foregroundGroup: reporterGroup))
+        c.programStatus(reporter, .init(state: .working, app: "claude-code", foregroundGroup: reporterGroup))
+        touch("report-\(instance)-done")
+        let accepted = await waitFor(2) { reporter.nativeProgramTurn.pendingCompletion != nil }
+        func resultCount() -> Int {
+            c.model.notifications.filter { $0.paneID == reporter.id && $0.kind == "done" }.count
+        }
+        r.check("\(instance) reporter has an unpublished completion", accepted && resultCount() == 0)
+        if instance == "cleared" {
+            var sessionEnd = HookEvent(paneID: reporter.id, name: "SessionEnd")
+            sessionEnd.sessionID = start.sessionID
+            sessionEnd.claudePGID = reporterGroup
+            c.handleHook(sessionEnd)
+            let retained = reporter.programApp == nil && reporter.nativeProgramTurn.pendingCompletion != nil
+            c.programStatus(reporter, .init(state: .clear, app: "claude-code", foregroundGroup: 0))
+            r.check("unattributed clear cannot cancel the original reporter's result",
+                    retained && reporter.nativeProgramTurn.pendingCompletion != nil)
+            c.programStatus(reporter, .init(state: .clear, app: "claude-code", foregroundGroup: reporterGroup))
+            r.check("the foreground reporter's clear cancels an unpublished result after SessionEnd",
+                    retained && reporter.nativeProgramTurn.pendingCompletion == nil && reporter.agent.state == .idle)
+        } else {
+            let expired = await waitFor(5) { reporter.agent.state == .done }
+            r.check("the OSC-only turn stays unpublished while its reporter is still running", expired && resultCount() == 0)
+        }
+        let shellPID = (try? String(contentsOf: root.appendingPathComponent("\(instance)-shell"), encoding: .utf8))
+            .flatMap { pid_t($0) }
+        let shellGroup = shellPID.map { getpgid($0) }
+        touch("leave-\(instance)")
+        let exited = await waitFor(5) { reporter.foregroundPID == shellGroup }
+        if instance == "nested" {
+            let published = await waitFor(3) { resultCount() == 1 }
+            r.check("the original nested shell regains the foreground and publishes the deferred result once",
+                    exited && published && reporter.agent.state == .done)
+        } else {
+            c.programMayBeGone(reporter)
+            r.check("the cancelled result stays gone after the reporter exits", exited && resultCount() == 0
+                    && reporter.agent.state == .idle,
+                    "shell=\(shellGroup ?? -1) foreground=\(reporter.foregroundPID) state=\(reporter.agent.state) notices=\(resultCount())")
+        }
+    }
 
     let jobControl = root.appendingPathComponent("job-control")
     try! """

@@ -415,8 +415,9 @@ extension LmuxController {
             history.scheduleRefresh()
             if usesNativeOSC {
                 let reporter = pane.programApp.map { (app: $0, group: pane.programGroup) }
-                forgetProgramReport(pane, preservingNativeTurn: !preservesNativeResult)
-                if !preservesNativeResult, let reporter { retainNativeLastWords(pane, reporter) }
+                let retainReporter = !preservesNativeResult || pane.nativeProgramTurn.completionNotificationDeferred
+                forgetProgramReport(pane, preservingNativeTurn: retainReporter)
+                if retainReporter, let reporter { retainNativeLastWords(pane, reporter) }
             }
             if usesNativeOSC || exitedNative { releaseExitedNativeCompletion(pane) }
             preservesNativeResult = preservesNativeResult || (pane.nativeResultAgent == e.agent && pane.agent.state == .done)
@@ -959,6 +960,9 @@ extension LmuxController {
     /// first report on, this is the pane's state and the source of its alerts (one notification
     /// per event); hooks still bring the session (resume, History, titles) and the alerts' text.
     func programStatus(_ pane: Pane, _ s: SurfaceView.ProgramStatus) {
+        if s.app.isEmpty, s.state == .clear, detachedNativeClearReporter(pane, s) != nil {
+            return otherProgramStatus(pane, s)
+        }
         // Codex says `clear` (it quits) without its name. After its SessionEnd it has nothing left to clear.
         guard s.app == "codex" || (s.app.isEmpty && s.state == .clear && pane.programApp == nil
                                    && (pane.codexReport != nil || pane.ranCodex)) else { return otherProgramStatus(pane, s) }
@@ -1224,7 +1228,8 @@ extension LmuxController {
     /// anything else. One exception: the reporter's last words (it reported and quit before lmux
     /// looked), once, from the same app after its job is gone.
     func otherProgramStatus(_ pane: Pane, _ s: SurfaceView.ProgramStatus) {
-        let app = s.app.isEmpty && s.state == .clear ? pane.programApp ?? "" : s.app
+        let detachedReporter = s.state == .clear ? detachedNativeClearReporter(pane, s) : nil
+        let app = s.app.isEmpty && s.state == .clear ? pane.programApp ?? detachedReporter ?? "" : s.app
         let nativeAgent = Self.nativeProgramAgent(app)
         let finishedAfterExit: Bool
         if nativeAgent != nil, let group = s.foregroundGroup, group != pane.foregroundPID || group <= 0 {
@@ -1247,7 +1252,8 @@ extension LmuxController {
             if let startedAt = pane.nativeProgramTurn.startedAt, s.at < startedAt { return }
         }
         if s.state == .clear {
-            guard let app = pane.programApp, s.app.isEmpty || s.app == app, fromReporter(pane, app: app, s.state) else { return }
+            let reporter = pane.programApp ?? detachedReporter
+            guard app == reporter, fromReporter(pane, app: app, s.state) else { return }
             if Self.nativeProgramAgent(app) != nil {
                 invalidateNativeEvents(pane, at: s.observedAtNanos ?? clock_gettime_nsec_np(CLOCK_REALTIME))
             }
@@ -1287,6 +1293,14 @@ extension LmuxController {
                 || (pane.agent.awaitingBackgroundSubagents && s.state != .done) { return }
         }
         applyProgramStatus(pane, s, app: app, nativeAgent: nativeAgent, finishedAfterExit: finishedAfterExit, newAsk: newAsk)
+    }
+
+    private func detachedNativeClearReporter(_ pane: Pane, _ status: SurfaceView.ProgramStatus) -> String? {
+        // SessionEnd may arrive before the reporter's own clear while it still owns the PTY.
+        guard pane.programApp == nil, let reporter = pane.lastWords, Self.nativeProgramAgent(reporter.app) != nil,
+              reporter.group > 0, status.foregroundGroup == reporter.group, pane.foregroundPID == reporter.group,
+              status.app.isEmpty || status.app == reporter.app else { return nil }
+        return reporter.app
     }
 
     private func applyProgramStatus(_ pane: Pane, _ s: SurfaceView.ProgramStatus, app: String,
@@ -1357,7 +1371,7 @@ extension LmuxController {
         let turn = pane.nativeProgramTurn
         // A hook-bound Claude turn started by OSC can recover its state on timeout. Its
         // first main Stop may still reveal background children, so defer the notice.
-        let deferCompletionNotification = nativeAgent == .claude && s.state == .done && t.alert != nil
+        let deferCompletionNotification = nativeAgent == .claude && s.state == .done && t.alert != nil && !finishedAfterExit
             && turn.completionGraceExpired && !turn.expectsStop && turn.stop == nil
         let notification: UUID?
         if deferCompletionNotification {
@@ -1436,21 +1450,22 @@ extension LmuxController {
 
     private func nativeReporterShell(ancestorOf reporter: pid_t) -> NativeReporterShell? {
         let session = getsid(reporter)
-        guard session > 0 else { return nil }
+        let group = getpgid(reporter)
+        guard session > 0, group > 0 else { return nil }
         var pid = reporter
-        var shell: NativeReporterShell?
-        // Walk toward the PTY session leader so nested shell jobs cannot become its shell.
+        // The nearest enclosing shell outside the reporter's group can retake the terminal.
         while let info = processInfo(pid), info.pbi_ppid > 1,
               let parent = pid_t(exactly: info.pbi_ppid), parent != pid, getsid(parent) == session,
               let parentInfo = processInfo(parent) {
-            if let argv = ClaudeProcess.commandLine(parent)?.argv, ProgramReporter.isShell(argv),
-               ClaudeProcess.name(parent) != "login", getpgid(parent) > 0 {
-                shell = NativeReporterShell(pid: parent, group: getpgid(parent),
+            let parentGroup = getpgid(parent)
+            if parentGroup > 0, parentGroup != group, let argv = ClaudeProcess.commandLine(parent)?.argv,
+               ProgramReporter.isShell(argv), ClaudeProcess.name(parent) != "login" {
+                return NativeReporterShell(pid: parent, group: parentGroup,
                     startedSeconds: parentInfo.pbi_start_tvsec, startedMicroseconds: parentInfo.pbi_start_tvusec)
             }
             pid = parent
         }
-        return shell
+        return nil
     }
 
     private func nativeShellIsForeground(_ pane: Pane) -> Bool {
@@ -1551,10 +1566,18 @@ extension LmuxController {
 
     private func releaseExitedNativeCompletion(_ pane: Pane) {
         guard let reporter = pane.lastWords, nativeShellIsForeground(pane),
-              case .gone = ClaudeProcess.groupStatus(reporter.group),
-              pane.nativeProgramTurn.pendingCompletion != nil else { return }
-        pane.nativeProgramTurn.completionGraceExpired = true
-        releaseNativeCompletion(pane)
+              case .gone = ClaudeProcess.groupStatus(reporter.group) else { return }
+        if pane.nativeProgramTurn.pendingCompletion != nil {
+            pane.nativeProgramTurn.completionGraceExpired = true
+            releaseNativeCompletion(pane)
+        } else if pane.nativeProgramTurn.completionNotificationDeferred {
+            var agent = pane.agent
+            let focused = isPaneFocused(pane)
+            let notice = takeDeferredCompletionNotice(pane, reply: nil, agent: &agent, focused: focused)
+            if agent != pane.agent { pane.agent = agent }
+            apply(notice, to: pane, focused: focused)
+            forgetProgramReport(pane)
+        }
     }
 
     /// An exited reporter's final PTY output can still be pending while the shell owns the pane.
