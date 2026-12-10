@@ -31,7 +31,7 @@ findings:
   - { id: F23, severity: WARNING, dimension: 5C, scenario: "", file: "Core/Sources/LmuxHooks/AgentState.swift:434", fix: "更新 LmuxHooks README，說明 App 如何呼叫 PaneAgent 的用量限制解除 API。", status: fixed, reach: reachable }
   - { id: F24, severity: CRITICAL, dimension: 2, scenario: "", file: "App/Sources/LmuxUI/Agent.swift:202", fix: "接納可配對到同一回合的開始 hook，同時保留時間界線以拒絕前一回合資料。", status: fixed }
   - { id: F25, severity: CRITICAL, dimension: 1C, scenario: "", file: "App/Sources/lmux-apptest/GpuIdle.swift:507", fix: "以原始 GPU 設定驗證六次開關 workspace 的閒置 footprint 在第二次之後符合 8 MiB 增幅門檻。", status: fixed }
-  - { id: F26, severity: CRITICAL, dimension: 1C, scenario: "", file: "App/Sources/lmux-apptest/AgentHUDUITests.swift:724", fix: "在完整 App 套件捕捉 Codex 替代 session 接手同一 OSC 回合時的綁定、回合身分、開始時間及各個斷言結果，定位單獨重跑未重現的失敗。", status: open }
+  - { id: F26, severity: CRITICAL, dimension: 1C, scenario: "", file: "App/Sources/lmux-apptest/AgentHUDUITests.swift:724", fix: "為 Codex 重新綁定的測試資料在排隊前記錄 hook 收件時間，確認派送延遲超過配對視窗時仍保留同一 OSC 回合。", status: fixed }
 ---
 
 # OSC 7501 第 4 輪驗證
@@ -86,3 +86,7 @@ F2、F4 的先前重現已有修正，本輪在交錯順序中找到上述兩個
 - **循環 footprint 另有一次超標。** 原始 55 輪收齊取樣，220 次重繪皆正確，每輪都釋放了 swap chain 與 command queue。閒置 footprint 低點約在第 46 輪從 117.4 跳到 127.3 MiB，超過原本 6 MiB 門檻。當時附著影格的位元組數與 internal、compressed 合計大致維持原值，目前未定位增加來源。F25 的第二次和第六次關閉後皆為 116.8 MiB，通過。
 - **F26 保持開啟。** 加入綁定結果、前景資格、待綁定狀態、回合 ID 與起始時間是否一致，以及 binder 日誌。完整 App 的 Statusline 階段與五次單獨重跑各通過 104/104，未重現前次失敗。提交 `aa69787`。
 - Core 220/220。Claude CLI 端對端三組為 11/11、13/13、63/63，原生與 fallback 狀態各 7/7。Antigravity CLI 核准流程重跑 6/6，首次執行留下的暫存測試資料已移出 harness 目錄，重跑的清理也通過。輸出與配置快照在 `/tmp/osc7501-apply-r4/`。
+
+## F20 與 F26 定向修復
+
+- **F26 已修復測試資料的時間依賴。** 刻意在派送前等待 1.6 秒，超過原本 1.5 秒的配對視窗。缺少收件時間時，binder 把處理時間當成抵達時間，原斷言重現 103/104，候選 pane 為 0，OSC 回合 ID 和開始時間仍相同。在測試資料排隊前依正式 hook socket 的行為記錄收件時間，保留相同延遲後通過 104/104。Core 通過 220/220。這能重現並修正同一斷言的失敗模式，最初那次沒有足夠診斷可辨認原因。
