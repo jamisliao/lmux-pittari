@@ -754,7 +754,7 @@ public final class LmuxController: NSObject, NSWindowDelegate {
             }
             if let self, let pane, pane.runsClaude { self.scheduleOverlayRefresh(pane) }
         }
-        pane.view.header.onDoubleClick = { [weak self, weak pane] in
+        pane.onRename = { [weak self, weak pane] in
             guard let self, let pane else { return }
             self.promptRenamePane(pane)
         }
@@ -787,7 +787,7 @@ public final class LmuxController: NSObject, NSWindowDelegate {
         preview.openExternal = { [weak self] url in
             GhosttyRuntime.openTerminalURL(url.absoluteString, kind: GHOSTTY_ACTION_OPEN_URL_KIND_UNKNOWN, window: self?.window)
         }
-        pane.view.header.onDoubleClick = { [weak self, weak pane] in
+        pane.onRename = { [weak self, weak pane] in
             guard let self, let pane else { return }
             self.promptRenamePane(pane)
         }
@@ -900,7 +900,7 @@ public final class LmuxController: NSObject, NSWindowDelegate {
         scheduleWaitCheck()  // (a wait on it, or on its workspace, may be over: target gone)
         if let s = pane.surface { panesBySurface[ObjectIdentifier(s)] = nil }
         dismissCard(pane)
-        pane.view.removeFromSuperview()
+        pane.existingView?.removeFromSuperview()
         pane.surface?.close()
         pane.preview?.close()
     }
@@ -1343,8 +1343,10 @@ public final class LmuxController: NSObject, NSWindowDelegate {
             let leaf = ws.root.find(p)
             let isShown = shown.contains { $0 === p }
             let visible = isShown && (zoomed == nil || p === zoomed)
-            p.view.showsHeader = ws.isSplit && zoomed == nil
-            if let leaf, leaf.hasStrip, isShown { p.view.tabStrip = leaf.strip } else { p.view.tabStrip = nil }
+            if let view = p.existingView {
+                view.showsHeader = ws.isSplit && zoomed == nil
+                if let leaf, leaf.hasStrip, isShown { view.tabStrip = leaf.strip } else { view.tabStrip = nil }
+            }
             p.surface?.setOcclusion(visible: windowShown && visible, inWindow: visible && windowKeepsFrames)
             if visible { scheduleOverlayRefresh(p); showPendingRewindNote(p) }
         }
@@ -1511,7 +1513,11 @@ public final class LmuxController: NSObject, NSWindowDelegate {
     /// Pane header texts of a workspace (duplicates disambiguated).
     func refreshHeaders(_ ws: Workspace) {
         let titles = ws.headerTitles(running: ClaudeProcess.foregroundName)
-        for p in ws.panes { p.view.setHeaderTitle(titles[ObjectIdentifier(p)] ?? p.headerTitle) }
+        for p in ws.panes {
+            let title = titles[ObjectIdentifier(p)] ?? p.headerTitle
+            p.displayHeaderTitle = title
+            p.existingView?.setHeaderTitle(title)
+        }
         refreshTabStrips(ws)
     }
 
@@ -1534,12 +1540,12 @@ public final class LmuxController: NSObject, NSWindowDelegate {
                 let focused = !inspectorFocused && ws === sel && ws.focusedPane === p
                 if p.isFocused != focused { p.isFocused = focused }
                 if focused && active && p.unread > 0 { p.unread = 0 }
-                if ws === sel {
-                    p.view.isFocused = focused
-                    p.view.ring.setShown(p.showsRing && settings.unreadRing, animated: !model.reduceMotion)
-                    p.view.header.focused = focused
-                    p.view.header.needsInput = p.needsInput
-                    p.view.header.modeBadge = p.modeBadge
+                if ws === sel, let view = p.existingView {
+                    view.isFocused = focused
+                    view.ring.setShown(p.showsRing && settings.unreadRing, animated: !model.reduceMotion)
+                    view.header.focused = focused
+                    view.header.needsInput = p.needsInput
+                    view.header.modeBadge = p.modeBadge
                 }
             }
         }
@@ -1750,7 +1756,7 @@ public final class LmuxController: NSObject, NSWindowDelegate {
         case GHOSTTY_ACTION_SEARCH_TOTAL:
             guard let pane else { return false }
             let t = action.action.search_total.total
-            onMain { self.searchCounts(pane, total: t >= 0 ? Int(t) : nil, selected: pane.view.overlay.findBar?.selected) }
+            onMain { self.searchCounts(pane, total: t >= 0 ? Int(t) : nil, selected: pane.existingView?.overlay.findBar?.selected) }
             return true
         case GHOSTTY_ACTION_SEARCH_SELECTED:
             guard let pane else { return false }

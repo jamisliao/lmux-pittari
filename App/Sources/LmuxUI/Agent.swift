@@ -637,10 +637,12 @@ extension LmuxController {
             if focused && active && p.unread > 0 { p.unread = 0 }
             if ws === sel {
                 shown = true
-                p.view.ring.setShown(p.showsRing && settings.unreadRing, animated: !model.reduceMotion)
-                p.view.header.focused = focused
-                p.view.header.needsInput = p.needsInput
-                p.view.header.modeBadge = p.modeBadge
+                if let view = p.existingView {
+                    view.ring.setShown(p.showsRing && settings.unreadRing, animated: !model.reduceMotion)
+                    view.header.focused = focused
+                    view.header.needsInput = p.needsInput
+                    view.header.modeBadge = p.modeBadge
+                }
             }
         }
         if shown, let sel {

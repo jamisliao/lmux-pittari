@@ -165,6 +165,39 @@ func runGpuIdle(control: Bool = false) async -> Int32 {
     c.root.layoutSubtreeIfNeeded()
     let state = URL(fileURLWithPath: env["LMUX_STATE_DIR"]!)
     let prog = tailProgram(state)
+    if let value = env["LMUX_BACKGROUND_PANE_COUNT"], let count = Int(value), [0, 1, 2, 4, 8].contains(count) {
+        r.section = "background pane cost"
+        let eager = env["LMUX_BACKGROUND_PANE_EAGER"] == "1"
+        await sleepMs(idleRelease)
+        guard let before = IdleSample(panes: []) else {
+            r.check("memory baseline is available", false)
+            return finish(r, c)
+        }
+        let panes = (0..<count).map { _ in
+            let pane = c.newWorkspace(select: false, program: prog).panes[0]
+            if eager { _ = pane.view }
+            return pane
+        }
+        let afterCreate = IdleSample(panes: panes)
+        var ready = 0
+        for pane in panes where await sinks.waitReady(pane.id) {
+            ready += 1
+            emit(pane, "background-payload\r\n")
+        }
+        let received = await waitFor(3) { panes.allSatisfy { $0.surface?.activeText()?.contains("background-payload") == true } }
+        let afterOutput = IdleSample(panes: panes)
+        await sleepMs(idleRelease)
+        let paneViews = panes.count { $0.existingView != nil }
+        guard let created = afterCreate, let output = afterOutput, let idle = IdleSample(panes: panes) else {
+            r.check("create, output and idle memory samples are available", false)
+            return finish(r, c)
+        }
+        print(String(format: "      background sample count=%d eager=%d views=%d baseline=%.2f create=%.2f output=%.2f idle=%.2f MiB",
+                     count, eager ? 1 : 0, paneViews, before.footprint, created.footprint, output.footprint, idle.footprint))
+        r.check("all background programs start and their output reaches the terminal", ready == count && received)
+        r.check("pane views match the requested construction strategy", paneViews == (eager ? count : 0))
+        return finish(r, c)
+    }
     // Nothing is focused (the window isn't key in headless runs, and the patch keeps the focused
     // surface's resources): every pane may release.
     func unfocusAll() { for p in c.model.workspaces.flatMap(\.panes) { p.surface!.focusDidChange(false) } }

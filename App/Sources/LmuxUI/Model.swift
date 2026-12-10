@@ -86,7 +86,17 @@ public final class Pane: Identifiable {
     }
     /// 終端機前景程式的 process group；預覽 tab 沒有程式，是 0（跟沒有前景程式的終端機一樣）。
     public var foregroundPID: pid_t { surface?.foregroundPID ?? 0 }
-    @ObservationIgnored public private(set) lazy var view = PaneView(pane: self)
+    @ObservationIgnored private(set) var existingView: PaneView?
+    @ObservationIgnored var onRename: (() -> Void)?
+    @ObservationIgnored var displayHeaderTitle: String?
+    public var view: PaneView {
+        if let existingView { return existingView }
+        let view = PaneView(pane: self)
+        view.header.onDoubleClick = onRename
+        view.setHeaderTitle(displayHeaderTitle ?? headerTitle)
+        existingView = view
+        return view
+    }
     @ObservationIgnored public weak var workspace: Workspace?
 
     /// Terminal title (OSC 0/2).

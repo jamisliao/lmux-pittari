@@ -613,9 +613,10 @@ extension LmuxController {
     }
 
     func hideHoverActions(_ pane: Pane) {
-        pane.view.overlay.turnBar?.setShown(false)
-        pane.view.overlay.turnBand = nil
-        pane.view.overlay.showTip(nil)
+        guard let overlay = pane.existingView?.overlay else { return }
+        overlay.turnBar?.setShown(false)
+        overlay.turnBand = nil
+        overlay.showTip(nil)
     }
 
     // MARK: - Input label (R7)
@@ -635,7 +636,7 @@ extension LmuxController {
 
     /// Workspace accent + title over the rule above Claude's input box.
     func refreshInputLabel(_ pane: Pane) {
-        let ov = pane.view.overlay
+        guard let ov = pane.existingView?.overlay else { return }
         // Only with 2+ workspaces: with one there is no wrong session to guard against.
         guard pane.runsClaude, let ws = pane.workspace, ws === model.selected, !pane.busy, model.workspaces.count >= 2 else {
             ov.inputLabel.isHidden = true
@@ -743,12 +744,13 @@ extension LmuxController {
     }
 
     func dismissCard(_ pane: Pane) {
-        if let m = pane.view.overlay.card?.keyMonitor {
+        let overlay = pane.existingView?.overlay
+        if let m = overlay?.card?.keyMonitor {
             NSEvent.removeMonitor(m)
-            pane.view.overlay.card?.keyMonitor = nil
+            overlay?.card?.keyMonitor = nil
         }
-        pane.view.overlay.card?.removeFromSuperview()
-        pane.view.overlay.card = nil
+        overlay?.card?.removeFromSuperview()
+        overlay?.card = nil
         pane.surface?.keyInterceptor = nil
     }
 
@@ -784,8 +786,8 @@ extension LmuxController {
     }
 
     func hideToast(_ pane: Pane) {
-        pane.view.overlay.toast?.removeFromSuperview()
-        pane.view.overlay.toast = nil
+        pane.existingView?.overlay.toast?.removeFromSuperview()
+        pane.existingView?.overlay.toast = nil
     }
 
     // MARK: - Copy original (R10)
@@ -876,7 +878,7 @@ extension LmuxController {
         if !pane.needsInput { checkClaudeWorkingAfterInput(pane) }
         // The prompt leaves the input box and Claude redraws below it: the label goes with
         // the old box and comes back over the new one.
-        pane.view.overlay.inputLabel.isHidden = true
+        pane.existingView?.overlay.inputLabel.isHidden = true
         scheduleOverlayRefresh(pane, delay: 0.3)
     }
 
@@ -896,7 +898,7 @@ extension LmuxController {
     }
 
     /// Whether a confirm card is up in `pane` (tests).
-    func cardShown(_ pane: Pane) -> Bool { pane.view.overlay.card != nil }
+    func cardShown(_ pane: Pane) -> Bool { pane.existingView?.overlay.card != nil }
 
     // MARK: - Undo send (R7)
 

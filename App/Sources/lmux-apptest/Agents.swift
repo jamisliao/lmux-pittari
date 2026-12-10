@@ -625,6 +625,25 @@ func runAgents() async -> Int32 {
             bg.status == 0 && bgWS != nil && c.model.selectedID == selected0 && c.model.selected?.focusedPane?.id == focused0
             && bg.out.hasPrefix("workspace \(bgWS?.id ?? "?") pane "), bg.out + bg.err)
     r.check("…its command runs there", await sinks.wait(bgPane, contains: "echo bg"), sinks.text(bgPane))
+    if let pane = c.pane(id: bgPane), let workspace = bgWS {
+        r.check("…a background terminal starts without a pane view", pane.surface?.surface != nil && pane.existingView == nil)
+        var hook = HookEvent(paneID: pane.id, name: "SessionStart")
+        hook.sessionID = "background-view"
+        c.handleHook(hook)
+        hook = HookEvent(paneID: pane.id, name: "SessionEnd")
+        hook.sessionID = "background-view"
+        c.handleHook(hook)
+        r.check("…background hook updates do not build a pane view", pane.existingView == nil)
+        c.select(workspace)
+        r.check("…selecting the workspace builds and wires the pane view",
+                pane.existingView?.header.onDoubleClick != nil && pane.surface?.superview === pane.existingView)
+        if let selected0, let original = c.model.workspaces.first(where: { $0.id == selected0 }) { c.select(original) }
+    }
+    let neverShown = c.newWorkspace(select: false)
+    let neverShownPane = neverShown.panes[0]
+    c.closeWorkspace(neverShown)
+    r.check("…closing an unseen terminal does not build its pane view",
+            neverShownPane.existingView == nil && neverShownPane.surface?.surface == nil)
     let fg = await runProcess(cli, ["new-workspace"], env: cliEnv)
     r.check("…without it, unchanged: the new workspace is selected", fg.status == 0
             && fg.out.contains(c.model.selectedID ?? "?") && c.model.selectedID != selected0, fg.out)
