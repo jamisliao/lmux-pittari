@@ -454,6 +454,7 @@ func runGpuIdle(control: Bool = false) async -> Int32 {
     var retainedPanes = 0
     var retainedFrameLayers = 0
     var closeDiagnostics: [String] = []
+    let trackClosedObjects = env["LMUX_GPU_IDLE_TRACK_CLOSED"] == "1"
     @MainActor class ClosedPane {
         weak var pane: Pane?
         weak var layer: CALayer?
@@ -463,6 +464,18 @@ func runGpuIdle(control: Bool = false) async -> Int32 {
             layer = pane.surface?.layer
         }
     }
+    @MainActor class ClosedWorkspace {
+        weak var workspace: Workspace?
+        let panes: [ClosedPane]
+        let paneIDs: [String]
+
+        init(_ workspace: Workspace, panes: [Pane]) {
+            self.workspace = workspace
+            self.panes = panes.map(ClosedPane.init)
+            paneIDs = panes.map(\.id)
+        }
+    }
+    var closedObjects: [ClosedWorkspace] = []
     for round in 1...6 {
         weak var closedWorkspace: Workspace?
         let closedPanes: [ClosedPane]
@@ -473,6 +486,7 @@ func runGpuIdle(control: Bool = false) async -> Int32 {
             let q0 = w.panes[0]
             let qs = [q0] + [c.split(q0, .right, program: prog), c.split(q0, .down, program: prog)].compactMap { $0 }
             closedPanes = qs.map(ClosedPane.init)
+            if trackClosedObjects { closedObjects.append(ClosedWorkspace(w, panes: qs)) }
             for q in qs { _ = await sinks.waitReady(q.id); band(q) }
             unfocusAll()
             let drew = await waitFor(3) { qs.allSatisfy { (stats($0)?.red ?? 0) > 0 } }
@@ -499,6 +513,17 @@ func runGpuIdle(control: Bool = false) async -> Int32 {
         if closedWorkspace != nil { retainedWorkspaces += 1 }
         retainedPanes += closedPanes.filter { $0.pane != nil }.count
         retainedFrameLayers += closedPanes.filter { $0.layer?.contents != nil }.count
+        if trackClosedObjects {
+            let probes = closedObjects.flatMap(\.panes)
+            let live = probes.compactMap(\.pane)
+            let indexed = closedObjects.flatMap(\.paneIDs).count { c.pane(id: $0) != nil }
+            let surfaces = live.count { $0.surface?.surface != nil }
+            let workspaces = closedObjects.compactMap(\.workspace)
+            print("      closed-object sample \(round): \(workspaces.count) workspaces, \(live.count) panes, \(indexed) indexed, \(surfaces) native surfaces")
+            for workspace in workspaces {
+                print("        workspace \(workspace.id) \(Unmanaged.passUnretained(workspace).toOpaque())")
+            }
+        }
     }
     let completeCloseSamples = openClose.count == 6
     var flat = completeCloseSamples && openClose[5] - openClose[1] < 8
@@ -527,7 +552,7 @@ func runGpuIdle(control: Bool = false) async -> Int32 {
     }
     r.check("all six temporary workspaces drew three panes before closing", drawnRounds == 6, "\(drawnRounds)/6")
     r.check("closing clears the temporary frame layers", closedDrawnFrames == 0 && retainedFrameLayers == 0,
-            "\(closedDrawnFrames) frame layers still populated at close, \(retainedFrameLayers) after idle; \(retainedWorkspaces) workspaces and \(retainedPanes) panes still alive after idle")
+            "\(closedDrawnFrames) frame layers still populated at close, \(retainedFrameLayers) after idle; \(retainedWorkspaces) workspace and \(retainedPanes) pane observations across all rounds")
     r.check("all six close rounds produced a footprint sample", completeCloseSamples, "\(openClose.count)/6")
     r.check("a workspace of 3 drawing panes opened and closed 6 times: memory flat after the 2nd (within 8MB)",
             flat, openClose.map { String(format: "%.1f", $0) }.joined(separator: " ") + " MiB"
