@@ -109,6 +109,7 @@ extension LmuxController {
         p.agent = a
         log("usage limit wait ended (reset time passed): pane=\(p.id.prefix(8))")
         apply(t, to: p, focused: focused)
+        releaseNativeCompletion(p)
     }
 
     /// Re-derive every row's unattended state, quiet hints and usage-limit waits, and arm the one

@@ -893,6 +893,7 @@ public final class LmuxController: NSObject, NSWindowDelegate {
         interruptChecks[pane.id] = nil
         transcriptReads[pane.id] = nil
         pane.programExitWatch?.cancel()
+        pane.nativeForegroundWatch?.cancel()
         invalidateProgramArgv(pane)
         panesByID[pane.id] = nil
         model.askStore.markPaneClosed(pane.id)

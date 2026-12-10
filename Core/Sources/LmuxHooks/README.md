@@ -39,3 +39,7 @@ The bridge preserves the configured status line command's stdin and output while
 ## Subagent activity
 
 `PaneAgent.subagentActivities` keeps active child records and a limited number of recent completions within the parent session. Activity can still be known when a start or end time is missing. Claude's `SubagentStop` reports `agent_transcript_path` separately from the parent transcript. Usage is optional and can be recorded for the matching child after reading its attributable transcript.
+
+## Usage limits and terminal status
+
+`PaneAgent.resumeFromUsageLimit(on:)` lets the App apply the main-agent hook rules for ending a usage-limit wait while OSC controls ordinary pane state. It clears the limit without changing the visible agent state or emitting a notification.

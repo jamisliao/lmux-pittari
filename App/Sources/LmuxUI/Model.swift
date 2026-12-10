@@ -257,10 +257,14 @@ public final class Pane: Identifiable {
     /// Fires when the reporter's process exits (kqueue, no polling): a reporter that dies without
     /// `clear` doesn't leave the row running until the next title change.
     @ObservationIgnored var programExitWatch: DispatchSourceProcess?
+    /// Samples the PTY foreground group while a native reporter is attached or has final output queued.
+    @ObservationIgnored var nativeForegroundWatch: DispatchSourceTimer?
     /// The reporter that exited (forgotten): its last words, still on their way through the pty,
-    /// count once until the next title change.
+    /// count once while the shell is foreground and before another job takes over.
     @ObservationIgnored var lastWords: (app: String, group: pid_t)?
     @ObservationIgnored var departedNativeGroup: pid_t?
+    /// A confirmed result can outlive the reporter binding until a new turn starts.
+    @ObservationIgnored var nativeResultAgent: AgentKind?
     /// The foreground job's argv, looked up once per job (`fromReporter`): a file full of reports
     /// costs one process lookup, and one "ignored" log line (the job it was logged for).
     @ObservationIgnored var programArgv: (group: pid_t, argv: [String])?
@@ -861,6 +865,7 @@ struct NativeProgramTurn {
     var previousPermissionIDs: [String] = []
     var lastWaitEndedAt: Date?
     var completionNotification: UUID?
+    var reportedCompletion: SurfaceView.ProgramStatus?
     var failureNotification: UUID?
     var pendingCompletion: SurfaceView.ProgramStatus?
     var completionGraceExpired = false
