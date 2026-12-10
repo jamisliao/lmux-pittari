@@ -495,6 +495,26 @@ private func checkNativeLifecycle(_ c: LmuxController, _ r: Report, _ pane: Pane
             pane.agent.state == .done && count("done") == beforeLateBackground + 1)
 
     report(.working)
+    let beforeReorderedStop = count("done")
+    report(.done)
+    let parentStopTime = clock_gettime_nsec_np(CLOCK_REALTIME)
+    hook("SubagentStop") {
+        $0.agentID = "finished-before-delivery"
+        $0.sentAtNanos = parentStopTime + 1
+    }
+    r.check("a child Stop alone does not settle the main turn",
+            pane.agent.state == .running && count("done") == beforeReorderedStop)
+    hook("Stop") {
+        $0.sentAtNanos = parentStopTime
+        $0.backgroundSubagentIDs = ["finished-before-delivery", "still-running"]
+    }
+    r.check("a delayed main Stop does not restart a child that already finished",
+            pane.agent.activeSubagents == ["still-running"] && count("done") == beforeReorderedStop)
+    hook("SubagentStop") { $0.agentID = "still-running" }
+    r.check("the remaining child releases the reordered completion once",
+            pane.agent.state == .done && count("done") == beforeReorderedStop + 1)
+
+    report(.working)
     hook("Stop") { $0.lastAssistantMessage = "completed before exit" }
     report(.done)
     report(.clear)

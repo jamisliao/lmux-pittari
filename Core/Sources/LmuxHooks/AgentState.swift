@@ -255,8 +255,11 @@ public struct PaneAgent: Sendable, Equatable {
         case .stop:
             guard !e.isSubagent else { break }
             if let ids = e.backgroundSubagentIDs, !ids.isEmpty {
-                // Paused, not finished: the background subagents wake it again. Claude Code's list wins.
-                activeSubagents = Set(ids.prefix(Self.subagentCap))
+                // The Stop lists children running when it was sent. A child's newer Stop
+                // may already have arrived by the time we receive that list.
+                activeSubagents = Set(ids.prefix(Self.subagentCap).filter {
+                    !subagentActivity.stopped($0, after: e)
+                })
                 awaitingBackgroundSubagents = true
                 if case .needsInput = state { break }  // a background subagent's dialog is still up
                 blockingAgent = nil
