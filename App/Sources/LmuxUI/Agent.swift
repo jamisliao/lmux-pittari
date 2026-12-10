@@ -415,9 +415,12 @@ extension LmuxController {
             history.scheduleRefresh()
             if usesNativeOSC {
                 let reporter = pane.programApp.map { (app: $0, group: pane.programGroup) }
-                let retainReporter = !preservesNativeResult || pane.nativeProgramTurn.completionNotificationDeferred
-                forgetProgramReport(pane, preservingNativeTurn: retainReporter)
-                if retainReporter, let reporter { retainNativeLastWords(pane, reporter) }
+                let preserveTurn = !preservesNativeResult || pane.nativeProgramTurn.completionNotificationDeferred
+                forgetProgramReport(pane, preservingNativeTurn: preserveTurn)
+                // A foreground reporter can still clear older events after its result was published.
+                if let reporter, preserveTurn || reporter.group == pane.foregroundPID {
+                    retainNativeLastWords(pane, reporter)
+                }
             }
             if usesNativeOSC || exitedNative { releaseExitedNativeCompletion(pane) }
             preservesNativeResult = preservesNativeResult || (pane.nativeResultAgent == e.agent && pane.agent.state == .done)

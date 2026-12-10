@@ -3,12 +3,20 @@ import LmuxHooks
 import LmuxTerminal
 @testable import LmuxUI
 
+private func antigravityStartupReady(app: String?, report: SurfaceView.ProgramStatus.State?,
+                                     onboardingChoice: String?, handled: Set<String>) -> Bool {
+    (app == "antigravity" && report == .idle)
+        || onboardingChoice.map { !handled.contains($0) } == true
+}
+
 // @feature: osc7501-agent-status.feature
 // @scenario: Antigravity 回報正在等待使用者
 @MainActor
 func runNativeAntigravity() async -> Int32 {
     let r = Report()
     r.section = "agy-native"
+    r.check("first-run onboarding can advance before OSC attaches",
+            antigravityStartupReady(app: nil, report: nil, onboardingChoice: "theme", handled: []))
     guard let executable = env["LMUX_AGY_E2E_BIN"], let cwd = env["LMUX_AGY_E2E_CWD"] else {
         print("FAIL  [agy-native] run the live test with App/scripts/apptest.sh --agy-native")
         return 1
@@ -40,12 +48,12 @@ func runNativeAntigravity() async -> Int32 {
     var handled: Set<String> = []
     for _ in 0..<6 {
         let readyForInput = await waitFor(12) {
-            pane.programApp == "antigravity" && (pane.programReport == .idle
-                || onboardingChoice().map { !handled.contains($0) } == true)
+            antigravityStartupReady(app: pane.programApp, report: pane.programReport,
+                                    onboardingChoice: onboardingChoice(), handled: handled)
         }
-        guard readyForInput, pane.programReport != .idle, let choice = onboardingChoice() else { break }
+        guard readyForInput, !(pane.programApp == "antigravity" && pane.programReport == .idle),
+              let choice = onboardingChoice(), handled.insert(choice).inserted else { break }
         // Confirm onboarding only in the empty workspace and disposable profile.
-        handled.insert(choice)
         if choice == "previous" {
             terminal.sendKey(keyCode: 0x7D, codepoint: 0)
         } else if choice == "next" {
@@ -202,7 +210,7 @@ private func checkNativeReporterExit(_ c: LmuxController, _ r: Report, in root: 
         report("blocked")
         wait("report-done")
         report("done")
-    if instance in ("second", "nested", "cleared"):
+    if instance in ("second", "nested", "cleared", "published"):
         wait("report-" + instance + "-done")
         report("done")
     wait("leave-" + instance)
@@ -355,7 +363,7 @@ private func checkNativeReporterExit(_ c: LmuxController, _ r: Report, in root: 
     read -rs x
     """.write(to: outer, atomically: true, encoding: .utf8)
 
-    for instance in ["nested", "cleared"] {
+    for instance in ["nested", "cleared", "published"] {
         let script = root.appendingPathComponent("launch-\(instance)")
         let shell = instance == "nested" ? outer : inner
         try! """
@@ -394,6 +402,29 @@ private func checkNativeReporterExit(_ c: LmuxController, _ r: Report, in root: 
             c.programStatus(reporter, .init(state: .clear, app: "claude-code", foregroundGroup: reporterGroup))
             r.check("the foreground reporter's clear cancels an unpublished result after SessionEnd",
                     retained && reporter.nativeProgramTurn.pendingCompletion == nil && reporter.agent.state == .idle)
+        } else if instance == "published" {
+            var stop = HookEvent(paneID: reporter.id, name: "Stop")
+            stop.sessionID = start.sessionID
+            stop.claudePGID = reporterGroup
+            c.handleHook(stop)
+            let published = await waitFor(2) { reporter.agent.state == .done && resultCount() == 1 }
+            r.check("the foreground reporter publishes its result before SessionEnd", published)
+            var sessionEnd = HookEvent(paneID: reporter.id, name: "SessionEnd")
+            sessionEnd.sessionID = start.sessionID
+            sessionEnd.claudePGID = reporterGroup
+            c.handleHook(sessionEnd)
+            var delayed = HookEvent(paneID: reporter.id, name: "PreCompact")
+            delayed.sessionID = start.sessionID
+            delayed.claudePGID = reporterGroup
+            delayed.sentAtNanos = clock_gettime_nsec_np(CLOCK_REALTIME)
+            let clearAt = clock_gettime_nsec_np(CLOCK_REALTIME)
+            c.programStatus(reporter, .init(state: .clear, app: "claude-code", foregroundGroup: reporterGroup,
+                                             observedAtNanos: clearAt))
+            r.check("the foreground reporter's clear sets the event cutoff after its result was published",
+                    reporter.nativeInvalidatedAtNanos == clearAt)
+            c.handleHook(delayed)
+            r.check("a hook from before clear leaves the published result and ended session intact",
+                    reporter.agent.state == .done && resultCount() == 1 && reporter.claudeSessionID == nil)
         } else {
             let expired = await waitFor(5) { reporter.agent.state == .done }
             r.check("the OSC-only turn stays unpublished while its reporter is still running", expired && resultCount() == 0)
@@ -407,6 +438,10 @@ private func checkNativeReporterExit(_ c: LmuxController, _ r: Report, in root: 
             let published = await waitFor(3) { resultCount() == 1 }
             r.check("the original nested shell regains the foreground and publishes the deferred result once",
                     exited && published && reporter.agent.state == .done)
+        } else if instance == "published" {
+            c.programMayBeGone(reporter)
+            r.check("clear preserves the published result and its single notice after the reporter exits",
+                    exited && reporter.agent.state == .done && resultCount() == 1)
         } else {
             c.programMayBeGone(reporter)
             r.check("the cancelled result stays gone after the reporter exits", exited && resultCount() == 0
