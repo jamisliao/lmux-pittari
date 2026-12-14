@@ -102,8 +102,9 @@ App/scripts/readme.sh hero       # site hero video (2000 px, H.264 CRF 21 / VP9 
   the status. A group of zero marks output whose ownership is uncertain. Hooks still supply
   session data, activity details, and special states such as usage limits and background work.
   System notifications are posted
-  only from the state machine's `notify` decision (never for the focused pane). Typing into a pane clears its
-  needs-input. Claude sends no hook when Esc / ⌃C interrupts a turn, so the key arms one look at ~0.3 s (and, if
+  only from the state machine's `notify` decision (never for the focused pane). Typing can clear a hook-based
+  needs-input state. A wait reported through native OSC remains until the agent reports or its matching hook
+  confirms a state change. Claude sends no hook when Esc / ⌃C interrupts a turn, so the key arms one look at ~0.3 s (and, if
   needed, ~1.2 s) at the transcript's newly appended tail: the `[Request interrupted by user…]` marker, or Claude's
   terminal title back to `✳` (Esc before any reply writes no marker) -> `PaneAgent.userInterrupted()`, idle with no
   alert, notification or unread. A hook arriving first cancels the look; an Esc that stopped nothing leaves the pane
@@ -220,12 +221,14 @@ App/scripts/readme.sh hero       # site hero video (2000 px, H.264 CRF 21 / VP9 
   Claude transcripts (only read, never archived); Copy original uses Stop's `last_assistant_message` or the rollout.
   ×, ✎ and ⌘Z undo are refused for Codex panes. If `codex` starts and no hook arrives within 8 s, one note in that
   pane (trust the hooks, or check that hooks are on in Codex), once per launch.
-- **Antigravity (`agy` CLI)**: hooks only, never a wrapper. `lmux-hook agy <Event>` tags events with `agy` and
-  writes into the top-level `"lmux"` group of `~/.gemini/config/hooks.json` (overridable via `LMUX_AGY_HOOKS_PATH`),
-  leaving foreign groups untouched. Outside lmux, the shell fallback emits `{"decision":"allow"}` for
-  `PreToolUse` and `Stop`, and `{}` for the other events.
-  Multi-invocation turns (`PreInvocation` / `PostInvocation`), `ask_question` / `ask_permission`, and `Stop`
-  (`terminationReason` -> done/failed/interrupt) drive `PaneAgent`. Cancellation leaves the session bound for
+- **Antigravity (`agy` CLI)**: native OSC 7501 plus hooks, never a wrapper. Valid OSC 7501 reports from the
+  foreground `agy` process update regular states (`working`, `blocked`, `done`, `error`, `idle`) directly.
+  `lmux-hook agy <Event>` tags events with `agy` and writes into the top-level `"lmux"` group of
+  `~/.gemini/config/hooks.json` (overridable via `LMUX_AGY_HOOKS_PATH`), leaving foreign groups untouched.
+  Outside lmux, the shell fallback emits `{"decision":"allow"}` for `PreToolUse` and `Stop`, and `{}` for the
+  other events. Hooks act as the fallback when OSC 7501 is unavailable and supply session binding, activity
+  details, and lifecycle events (`PreInvocation` / `PostInvocation`, `ask_question` / `ask_permission`, and
+  `Stop` with `terminationReason` -> done/failed/interrupt) to `PaneAgent`. Cancellation leaves the session bound for
   resuming and returns the footer to idle. Restore types `agy <safe flags> --resume <id>`
   via `AgyCommand` (stripping one-shot/secret flags). Claude-only features (Rewind, Undo Send, `TranscriptIndex`)
   are guarded off for `.agy` panes; `AgyHooksSetup` and `SettingsModel` (`agyFound`, `agyHooksInstalled`) manage

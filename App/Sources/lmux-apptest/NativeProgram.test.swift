@@ -155,6 +155,18 @@ func checkNativeReporters(_ c: LmuxController, _ r: Report, in directory: URL) a
             continue
         }
         r.check("\(app) negotiated on its PTY", negotiated)
+        if agent == .agy, negotiated {
+            // @feature: osc7501-agent-status.feature
+            // @scenario: OSC 狀態與通知可在未安裝 hook 時運作
+            let states: [SurfaceView.ProgramStatus.State] = [.working, .done, .idle, .blocked, .working, .done]
+            for state in states {
+                c.programStatus(pane, .init(state: state, app: app, foregroundGroup: pane.foregroundPID))
+            }
+            let notices = c.model.notifications.filter { $0.paneID == pane.id && $0.kind == "done" }
+            r.check("an OSC-only turn first observed as blocked gets its own completion",
+                    pane.claudeSessionID == nil && pane.agent.state == .done && notices.count == 2)
+            c.clearStatus(pane)
+        }
         var hook = HookEvent(paneID: pane.id, name: "SessionStart")
         hook.agent = agent
         hook.sessionID = "\(executable)-native-session"
@@ -195,11 +207,12 @@ private func checkNativeReporterExit(_ c: LmuxController, _ r: Report, in root: 
     pty = os.open("/dev/tty", os.O_RDWR)
     previous = termios.tcgetattr(pty)
     tty.setraw(pty)
+    app = b"antigravity" if instance == "agy" else b"claude-code"
     def wait(path):
         while not (root / path).exists():
             time.sleep(0.01)
     def report(state):
-        os.write(pty, b"\x1b]7501;state=" + state.encode() + b":app=claude-code\x07")
+        os.write(pty, b"\x1b]7501;state=" + state.encode() + b":app=" + app + b"\x07")
     if instance == "second":
         os.write(pty, b"\x07")
     os.write(pty, b"\x1b]7501;?\x07")
@@ -213,6 +226,19 @@ private func checkNativeReporterExit(_ c: LmuxController, _ r: Report, in root: 
     if instance in ("second", "nested", "cleared", "published"):
         wait("report-" + instance + "-done")
         report("done")
+    if instance == "cleared":
+        wait("report-before-ui-clear")
+        report("blocked")
+        os.write(pty, b"\x1b]7501;?\x07")
+        deadline = time.monotonic() + 3
+        reply = b""
+        while (remaining := deadline - time.monotonic()) > 0:
+            if not select.select([pty], [], [], remaining)[0]:
+                break
+            reply += os.read(pty, 4096)
+            if b"\x1b]7501;?:states=" in reply:
+                (root / "parsed-before-ui-clear").touch()
+                break
     wait("leave-" + instance)
     if instance == "first":
         os.write(pty, b"\x1b]7501;state=done:app=claude-code")
@@ -402,6 +428,29 @@ private func checkNativeReporterExit(_ c: LmuxController, _ r: Report, in root: 
             c.programStatus(reporter, .init(state: .clear, app: "claude-code", foregroundGroup: reporterGroup))
             r.check("the foreground reporter's clear cancels an unpublished result after SessionEnd",
                     retained && reporter.nativeProgramTurn.pendingCompletion == nil && reporter.agent.state == .idle)
+            if let surface = reporter.surface, let receive = surface.onProgramStatus {
+                var delivered = false
+                surface.onProgramStatus = { status in
+                    receive(status)
+                    if status.state == .blocked { delivered = true }
+                }
+                let parsed = root.appendingPathComponent("parsed-before-ui-clear").path
+                touch("report-before-ui-clear")
+                // The PTY capability reply acknowledges parsing while mailbox delivery is still queued.
+                let deadline = DispatchTime.now() + .seconds(3)
+                while !fm.fileExists(atPath: parsed), DispatchTime.now() < deadline { usleep(10_000) }
+                let acknowledged = fm.fileExists(atPath: parsed)
+                let noticeCount = c.model.notifications.count
+                c.clearStatus(reporter)
+                let staleReportArrived = await waitFor(2) { delivered }
+                surface.onProgramStatus = receive
+                r.check("Clear Status rejects OSC parsed before its queued callback",
+                        acknowledged && staleReportArrived && reporter.agent.state == .idle
+                        && c.model.notifications.count == noticeCount,
+                        "parsed=\(acknowledged) delivered=\(staleReportArrived) state=\(reporter.agent.state)")
+            } else {
+                r.check("reporter surface installed for the clear-order probe", false)
+            }
         } else if instance == "published" {
             var stop = HookEvent(paneID: reporter.id, name: "Stop")
             stop.sessionID = start.sessionID
@@ -450,10 +499,17 @@ private func checkNativeReporterExit(_ c: LmuxController, _ r: Report, in root: 
         }
     }
 
+    let agy = root.appendingPathComponent("agy")
+    try! fm.copyItem(at: cli, to: agy)
     let jobControl = root.appendingPathComponent("job-control")
     try! """
     #!/bin/sh
-    HISTFILE=/dev/null exec /bin/bash --norc --noprofile -i -c "'\(cli.path)' stopped; while read -r x; do '\(cli.path)' successor; done"
+    HISTFILE=/dev/null exec /bin/bash --norc --noprofile -i -c "'\(cli.path)' stopped; while :; do
+        : > '\(root.path)/awaiting-input'
+        read -r x || break
+        /bin/rm '\(root.path)/awaiting-input'
+        if [[ -e '\(root.path)/switch-to-agy' ]]; then '\(agy.path)' agy; else '\(cli.path)' successor; fi
+    done"
     """.write(to: jobControl, atomically: true, encoding: .utf8)
     chmod(jobControl.path, 0o755)
     let job = c.newWorkspace(select: false, program: jobControl.path)
@@ -515,6 +571,72 @@ private func checkNativeReporterExit(_ c: LmuxController, _ r: Report, in root: 
     c.handleHook(lateEnd)
     r.check("clear retains enough ownership history to reject the old SessionEnd",
             successorExited && thirdOwnsForeground && suspended.programApp == "claude-code" && suspended.agent.state == .running)
+
+    guard thirdOwnsForeground else { return }
+    let oldGroup = suspended.foregroundPID
+    var oldSession = HookEvent(paneID: suspended.id, name: "SessionStart")
+    oldSession.sessionID = "old-native-execution"
+    oldSession.claudePGID = oldGroup
+    c.handleHook(oldSession)
+    var oldStop = HookEvent(paneID: suspended.id, name: "Stop")
+    oldStop.sessionID = suspended.claudeSessionID
+    oldStop.claudePGID = oldGroup
+    oldStop.backgroundSubagentIDs = ["old-worker"]
+    c.handleHook(oldStop)
+    c.programStatus(suspended, .init(state: .done, app: "claude-code", foregroundGroup: oldGroup))
+    let wasDeferred = suspended.nativeProgramTurn.pendingCompletion != nil
+    touch("leave-successor")
+    let detachedWithCompletion = await waitFor(3) {
+        suspended.programApp == nil && suspended.foregroundPID != oldGroup
+            && suspended.nativeProgramTurn.pendingCompletion != nil
+    }
+    r.check("the shell retained the old completion before a successor launched", wasDeferred && detachedWithCompletion)
+    guard detachedWithCompletion else { return }
+    // Let the successor's first report provide the foreground observation in this ordering.
+    suspended.nativeForegroundWatch?.cancel()
+    suspended.nativeForegroundWatch = nil
+    try? fm.removeItem(at: root.appendingPathComponent("leave-successor"))
+    let notices = c.model.notifications.count
+    suspended.surface?.sendText("successor\n")
+    let replacement = await waitFor(5) {
+        suspended.programApp == "claude-code" && suspended.programGroup != oldGroup
+    }
+    r.check("a successor's first OSC discards an already accepted old completion",
+            replacement && suspended.nativeProgramTurn.pendingCompletion == nil
+            && !suspended.agent.awaitingBackgroundSubagents && suspended.agent.state == .running
+            && c.model.notifications.count == notices)
+    guard replacement else { return }
+    let claudeGroup = suspended.foregroundPID
+    c.programStatus(suspended, .init(state: .done, app: "claude-code", foregroundGroup: claudeGroup))
+    r.check("a hook-free same-name successor posts its own completion without the old session",
+            suspended.claudeSessionID == nil && suspended.agent.state == .done && c.model.notifications.count == notices + 1)
+    var newSession = HookEvent(paneID: suspended.id, name: "SessionStart")
+    newSession.sessionID = "before-foreground-switch"
+    newSession.claudePGID = claudeGroup
+    c.handleHook(newSession)
+    touch("leave-successor")
+    let shellReturned = await waitFor(3) {
+        suspended.programApp == nil && suspended.foregroundPID != claudeGroup
+            && fm.fileExists(atPath: root.appendingPathComponent("awaiting-input").path)
+    }
+    touch("switch-to-agy")
+    var successorReport: SurfaceView.ProgramStatus?
+    if let surface = suspended.surface, let receive = surface.onProgramStatus {
+        surface.onProgramStatus = { report in
+            if report.app == "antigravity" { successorReport = report }
+            receive(report)
+        }
+    }
+    suspended.surface?.sendText("agy\n")
+    let agyStarted = await waitFor(4) {
+        suspended.programApp == "antigravity" && suspended.agentKind == .agy
+            && suspended.agent.state == .running && suspended.claudeSessionID == nil
+    }
+    r.check("a hook-free Antigravity job can follow a Claude session without SessionEnd",
+            shellReturned && agyStarted,
+            "shell=\(shellReturned) pgid=\(suspended.foregroundPID) report=\(successorReport?.foregroundGroup ?? -1)"
+            + " agyForeground=\(c.foregroundIs(suspended, app: "agy")) owner=\(suspended.programApp ?? "none")"
+            + " session=\(suspended.claudeSessionID ?? "none") state=\(suspended.agent.state)")
 }
 
 @MainActor
@@ -879,7 +1001,7 @@ private func checkNativeCommandHandoff(_ c: LmuxController, _ r: Report, _ pane:
     r.section = "osc 7501: command handoff"
     let session = pane.claudeSessionID!
     var lines: [Data] = []
-    for (turn, oscFirst) in [(1, false), (2, true), (3, false), (4, true)] {
+    for (turn, oscFirst) in [(1, false), (2, true), (3, false), (4, true), (5, false), (6, false), (7, false), (8, false)] {
         let command = "echo native-\(turn)"
         let beat = "/beat:verify native-\(turn)"
         let reply = "Completed \(command)\n\n```lmux-command\n\(command)\n```\n\n## Beat Handoff\nnext: \(beat)\n"
@@ -889,8 +1011,41 @@ private func checkNativeCommandHandoff(_ c: LmuxController, _ r: Report, _ pane:
         prompt.sessionID = session
         prompt.transcriptPath = transcript.path
         prompt.prompt = promptID
-        c.handleHook(prompt)
-        c.programStatus(pane, .init(state: .working, app: "claude-code"))
+        var stopTime: UInt64?
+        if turn == 5 || turn == 6 { c.clearStatus(pane) }
+        if turn <= 5 {
+            let previousActivity = pane.hudActivity?.id
+            let staleStopTime = clock_gettime_nsec_np(CLOCK_REALTIME)
+            if turn == 5 { await sleepMs(10) }
+            c.handleHook(prompt)
+            let hookActivity = pane.openHUDActivityID
+            if turn < 5 { c.programStatus(pane, .init(state: .working, app: "claude-code")) }
+            r.check("the prompt hook starts a fresh HUD activity that OSC preserves (turn \(turn))",
+                    hookActivity != nil && hookActivity != previousActivity && pane.openHUDActivityID == hookActivity)
+            if turn == 5 {
+                var staleStop = HookEvent(paneID: pane.id, name: "Stop")
+                staleStop.sessionID = session
+                staleStop.sentAtNanos = staleStopTime
+                staleStop.lastAssistantMessage = "stale reply"
+                c.handleHook(staleStop)
+                r.check("a stale Stop cannot enter the new hook turn before native OSC binds",
+                        pane.agent.state == .running && pane.lastReply != "stale reply")
+            }
+        } else if turn == 8 {
+            var tool = HookEvent(paneID: pane.id, name: "PreToolUse")
+            tool.sessionID = session
+            tool.toolName = "Bash"
+            c.handleHook(tool)
+            r.check("the first tool hook starts the next hook-only turn", pane.agent.state == .running)
+        } else {
+            if turn == 7 { stopTime = clock_gettime_nsec_np(CLOCK_REALTIME) }
+            let sent = await runProcess(paths.binDir!.appendingPathComponent("lmux").path,
+                                        ["send", "--pane", pane.id, #"screen-fallback\n"#],
+                                        env: ["LMUX_CONTROL_SOCKET": paths.controlSocket, "LMUX_PANE_ID": ""])
+            let started = await waitFor(2) { pane.agent.state == .running }
+            r.check("the screen starts the next hook-only turn (\(turn))",
+                    sent.status == 0 && started && pane.programApp == nil, sent.err)
+        }
         for (role, id, parent, text) in [
             ("user", promptID, turn == 1 ? NSNull() as Any : "native-reply-\(turn - 1)", promptID),
             ("assistant", replyID, promptID as Any, reply),
@@ -907,11 +1062,12 @@ private func checkNativeCommandHandoff(_ c: LmuxController, _ r: Report, _ pane:
         stop.sessionID = session
         stop.transcriptPath = transcript.path
         stop.lastAssistantMessage = reply
+        stop.sentAtNanos = stopTime
         let priorNotices = c.model.notifications.filter { $0.paneID == pane.id && $0.kind == "done" }.count
         let priorPosts = c.notifier.postedCount
-        if turn >= 3 { stop.backgroundSubagentIDs = ["native-child"] }
+        if (3...5).contains(turn) { stop.backgroundSubagentIDs = ["native-child"] }
         if !oscFirst { c.handleHook(stop) }
-        c.programStatus(pane, .init(state: .done, app: "claude-code"))
+        if turn <= 5 { c.programStatus(pane, .init(state: .done, app: "claude-code")) }
         if turn == 4 {
             // A known hook turn can still declare workers after a slow Stop delivery.
             await sleepMs(1700)
@@ -919,7 +1075,7 @@ private func checkNativeCommandHandoff(_ c: LmuxController, _ r: Report, _ pane:
                     pane.agent.state == .running && c.notifier.postedCount == priorPosts)
         }
         if oscFirst { c.handleHook(stop) }
-        if turn >= 3 {
+        if (3...5).contains(turn) {
             // @scenario: Claude 主回合完成後仍有背景子 agent
             r.check("background work delays both completion and the command dock",
                     pane.agent.state == .running && pane.commandHandoffs.items.isEmpty

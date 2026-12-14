@@ -81,9 +81,9 @@ open class SurfaceView: NSView, NSTextInputClient {
         public var kind: String?
         /// The reporting program ("codex"), empty if it didn't say.
         public var app: String
-        /// When it came (on libghostty's thread, before the hop to the main queue).
+        /// When Ghostty parsed the report, before mailbox delivery.
         public var at: Date
-        /// Realtime when the native callback observed this report.
+        /// Exact Unix realtime in nanoseconds for comparisons with hook and clear events.
         public var observedAtNanos: UInt64?
         /// Foreground process group observed when Ghostty read the PTY. Zero means it was ambiguous.
         public var foregroundGroup: pid_t?

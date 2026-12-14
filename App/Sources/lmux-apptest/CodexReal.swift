@@ -44,25 +44,20 @@ private func submitCodex(_ p: Pane, _ text: String) async {
     p.surface!.sendText("\r")
 }
 
-/// Answer Codex's "trust these hooks" screen with "Trust all and continue" when it shows up
-/// (once `ready`, or after a few seconds).
+/// Move off "Review hooks" only when the current menu confirms that it is selected.
 @MainActor
-private func passTrustScreen(_ p: Pane, ready: () -> Bool, until done: () -> Bool, timeout: Double = 40) async -> Bool {
-    var trusted = false
-    let start = Date(), end = start.addingTimeInterval(timeout)
-    while Date() < end, !done() {
-        if !trusted, ready() || Date().timeIntervalSince(start) > 8, screen(p).contains("Trust all and continue") {
-            trusted = true
-            await sleepMs(400)
-            p.surface!.sendText("2")
-            await sleepMs(300)
-            p.surface!.sendText("\r")
+private func selectCodexTrustOption(_ p: Pane, choice: String) async -> Bool {
+    let selected = "› " + choice
+    for _ in 0..<5 {
+        let current = screen(p)
+        if current.contains(selected) { return true }
+        if current.contains(choice), current.contains("› 1. Review hooks") {
+            p.surface!.sendKey(keyCode: 0x7D, codepoint: 0)
         }
-        await sleepMs(200)
+        if await waitFor(0.8, { screen(p).contains(selected) }) { return true }
     }
-    return trusted
+    return false
 }
-
 
 /// The session's rollout has this prompt (a pane bound to a session is bound to its own).
 @MainActor
@@ -117,17 +112,36 @@ func runCodexReal() async -> Int32 {
     ws.customTitle = "codex real"
     let p = ws.panes[0]
     r.check("(setup) shell prompt", await waitFor(15) { screen(p).contains("%") }, lastLines(p))
+    p.surface!.sendText("codex -a on-request -s read-only\n")
+    // Codex can report OSC blocked for the trust menu. Complete trust before submitting
+    // a prompt so the test can measure the command approval's notification separately.
+    let trustChoice = "2. Trust all and continue"
+    let trustScreen = await waitFor(20) { screen(p).contains(trustChoice) }
+    r.check("Codex shows its hooks trust screen", trustScreen, lastLines(p))
+    guard trustScreen else { return finish(r, c) }
+    let hintSeen = await waitFor(8) {
+        p.view.overlay.toast?.text.string.contains("Trust all and continue") == true
+    }
+    r.check("lmux shows its hint while Codex awaits trust", hintSeen)
+    let trustSelected = await selectCodexTrustOption(p, choice: trustChoice)
+    r.check("Codex highlights Trust all and continue before Return", trustSelected, lastLines(p))
+    guard trustSelected else { return finish(r, c) }
+    p.surface!.sendText("\r")
+    let trustReportsSettled = await waitFor(20) {
+        let current = screen(p)
+        return current.contains("›") && !current.contains(trustChoice)
+            && CodexHooksSetup.trust() == .trusted && !p.needsInput && p.codexHeld.isEmpty
+    }
+    r.check("Codex reaches its composer with hooks trusted and no pending trust reports", trustReportsSettled,
+            "trust=\(CodexHooksSetup.trust()) held=\(p.codexHeld.count) state=\(p.display) | \(lastLines(p))")
+    guard trustReportsSettled else { return finish(r, c) }
     let n0 = c.notifier.postedCount
     let promptP = "RUNTOOL ESCALATE create the marker"
-    p.surface!.sendText("codex -a on-request -s read-only '\(promptP)'\n")
-    var hintSeen = false
-    let trusted = await passTrustScreen(p, ready: {
-        if p.view.overlay.toast?.text.string.contains("Trust all and continue") == true { hintSeen = true }
-        return hintSeen
-    }, until: { p.needsInput })
-    r.check("Codex shows its hooks trust screen; “Trust all and continue”, lmux's hint meanwhile", trusted && hintSeen, lastLines(p))
+    await submitCodex(p, promptP)
     r.check("the approval prompt makes the row “needs you” (Codex's own report, OSC 7501)",
-            await waitFor(20) { p.needsInput } && p.codexReport == .blocked && screen(p).contains("Would you like to run"),
+            await waitFor(20) {
+                p.needsInput && p.codexReport == .blocked && screen(p).contains("Would you like to run")
+            },
             "\(p.display) | \(lastLines(p))")
     let askText = hooks ? "Needs input · Permission: Bash" : "Needs input · Permission"
     await sleepMs(1500)

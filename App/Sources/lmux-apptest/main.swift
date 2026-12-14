@@ -43,6 +43,7 @@
 // LMUX_PANE_COMMAND (sink script), LMUX_SINK_DIR, LMUX_BIN_DIR.
 
 import AppKit
+import ApplicationServices
 import GhosttyKit
 import LmuxHooks
 import LmuxTerminal
@@ -73,6 +74,14 @@ final class Delegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         Task { @MainActor in
             let args = CommandLine.arguments
+            let accessibilityModes: Set<String> = ["--statusline", "--liquid-glass-workbench", "--agy", "--session-command-dock"]
+            if !accessibilityModes.isDisjoint(with: args) {
+                // On macOS 27 SwiftUI can leave the offscreen hosting view's accessibility
+                // children empty until AppKit serves an accessibility query. Read our own
+                // app's windows so these checks can use real accessibility nodes headlessly.
+                var windows: CFTypeRef?
+                AXUIElementCopyAttributeValue(AXUIElementCreateApplication(getpid()), kAXWindowsAttribute as CFString, &windows)
+            }
             let code: Int32
             if args.contains("--real-window") {
                 code = await runRealWindow()

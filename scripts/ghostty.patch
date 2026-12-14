@@ -1,5 +1,5 @@
 diff --git a/include/ghostty.h b/include/ghostty.h
-index 9a12b9c..49b2181 100644
+index 9a12b9c..5d951a7 100644
 --- a/include/ghostty.h
 +++ b/include/ghostty.h
 @@ -518,6 +518,7 @@ typedef struct {
@@ -10,7 +10,7 @@ index 9a12b9c..49b2181 100644
  } ghostty_surface_config_s;
 
  typedef struct {
-@@ -914,6 +915,33 @@ typedef struct {
+@@ -914,6 +915,35 @@ typedef struct {
    int8_t progress;
  } ghostty_action_progress_report_s;
  
@@ -39,12 +39,14 @@ index 9a12b9c..49b2181 100644
 +  char app[16];
 +  // Foreground group observed at PTY read time, or zero when ambiguous.
 +  uint64_t foreground_group;
++  // Unix time in nanoseconds when the report was parsed, before mailbox delivery.
++  uint64_t observed_at_nanos;
 +} ghostty_action_program_status_s;
 +
  // apprt.action.CommandFinished.C
  typedef struct {
    // -1 if no exit code was reported, otherwise 0-255
-@@ -1016,6 +1044,7 @@ typedef enum {
+@@ -1016,6 +1046,7 @@ typedef enum {
    GHOSTTY_ACTION_COPY_TITLE_TO_CLIPBOARD,
    GHOSTTY_ACTION_MOVE_TAB_TO_NEW_WINDOW,
    GHOSTTY_ACTION_RESIZE_WINDOW,
@@ -52,7 +54,7 @@ index 9a12b9c..49b2181 100644
  } ghostty_action_tag_e;
  
  typedef union {
-@@ -1054,6 +1083,7 @@ typedef union {
+@@ -1054,6 +1085,7 @@ typedef union {
    ghostty_action_close_tab_mode_e close_tab_mode;
    ghostty_surface_message_childexited_s child_exited;
    ghostty_action_progress_report_s progress_report;
@@ -60,7 +62,7 @@ index 9a12b9c..49b2181 100644
    ghostty_action_command_finished_s command_finished;
    ghostty_action_start_search_s start_search;
    ghostty_action_search_total_s search_total;
-@@ -1151,6 +1181,8 @@ GHOSTTY_API void ghostty_config_load_default_files(ghostty_config_t);
+@@ -1151,6 +1183,8 @@ GHOSTTY_API void ghostty_config_load_default_files(ghostty_config_t);
  GHOSTTY_API void ghostty_config_load_recursive_files(ghostty_config_t);
  GHOSTTY_API void ghostty_config_finalize(ghostty_config_t);
  GHOSTTY_API bool ghostty_config_get(ghostty_config_t, void*, const char*, uintptr_t);
@@ -69,7 +71,7 @@ index 9a12b9c..49b2181 100644
  GHOSTTY_API ghostty_input_trigger_s ghostty_config_trigger(ghostty_config_t,
                                                                const char*,
                                                                uintptr_t);
-@@ -1169,6 +1201,8 @@ GHOSTTY_API bool ghostty_app_key(ghostty_app_t, ghostty_input_key_s);
+@@ -1169,6 +1203,8 @@ GHOSTTY_API bool ghostty_app_key(ghostty_app_t, ghostty_input_key_s);
  GHOSTTY_API void ghostty_app_keyboard_changed(ghostty_app_t);
  GHOSTTY_API void ghostty_app_open_config(ghostty_app_t);
  GHOSTTY_API void ghostty_app_update_config(ghostty_app_t, ghostty_config_t);
@@ -78,7 +80,7 @@ index 9a12b9c..49b2181 100644
  GHOSTTY_API bool ghostty_app_needs_confirm_quit(ghostty_app_t);
  GHOSTTY_API bool ghostty_app_has_global_keybinds(ghostty_app_t);
  GHOSTTY_API void ghostty_app_set_color_scheme(ghostty_app_t, ghostty_color_scheme_e);
-@@ -1189,6 +1223,8 @@ GHOSTTY_API void ghostty_surface_draw(ghostty_surface_t);
+@@ -1189,6 +1225,8 @@ GHOSTTY_API void ghostty_surface_draw(ghostty_surface_t);
  GHOSTTY_API void ghostty_surface_set_content_scale(ghostty_surface_t, double, double);
  GHOSTTY_API void ghostty_surface_set_focus(ghostty_surface_t, bool);
  GHOSTTY_API void ghostty_surface_set_occlusion(ghostty_surface_t, bool);
@@ -87,7 +89,7 @@ index 9a12b9c..49b2181 100644
  GHOSTTY_API void ghostty_surface_set_size(ghostty_surface_t, uint32_t, uint32_t);
  GHOSTTY_API ghostty_surface_size_s ghostty_surface_size(ghostty_surface_t);
  GHOSTTY_API uint64_t ghostty_surface_foreground_pid(ghostty_surface_t);
-@@ -1204,6 +1240,8 @@ GHOSTTY_API bool ghostty_surface_key_is_binding(ghostty_surface_t,
+@@ -1204,6 +1242,8 @@ GHOSTTY_API bool ghostty_surface_key_is_binding(ghostty_surface_t,
  GHOSTTY_API void ghostty_surface_text(ghostty_surface_t, const char*, uintptr_t);
  GHOSTTY_API void ghostty_surface_paste_text(ghostty_surface_t, const char*, uintptr_t);
  GHOSTTY_API void ghostty_surface_preedit(ghostty_surface_t, const char*, uintptr_t);
@@ -183,7 +185,7 @@ index 369bb23..91deb7e 100644
      try self.queueRender();
  }
 diff --git a/src/apprt/action.zig b/src/apprt/action.zig
-index 708898e..56e48dc 100644
+index 708898e..c98a453 100644
 --- a/src/apprt/action.zig
 +++ b/src/apprt/action.zig
 @@ -364,6 +364,9 @@ pub const Action = union(Key) {
@@ -204,18 +206,20 @@ index 708898e..56e48dc 100644
  
          test "ghostty.h Action.Key" {
              try lib.checkGhosttyHEnum(Key, "GHOSTTY_ACTION_");
-@@ -477,8 +481,8 @@ pub const Action = union(Key) {
+@@ -476,9 +480,10 @@ pub const Action = union(Key) {
+         // For ABI compatibility, we expect that this is our union size.
          // At the time of writing, we don't promise ABI compatibility
          // so we can change this but I want to be aware of it.
++        // lmux: the OSC 7501 payload adds a clock stamp to the action union.
          assert(@sizeOf(CValue) == switch (@sizeOf(usize)) {
 -            4 => 24,
 -            8 => 24,
-+            4 => 32,
-+            8 => 32,
++            4 => 40,
++            8 => 40,
              else => unreachable,
          });
      }
-@@ -1087,3 +1091,34 @@ pub const OpenConfig = enum(c_int) {
+@@ -1087,3 +1092,37 @@ pub const OpenConfig = enum(c_int) {
  test {
      _ = compat_testing.refAllDeclsRecursive(@This());
  }
@@ -230,6 +234,7 @@ index 708898e..56e48dc 100644
 +    kind: Kind = .none,
 +    app: [15]u8 = @splat(0),
 +    foreground_group: u64 = 0,
++    observed_at_nanos: u64,
 +
 +    // Sync with: ghostty_action_program_status_s
 +    pub const C = extern struct {
@@ -237,6 +242,7 @@ index 708898e..56e48dc 100644
 +        kind: Kind,
 +        app: [16]u8,
 +        foreground_group: u64,
++        observed_at_nanos: u64,
 +    };
 +
 +    pub fn cval(self: ProgramStatus) C {
@@ -245,6 +251,7 @@ index 708898e..56e48dc 100644
 +            .kind = self.kind,
 +            .app = @splat(0),
 +            .foreground_group = self.foreground_group,
++            .observed_at_nanos = self.observed_at_nanos,
 +        };
 +        @memcpy(c.app[0..self.app.len], &self.app);
 +        return c;
@@ -1069,7 +1076,7 @@ index 49bd6e0..faeb684 100644
  }
 
 diff --git a/src/termio/stream_handler.zig b/src/termio/stream_handler.zig
-index 7fbd442..daa8fbd 100644
+index 7fbd442..c73f224 100644
 --- a/src/termio/stream_handler.zig
 +++ b/src/termio/stream_handler.zig
 @@ -62,6 +62,8 @@ pub const StreamHandler = struct {
@@ -1091,7 +1098,7 @@ index 7fbd442..daa8fbd 100644
          }
      }
  
-@@ -1956,6 +1958,33 @@ pub const StreamHandler = struct {
+@@ -1956,6 +1958,36 @@ pub const StreamHandler = struct {
      fn progressReport(self: *StreamHandler, report: terminal.osc.Command.ProgressReport) void {
          self.surfaceMessageWriter(.{ .progress_report = report });
      }
@@ -1111,9 +1118,12 @@ index 7fbd442..daa8fbd 100644
 +            },
 +        };
 +        const S = apprt.action.ProgramStatus;
++        // Keep parse time across the surface mailbox so a later app action can invalidate this report.
++        const now = std.Io.Timestamp.now(global.io(), .real).toNanoseconds();
 +        var v: S = .{
 +            .state = std.meta.stringToEnum(S.State, @tagName(report.state)) orelse return,
 +            .foreground_group = self.program_status_group,
++            .observed_at_nanos = std.math.cast(u64, now) orelse 0,
 +        };
 +        if (report.readOption(.kind)) |k| v.kind = std.meta.stringToEnum(S.Kind, @tagName(k)) orelse .none;
 +        if (report.readOption(.app)) |a| {
