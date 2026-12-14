@@ -224,6 +224,35 @@ extension LmuxController {
 
     private static let nativeStartCorrelationWindow: TimeInterval = 2
 
+    // Classify before changing the session, reply or visible state.
+    private enum NativeHookEffect {
+        case discard, bindSession, reminder, transition
+    }
+
+    private func nativeHookEffect(_ pane: Pane, _ event: HookEvent) -> NativeHookEffect {
+        guard !event.isSubagent else { return .transition }
+        switch event.kind {
+        case .sessionStart where event.source == "startup":
+            guard let session = event.sessionID, !session.isEmpty,
+                  pane.claudeSessionID == nil || pane.claudeSessionID == session,
+                  pane.nativeProgramTurn.observedStart || pane.nativeProgramTurn.expectsStop,
+                  pane.programGroup > 0, event.claudePGID == pane.programGroup,
+                  pane.programGroup == pane.foregroundPID else { return .transition }
+            return .bindSession
+        case .notification where event.notificationType == "idle_prompt":
+            // Compaction uses this reminder to restore the pre-compaction state.
+            return pane.agent.isCompacting ? .transition : .reminder
+        case .stop where event.agent == .agy:
+            if let stamp = event.sentAtNanos, stamp > 0,
+               let previous = pane.nativeProgramTurn.stop?.sentAtNanos, stamp < previous {
+                return .discard
+            }
+            return .transition
+        default:
+            return .transition
+        }
+    }
+
     /// `handleHook` once the event is accepted (and, for a Codex permission request, still pending).
     func processHook(_ pane: Pane, _ e: HookEvent, matchedOSCTurn: UUID? = nil) {
         if isInvalidatedNativeHook(pane, e) || conflictsWithNativeOwner(pane, e) { return }
@@ -242,6 +271,9 @@ extension LmuxController {
                   let start = pane.nativeProgramTurn.startedAt, eventTime < start {
             return
         }
+        let effect = usesNativeOSC ? nativeHookEffect(pane, e) : .transition
+        if effect == .discard { return }
+        let bindsObservedTurn = effect == .bindSession
         let exitedNative = pane.lastWords.flatMap { Self.nativeProgramAgent($0.app) } == e.agent
         var preservesNativeResult = e.kind == .sessionEnd
             && (pane.nativeResultAgent == e.agent || usesNativeOSC || exitedNative) && pane.agent.state == .done
@@ -263,14 +295,19 @@ extension LmuxController {
             pane.claudeEnvironment = [:]
         } else if !e.isSubagent, let sid = e.sessionID, !sid.isEmpty {
             if sid != pane.claudeSessionID {
+                let bindsPermission = usesNativeOSC && before == nil && e.kind == .permissionRequest
+                    && pane.programGroup > 0 && e.claudePGID == pane.programGroup && pane.programGroup == pane.foregroundPID
                 let handoff = pane.hudActivity.flatMap { activity in
-                    usesCodexOSC && activity.id == matchedOSCTurn ? activity : nil
+                    let matchedCodex = usesCodexOSC && activity.id == matchedOSCTurn
+                    return bindsObservedTurn || bindsPermission || matchedCodex ? activity : nil
                 }
                 pane.claudePID = e.claudePID
                 pane.agentKind = e.agent
                 pane.claudeSessionID = sid
                 if let handoff {
                     pane.hudActivity = handoff
+                }
+                if usesCodexOSC, let handoff {
                     verifiedCodexStart = abs(eventTime.timeIntervalSince(handoff.startedAt)) <= Self.codexBindWindow
                         ? min(handoff.startedAt, eventTime) : handoff.startedAt
                 }
@@ -324,7 +361,7 @@ extension LmuxController {
         }
 
         let isResumed = e.source != "clear" && pane.restoredDoneSession != nil && e.sessionID == pane.restoredDoneSession
-        let resetForStart = e.kind == .sessionStart && e.source != "compact" && !isResumed
+        let resetForStart = e.kind == .sessionStart && e.source != "compact" && !isResumed && !bindsObservedTurn
         let codexRebind = e.agent == .codex && pane.claudeSessionID != nil && pane.claudeSessionID != before
         if resetForStart || codexRebind {
             // A SessionStart can follow the prompt that already bound this same matched turn.
@@ -365,11 +402,14 @@ extension LmuxController {
             if !e.isSubagent, e.agent == .claude {
                 let nextSid = pane.claudeSessionID ?? e.sessionID
                 let nextTP = e.transcriptPath ?? pane.transcriptPath
-                let sameCompact = e.source == "compact"
-                    && nextSid != nil
-                    && nextSid == pane.commandHandoffs.sessionID
+                let sameSession = nextSid != nil && nextSid == pane.commandHandoffs.sessionID
+                let sameCompact = e.source == "compact" && sameSession
                     && (nextTP == nil || nextTP == pane.commandHandoffs.transcriptPath)
-                if !sameCompact {
+                if bindsObservedTurn && sameSession {
+                    let generation = pane.commandHandoffs.generation
+                    pane.commandHandoffs.noteTranscriptPath(nextTP)
+                    if pane.commandHandoffs.generation != generation { clearCommandHandoffTracking(for: pane.id) }
+                } else if !sameCompact {
                     let prevGen = pane.commandHandoffs.generation
                     pane.commandHandoffs.noteSessionStart(
                         sessionID: nextSid,
@@ -380,7 +420,7 @@ extension LmuxController {
                         clearCommandHandoffTracking(for: pane.id)
                     }
                 }
-                if e.source == "resume" {
+                if e.source == "resume" || isResumed {
                     noteCommandHandoffResumed(for: pane, sessionID: nextSid)
                     shouldEvaluateResumeHandoffs = true
                 }
@@ -389,7 +429,7 @@ extension LmuxController {
             pane.promptAt = ProcessInfo.processInfo.systemUptime
             promptSubmitted(pane, prompt: e.prompt)
             attended(pane)
-            if !e.isSubagent, e.agent == .claude {
+            if !e.isSubagent, e.agent == .claude, !promotesNativeTurn {
                 clearCommandHandoffTracking(for: pane.id)
                 pane.commandHandoffs.noteUserPromptSubmit(
                     sessionID: pane.claudeSessionID ?? e.sessionID,
@@ -513,12 +553,20 @@ extension LmuxController {
         if promotesNativeTurn {
             agent.recordToolEvent(e)
             t = takeDeferredCompletionNotice(pane, reply: nil, agent: &agent, focused: focused)
-        } else if resumed || preservesNativeResult {
+        } else if resumed || preservesNativeResult || bindsObservedTurn || effect == .reminder {
             t = nil
         } else if usesNativeOSC {
             t = nativeHookTransition(pane, e, agent: &agent, focused: focused, at: eventTime)
         } else {
             t = agent.handle(e, focused: focused)
+            // The first tool or approval can start a turn before OSC binds.
+            // Rotate only on entry, never on subsequent tools or child events.
+            if e.agent == .claude, !e.isSubagent,
+               pane.agent.state == .done || pane.agent.state == .idle,
+               agent.state != .done, agent.state != .idle,
+               [.preToolUse, .postToolUse, .postToolUseFailure, .permissionRequest, .elicitation, .notification].contains(e.kind) {
+                beginObservedNativeTurn(pane, at: eventTime)
+            }
         }
         if let t, t.from != .done, t.to == .done, let activity = pane.hudActivity, activity.endedAt == nil {
             guard eventTime >= activity.startedAt else { return }
@@ -552,7 +600,8 @@ extension LmuxController {
             pane.nativeProgramTurn.permissionID = e.toolUseID
             pane.nativeProgramTurn.permissionNotification = notification
         }
-        if usesNativeOSC, !e.isSubagent, e.kind == .stopFailure, let notification {
+        if !e.isSubagent, e.agent == .claude || e.agent == .agy, e.kind == .stopFailure,
+           case .failed = t?.alert, let notification {
             pane.nativeProgramTurn.failureNotification = notification
         }
         if let notification, promotesNativeTurn
@@ -695,10 +744,16 @@ extension LmuxController {
         scheduleSave()
     }
 
+    private func hasNativeWait(_ pane: Pane) -> Bool {
+        pane.programReport == .blocked && pane.programApp.flatMap(Self.nativeProgramAgent) != nil
+            && pane.programGroup == pane.foregroundPID
+    }
+
     /// Look briefly after input for work that did not send a start hook. Reads the active
     /// screen so it still works with Claude's terminal title disabled.
     func checkClaudeWorkingAfterInput(_ pane: Pane) {
-        guard let session = pane.claudeSessionID, !pane.runsCodex, let pid = pane.claudePID else { return }
+        guard let session = pane.claudeSessionID, !pane.runsCodex, let pid = pane.claudePID,
+              !hasNativeWait(pane) else { return }
         switch pane.agent.state {
         case .idle, .done, .needsInput(.permission): break
         default: return
@@ -711,7 +766,7 @@ extension LmuxController {
                 await sleepMs(delay)
                 guard let self, let pane, pane.claudeWorkCheck == check,
                       self.pane(id: pane.id) === pane, pane.claudeSessionID == session,
-                      pane.stateChangedAt == stateChanged else { return }
+                      pane.stateChangedAt == stateChanged, !self.hasNativeWait(pane) else { return }
                 let foreground = pane.foregroundPID
                 guard foreground > 0, getpgid(pid) == foreground else { return }
                 guard let screen = pane.surface?.activeText(),
@@ -726,13 +781,9 @@ extension LmuxController {
         var agent = pane.agent
         guard agent.claudeStartedWorking() else { return }
 
-        if pane.agent.state == .idle || pane.agent.state == .done,
-           pane.programApp.flatMap(Self.nativeProgramAgent) == .claude || pane.nativeResultAgent == .claude {
-            let startedAt = Date()
-            beginObservedNativeTurn(pane, at: startedAt)
-            pane.nativeResultAgent = nil
+        if pane.agentKind == .claude, pane.agent.state == .idle || pane.agent.state == .done {
+            beginObservedNativeTurn(pane, at: Date())
             pane.programReport = nil
-            pane.startHUDActivity(at: startedAt)
         }
         if pane.agent.state == .done {
             pane.promptAt = ProcessInfo.processInfo.systemUptime
@@ -1154,9 +1205,23 @@ extension LmuxController {
 
     private func beginObservedNativeTurn(_ pane: Pane, at time: Date) {
         let previous = pane.nativeProgramTurn
-        let endedAt = [previous.previousTurnEndedAt, previous.reportedCompletion?.at,
+        let endedAt = [previous.previousTurnEndedAt, previous.reportedCompletion?.at, previous.pendingCompletion?.at,
                        previous.stopObservedAt, pane.hudActivityEndedAt].compactMap { $0 }.max()
         pane.nativeProgramTurn = NativeProgramTurn(startedAt: time, previousTurnEndedAt: endedAt, observedStart: true)
+        pane.nativeResultAgent = nil
+        // A screen poll can run after a hook-only Stop was sent. Its observation
+        // time must not become a HUD cutoff for that Stop.
+        if pane.programApp.flatMap(Self.nativeProgramAgent) != nil {
+            pane.startHUDActivity(at: time)
+        }
+        if pane.agentKind == .claude, pane.claudeSessionID != nil {
+            clearCommandHandoffTracking(for: pane.id)
+            // At first observation the transcript may already contain this turn.
+            // Only a previously published reply is known to belong to the old one.
+            pane.commandHandoffs.noteUserPromptSubmit(
+                sessionID: pane.claudeSessionID, transcriptPath: pane.transcriptPath, existingLastTurnUUID: nil
+            )
+        }
     }
 
     private func nativeBackgroundIsRunning(_ pane: Pane) -> Bool {
@@ -1187,7 +1252,7 @@ extension LmuxController {
 
     private func nativeCompletionAwaitsStop(_ pane: Pane) -> Bool {
         let turn = pane.nativeProgramTurn
-        return pane.claudeSessionID != nil && (turn.expectsStop || pane.openHUDActivityID != nil)
+        return pane.claudeSessionID != nil && (turn.expectsStop || turn.observedStart || pane.openHUDActivityID != nil)
             && turn.stop == nil && !turn.completionGraceExpired
     }
 
@@ -1272,9 +1337,12 @@ extension LmuxController {
         // The same report again (a redraw, a retry printing its error twice): nothing new, nothing
         // to check. Unless the user answered meanwhile: then a `blocked` is the next ask.
         // (The same job's: a reporter restarted under the same name binds its new job.)
-        let newAsk = nativeAgent == nil && s.state == .blocked && pane.programAnswered
+        var newAsk = nativeAgent == nil && s.state == .blocked && pane.programAnswered
+        // A deferred done separates two identical reports even while the UI still shows work.
+        let reportsWork = nativeAgent != nil && (s.state == .working || s.state == .blocked)
+        let followsCompletion = reportsWork && pane.nativeProgramTurn.pendingCompletion != nil
         if !finishedAfterExit, s.state == pane.programReport, s.app == pane.programApp, s.kind == pane.programKind, !newAsk,
-           pane.programGroup == pane.foregroundPID { return }
+           !followsCompletion, pane.programGroup == pane.foregroundPID { return }
         guard finishedAfterExit || fromReporter(pane, app: s.app, s.state) else { return }
         if let nativeAgent {
             if finishedAfterExit {
@@ -1296,6 +1364,15 @@ extension LmuxController {
             }
             if pane.agent.usageLimitResets != nil || pane.agent.isCompacting
                 || (pane.agent.awaitingBackgroundSubagents && s.state != .done) { return }
+            if reportsWork {
+                if let pending = pane.nativeProgramTurn.pendingCompletion {
+                    guard s.at > pending.at, nativeCompletionAwaitsStop(pane), !nativeBackgroundIsRunning(pane) else { return }
+                    newAsk = s.state == .blocked
+                    beginObservedNativeTurn(pane, at: s.at)
+                } else if pane.agent.state == .done || pane.agent.state == .idle {
+                    beginObservedNativeTurn(pane, at: s.at)
+                }
+            }
         }
         applyProgramStatus(pane, s, app: app, nativeAgent: nativeAgent, finishedAfterExit: finishedAfterExit, newAsk: newAsk)
     }
@@ -1315,12 +1392,6 @@ extension LmuxController {
         let was = pane.programReport
         if nativeAgent != nil, was == .blocked, s.state != .blocked {
             pane.nativeProgramTurn.endWait(at: s.at)
-        }
-        if nativeAgent != nil, s.state == .working || s.state == .blocked,
-           pane.agent.state == .done || pane.agent.state == .idle {
-            beginObservedNativeTurn(pane, at: s.at)
-            pane.nativeResultAgent = nil
-            pane.startHUDActivity(at: s.at)
         }
         if pane.programApp != s.app { pane.foregroundCache = nil }  // (the header names it: see apply's chrome)
         pane.programApp = s.app

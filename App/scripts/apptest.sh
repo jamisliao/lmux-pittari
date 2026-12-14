@@ -51,7 +51,32 @@ T="$(mktemp -d /tmp/lmux-apptest.XXXXXX)"
 # a failed cleanup, and the status the script really exits with. (Not under set +e, where a
 # non-zero wait is expected.)
 trap 'rc=$? ln=$LINENO cmd=$BASH_COMMAND; [[ $- == *e* ]] && echo "FAIL  [harness] apptest.sh line $ln: \"$cmd\" exited $rc"' ERR
-trap 'st=$?; rm -rf "$T" || echo "FAIL  [harness] cleanup: rm -rf $T exited $?"; [ "$st" = 0 ] || echo "INFO  [harness] apptest.sh exits $st"' EXIT
+cleanup_apptest() {
+  local st=$? pid
+  # Closing the PTY sends SIGHUP. The CLI can still be saving its profile.
+  if [ -s "$T/agy.pid" ]; then
+    pid="$(cat "$T/agy.pid")"
+    if [[ "$pid" =~ ^[1-9][0-9]*$ ]]; then
+      for _ in {1..100}; do
+        kill -0 "$pid" 2>/dev/null || break
+        sleep 0.1
+      done
+      if kill -0 "$pid" 2>/dev/null; then
+        echo "FAIL  [harness] agy $pid did not exit, preserved $T"
+        [ "$st" != 0 ] || st=1
+        exit "$st"
+      fi
+      echo "PASS  [harness] agy exited before profile cleanup"
+    fi
+  fi
+  rm -rf "$T" || {
+    echo "FAIL  [harness] cleanup: rm -rf $T exited $?"
+    [ "$st" != 0 ] || st=1
+  }
+  [ "$st" = 0 ] || echo "INFO  [harness] apptest.sh exits $st"
+  exit "$st"
+}
+trap cleanup_apptest EXIT
 mkdir -p "$T/bin" "$T/sink" "$T/state" "$T/tmp" "$T/home"
 # Child processes use a private home. Watch its default zsh history path for
 # fallbacks so concurrent interactive shells cannot contaminate this assertion.
@@ -277,7 +302,9 @@ args = ["/usr/bin/env", "-i", "HOME=" + home, "CFFIXED_USER_HOME=" + home,
         "TERM=xterm-256color", "GEMINI_API_KEY=lmux-agy-test",
         "GOOGLE_GEMINI_BASE_URL=" + url, agy,
         "--settings", home + "/.gemini/antigravity-cli/settings.json", "--mode", "accept-edits"]
-Path(launch).write_text("#!/bin/sh\ncd " + shlex.quote(cwd) + "\nexec " + shlex.join(args) + "\n")
+pid_file = shlex.quote(str(Path(launch).with_name("agy.pid")))
+Path(launch).write_text("#!/bin/sh\nset -e\ncd " + shlex.quote(cwd)
+                        + '\necho "$$" > ' + pid_file + "\nexec " + shlex.join(args) + "\n")
 Path(launch).chmod(0o700)
 PY
     export LMUX_AGY_E2E_BIN="$T/agy-launch" LMUX_AGY_E2E_CWD="$AGY_WORK" LMUX_IGNORE_GHOSTTY_CONFIG=1
