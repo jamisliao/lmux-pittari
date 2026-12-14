@@ -395,7 +395,7 @@ final class RootView: FlippedView {
         let leftBound = clusterX + cw + 12
         let rightBound = rightClusterX - 12
         let maxChipW = max(0, rightBound - leftBound)
-        let chipW = min(400, maxChipW)
+        let chipW = maxChipW
         centerChipHost.isHidden = maxChipW < 40
         let chipX = max(leftBound, min(rightBound - chipW, (W - chipW) / 2))
         if abs(chipState.availableWidth - chipW) > 0.5 { chipState.availableWidth = chipW }

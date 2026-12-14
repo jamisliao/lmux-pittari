@@ -1,8 +1,8 @@
 name: titlebar-chip-and-worktree-tabs
 created: 2026-12-14
-phase: gherkin
+phase: apply
 pipeline:
   proposal: { status: done }
   gherkin: { status: done }
   design: { status: skipped }
-  tasks: { status: pending }
+  tasks: { status: skipped }
