@@ -1,0 +1,10 @@
+name: ask-context-ai-digest
+created: 2026-12-08
+phase: verify
+preset: full
+verification: { status: passed, critical: 0, warning: 0, date: 2026-12-10, sha: db6a171, mode: incremental, round: 6 }
+pipeline:
+  proposal: { status: done }
+  gherkin: { status: done, modified: ["beat/features/liquid-glass/liquid-glass-app.feature"] }
+  design: { status: done }
+  tasks: { status: done }

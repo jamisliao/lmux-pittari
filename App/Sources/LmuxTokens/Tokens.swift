@@ -145,10 +145,10 @@ public enum LmuxTokens {
         public static let chromeChipHighlight = DynamicColor(light: 0xFFFFFF, dark: 0xCBE2FF, lightAlpha: 0.80, darkAlpha: 0.28)
 
         // Session Command Dock
-        public static let commandDockGlassTint = DynamicColor(light: 0xFFFFFF, dark: 0xFFFFFF, lightAlpha: 0.02, darkAlpha: 0.0)
-        public static let commandDockTint = DynamicColor(light: 0xF7FAFF, dark: 0x162233, lightAlpha: 0.28, darkAlpha: 0.16)
+        public static let commandDockGlassTint = DynamicColor(light: 0xF7FAFF, dark: 0xFFFFFF, lightAlpha: 0.78, darkAlpha: 0.0)
+        public static let commandDockTint = DynamicColor(light: 0xF7FAFF, dark: 0x162233, lightAlpha: 0.78, darkAlpha: 0.16)
         public static let commandDockOpaque = DynamicColor(light: 0xEFF4FB, dark: 0x263750)
-        public static let commandDockBorder = DynamicColor(light: 0x46658E, dark: 0xFFFFFF, lightAlpha: 0.26, darkAlpha: 0.24)
+        public static let commandDockBorder = DynamicColor(light: 0x46658E, dark: 0xFFFFFF, lightAlpha: 0.22, darkAlpha: 0.24)
         public static let commandDockTopRim = DynamicColor(light: 0xFFFFFF, dark: 0xFFFFFF, lightAlpha: 0.92, darkAlpha: 0.58)
         public static let commandDockIcon = DynamicColor(light: Nord.nord0, dark: 0xE8F1FC)
         public static let commandDockIconPressed = DynamicColor(light: 0x2E4B70, dark: 0xFFFFFF)

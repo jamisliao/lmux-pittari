@@ -292,9 +292,11 @@ public final class SessionCommandDockView: NSView {
         borderView.isOpaqueFallback = backdrop.isOpaqueFallback
         borderView.isHidden = false
         glassEffectView?.isHidden = !useNativeGlass
+        let isDark = effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+        layer?.shadowOpacity = isDark ? 0.55 : 0.22
         if #available(macOS 26.0, *), let gv = glassEffectView as? NSGlassEffectView {
             effectiveAppearance.performAsCurrentDrawingAppearance {
-                let isDark = effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+                gv.style = isDark ? .clear : .regular
                 gv.tintColor = isDark ? nil : T.Colors.commandDockGlassTint.nsColor
             }
         }

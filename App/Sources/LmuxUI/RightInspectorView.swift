@@ -64,13 +64,13 @@ public typealias RightInspectorResizeHandle = VerticalResizeHandle
 
 // MARK: - Right Inspector View
 
-public struct RightInspectorView<PreviewContent: View, DiffContent: View, TraceContent: View, AskContent: View>: View {
+public struct RightInspectorView<PreviewContent: View, DigestContent: View, TraceContent: View, AskContent: View>: View {
     @Bindable var model: AppModel
     var onSelectTab: ((InspectorTab) -> Void)?
     var onLeavePreview: (() -> Void)?
     @ViewBuilder let previewContent: () -> PreviewContent
     let documentsContent: () -> AnyView
-    @ViewBuilder let diffContent: () -> DiffContent
+    @ViewBuilder let digestContent: () -> DigestContent
     @ViewBuilder let traceContent: () -> TraceContent
     let terminalContent: () -> AnyView
     @ViewBuilder let askContent: () -> AskContent
@@ -81,7 +81,7 @@ public struct RightInspectorView<PreviewContent: View, DiffContent: View, TraceC
         onLeavePreview: (() -> Void)? = nil,
         @ViewBuilder previewContent: @escaping () -> PreviewContent,
         documentsContent: @escaping () -> AnyView = { AnyView(EmptyView()) },
-        @ViewBuilder diffContent: @escaping () -> DiffContent,
+        @ViewBuilder digestContent: @escaping () -> DigestContent,
         @ViewBuilder traceContent: @escaping () -> TraceContent,
         terminalContent: @escaping () -> AnyView = { AnyView(EmptyView()) },
         @ViewBuilder askContent: @escaping () -> AskContent
@@ -91,14 +91,14 @@ public struct RightInspectorView<PreviewContent: View, DiffContent: View, TraceC
         self.onLeavePreview = onLeavePreview
         self.previewContent = previewContent
         self.documentsContent = documentsContent
-        self.diffContent = diffContent
+        self.digestContent = digestContent
         self.traceContent = traceContent
         self.terminalContent = terminalContent
         self.askContent = askContent
     }
 
     public static func visibleTabs(hasAsk: Bool) -> [InspectorTab] {
-        hasAsk ? [.ask, .preview, .documents, .diff, .trace, .terminal] : [.preview, .documents, .diff, .trace, .terminal]
+        hasAsk ? [.ask, .preview, .documents, .digest, .trace, .terminal] : [.preview, .documents, .digest, .trace, .terminal]
     }
 
     public static func tabLabel(_ tab: InspectorTab, compact: Bool) -> String {
@@ -106,7 +106,7 @@ public struct RightInspectorView<PreviewContent: View, DiffContent: View, TraceC
         case .ask: return "待確認"
         case .preview: return compact ? "預覽" : "即時預覽"
         case .documents: return "文件"
-        case .diff: return compact ? "Diff" : "變更 (Diff)"
+        case .digest: return compact ? "脈絡" : "脈絡摘要"
         case .terminal: return "終端機"
         case .trace: return compact ? "記錄" : "執行記錄"
         }
@@ -139,8 +139,8 @@ public struct RightInspectorView<PreviewContent: View, DiffContent: View, TraceC
                     previewContent()
                 case .documents:
                     documentsContent()
-                case .diff:
-                    diffContent()
+                case .digest:
+                    digestContent()
                 case .terminal:
                     terminalContent()
                 case .trace:
@@ -156,7 +156,7 @@ public struct RightInspectorView<PreviewContent: View, DiffContent: View, TraceC
     private var nonAskFallbackContent: some View {
         switch model.lastNonAskInspectorTab {
         case .documents: documentsContent()
-        case .diff: diffContent()
+        case .digest: digestContent()
         case .terminal: terminalContent()
         case .trace: traceContent()
         case .preview, .ask: previewContent()
@@ -197,7 +197,7 @@ public struct RightInspectorView<PreviewContent: View, DiffContent: View, TraceC
         case .ask: return "questionmark.bubble"
         case .preview: return "eye"
         case .documents: return "doc.text"
-        case .diff: return "doc.badge.plus"
+        case .digest: return "sparkles"
         case .terminal: return "terminal"
         case .trace: return "list.bullet.rectangle"
         }
@@ -284,7 +284,7 @@ public extension RightInspectorView where AskContent == EmptyView {
         onSelectTab: ((InspectorTab) -> Void)? = nil,
         onLeavePreview: (() -> Void)? = nil,
         @ViewBuilder previewContent: @escaping () -> PreviewContent,
-        @ViewBuilder diffContent: @escaping () -> DiffContent,
+        @ViewBuilder digestContent: @escaping () -> DigestContent,
         @ViewBuilder traceContent: @escaping () -> TraceContent
     ) {
         self.init(
@@ -292,7 +292,7 @@ public extension RightInspectorView where AskContent == EmptyView {
             onSelectTab: onSelectTab,
             onLeavePreview: onLeavePreview,
             previewContent: previewContent,
-            diffContent: diffContent,
+            digestContent: digestContent,
             traceContent: traceContent,
             askContent: { EmptyView() }
         )
@@ -348,14 +348,8 @@ public struct InspectorContainerView: View {
                     }
                 ))
             },
-            diffContent: { [weak controller] in
-                if model.gitDiffService.isLoading && !snapshot.isGitRepo {
-                    ProgressView().controlSize(.small).frame(maxWidth: .infinity, maxHeight: .infinity)
-                } else {
-                    InspectorDiffView(snapshot: snapshot, onOpenPreviewWithRoot: { url, _ in
-                        controller?.openScopedGitPreview(url, from: snapshot, workspace: workspace)
-                    })
-                }
+            digestContent: {
+                InspectorDigestView(snapshot: model.workspaceDigest, availability: model.digestAvailability)
             },
             traceContent: {
                 let display = model.telemetryStore?.display(for: model.hudPane) ?? PaneTelemetryDisplay()
@@ -397,6 +391,9 @@ public struct InspectorContainerView: View {
                             controller.focusCurrent()
                         }
                     )
+                    .task(id: session.id) {
+                        controller?.reloadStaleAskDigest(for: session)
+                    }
                     .id(session.id)
                 }
             }

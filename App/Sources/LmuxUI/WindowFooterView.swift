@@ -418,13 +418,13 @@ public struct WindowFooterView: View {
         return HStack(spacing: 2) {
             if let added = presentation.gitAddedText, let removed = presentation.gitDeletedText {
                 let gitLabel = "Git 變更：\(presentation.gitBranchText)，\(presentation.gitChangesText)"
-                if compact {
-                    iconButton("arrow.triangle.branch", label: gitLabel, width: size) { onInspectTab?(.diff) }
-                        .accessibilityIdentifier("footer-git-button")
-                } else {
-                    Button {
-                        onInspectTab?(.diff)
-                    } label: {
+                Group {
+                    if compact {
+                        Image(systemName: "arrow.triangle.branch")
+                            .font(.system(size: 13, weight: .medium))
+                            .foregroundStyle(T.Colors.textSecondary.color)
+                            .frame(width: size, height: 26)
+                    } else {
                         HStack(spacing: 4) {
                             Image(systemName: "arrow.triangle.branch")
                                 .font(.system(size: 11.5, weight: .medium))
@@ -448,14 +448,13 @@ public struct WindowFooterView: View {
                         }
                         .padding(.horizontal, 7)
                         .frame(height: 26)
-                        .contentShape(Capsule())
+                        .layoutPriority(1)
                     }
-                    .buttonStyle(FooterHoverButtonStyle())
-                    .layoutPriority(1)
-                    .accessibilityIdentifier("footer-git-button")
-                    .accessibilityLabel(gitLabel)
-                    .help(gitLabel)
                 }
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(gitLabel)
+                .accessibilityIdentifier("footer-git-button")
+                .help(gitLabel)
             }
             iconButton("eye", label: "即時預覽", width: size) { onInspectTab?(.preview) }
                 .fixedSize()

@@ -1,5 +1,6 @@
 import AppKit
 import Foundation
+import LmuxSessions
 
 extension LmuxController {
     public var askStore: AskSessionStore { model.askStore }
@@ -80,19 +81,24 @@ extension LmuxController {
 
         let wasFocused = isPaneFocused(target)
         let sessionID = Self.randomToken()
+        let source = AskContextBuilder.captureSource(for: target)
         let session: AskSession
         do {
             session = try askStore.create(
                 spec: spec,
                 paneID: target.id,
                 createdInsidePane: createdInsidePane,
-                sessionID: sessionID
+                sessionID: sessionID,
+                source: source
             )
         } catch {
             return ["ok": false, "error": "\(error)"]
         }
 
-        populateSessionDetails(session, for: target)
+        session.capturedToolEntries = Array(target.agent.toolStream.entries.suffix(5))
+        refreshAskWorkspaceDigest(for: session)
+        populateLegacyAskContext(session)
+        populateAskReferences(session, cwd: source.cwd)
         syncAskStates()
         recordAskNotification(for: session, target: target, wasFocused: wasFocused)
 
@@ -161,7 +167,6 @@ extension LmuxController {
                 model.inspectorAutoOpenedByAsk = false
                 clearInspectorTextFocusIfNeeded()
             }
-            refreshDiffHunksIfVisible()
             if model.inspectorVisible && model.inspectorTab == .documents {
                 refreshSessionDocuments(for: model.hudPane)
             }
@@ -262,58 +267,95 @@ extension LmuxController {
         return ["ok": true]
     }
 
-    private func populateSessionDetails(_ session: AskSession, for target: Pane) {
-        let cwd = target.cwd
-        let hasRefs = session.spec.questions.contains { !$0.refs.isEmpty || !$0.gitDiff.isEmpty }
-        session.isLoadingContext = true
+    func refreshAskWorkspaceDigests(cwds: Set<String>? = nil) {
+        for session in askStore.pendingContextSessions(cwds: cwds) {
+            refreshAskWorkspaceDigest(for: session)
+        }
+    }
 
-        Task { @MainActor [weak self, weak session, weak target] in
-            guard let self, let session, let target else { return }
-            let ctx = await AskContextBuilder.build(
-                for: target,
-                transcripts: self.transcripts,
-                activeGitSnapshot: self.model.gitDiffService.snapshot
+    func invalidateAskContexts(_ invalidations: [DigestInvalidation]) {
+        for session in askStore.invalidateContexts(invalidations) {
+            populateLegacyAskContext(session)
+        }
+    }
+
+    func refreshAskWorkspaceDigest(for session: AskSession) {
+        session.digestContextGeneration = UUID()
+        let generation = session.digestContextGeneration
+        if askContextLoader.publishWarmDigest(for: session, in: askStore) { return }
+        guard let cwd = session.contextSource?.cwd else { return }
+
+        Task { @MainActor [weak self, weak session] in
+            guard let self, let session else { return }
+            let snapshot = await self.askContextLoader.loadSnapshot(cwd)
+            self.askStore.publishWorkspaceDigest(
+                snapshot, availability: self.askContextLoader.availability(), for: session, generation: generation
             )
-            guard self.askStore.session(id: session.id) != nil else { return }
-            session.context = ctx
+        }
+    }
 
-            if hasRefs {
-                var repoRoot: String?
-                let hasFileRefs = session.spec.questions.contains { !$0.refs.isEmpty }
-                if hasFileRefs, let cwd, !cwd.isEmpty {
-                    let top = await GitDiffService.runGitHardened(["rev-parse", "--show-toplevel"], cwd: cwd)
-                    let lines = top.stdout.split(separator: "\n", omittingEmptySubsequences: true)
-                    if top.status == 0, lines.count == 1 {
-                        repoRoot = GitDiffService.validatedCheckoutRoot(reported: String(lines[0]), cwd: cwd)
-                    }
+    func populateLegacyAskContext(_ session: AskSession) {
+        guard let source = session.contextSource else { return }
+        let generation = session.legacyContextGeneration
+        let gitSnapshot = model.gitDiffService.snapshot
+        let toolEntries = session.capturedToolEntries
+        session.isLoadingContext = true
+        Task { @MainActor [weak self, weak session] in
+            guard let self, let session,
+                  self.askStore.session(id: session.id) === session,
+                  session.legacyContextGeneration == generation else { return }
+            let prepared = await AskContextBuilder.prepare(
+                for: source,
+                toolEntries: toolEntries,
+                transcripts: self.transcripts,
+                activeGitSnapshot: gitSnapshot,
+                transcriptAccess: self.askContextLoader.transcriptAccess
+            )
+            guard self.askStore.session(id: session.id) === session,
+                  session.legacyContextGeneration == generation else { return }
+            self.askStore.publishLegacyContext(prepared.validatedContext(), for: session, generation: generation)
+            session.isLoadingContext = false
+        }
+    }
+
+    private func populateAskReferences(_ session: AskSession, cwd: String?) {
+        guard session.spec.questions.contains(where: { !$0.refs.isEmpty || !$0.gitDiff.isEmpty }) else { return }
+
+        Task { @MainActor [weak self, weak session] in
+            guard let self, let session, self.askStore.session(id: session.id) === session else { return }
+            var repoRoot: String?
+            let hasFileRefs = session.spec.questions.contains { !$0.refs.isEmpty }
+            if hasFileRefs, let cwd, !cwd.isEmpty {
+                let top = await GitDiffService.runGitHardened(["rev-parse", "--show-toplevel"], cwd: cwd)
+                let lines = top.stdout.split(separator: "\n", omittingEmptySubsequences: true)
+                if top.status == 0, lines.count == 1 {
+                    repoRoot = GitDiffService.validatedCheckoutRoot(reported: String(lines[0]), cwd: cwd)
                 }
-                let refDirectory = AskRefLoader.fileRefDirectory(baseDir: cwd, repoRoot: repoRoot)
+            }
+            let refDirectory = AskRefLoader.fileRefDirectory(baseDir: cwd, repoRoot: repoRoot)
 
-                let allDiffPaths = Array(Set(session.spec.questions.flatMap(\.gitDiff)))
-                var diffResultsByPath: [String: AskGitDiffRefResult] = [:]
-                if !allDiffPaths.isEmpty {
-                    let loadedDiffs = await AskRefLoader.loadGitDiffs(allDiffPaths, cwd: cwd)
-                    for item in loadedDiffs {
-                        diffResultsByPath[item.id] = item
-                    }
-                }
-
-                for q in session.spec.questions {
-                    guard self.askStore.session(id: session.id) != nil else { return }
-                    if !q.refs.isEmpty {
-                        let loadedRefs = await Task.detached(priority: .utility) {
-                            q.refs.map { AskRefLoader.loadFileRef($0, directory: refDirectory) }
-                        }.value
-                        guard self.askStore.session(id: session.id) != nil else { return }
-                        session.loadedFileRefs[q.id] = loadedRefs
-                    }
-                    if !q.gitDiff.isEmpty {
-                        session.loadedGitDiffs[q.id] = q.gitDiff.compactMap { diffResultsByPath[$0] }
-                    }
+            let allDiffPaths = Array(Set(session.spec.questions.flatMap(\.gitDiff)))
+            var diffResultsByPath: [String: AskGitDiffRefResult] = [:]
+            if !allDiffPaths.isEmpty {
+                let loadedDiffs = await AskRefLoader.loadGitDiffs(allDiffPaths, cwd: cwd)
+                for item in loadedDiffs {
+                    diffResultsByPath[item.id] = item
                 }
             }
 
-            session.isLoadingContext = false
+            for q in session.spec.questions {
+                guard self.askStore.session(id: session.id) === session else { return }
+                if !q.refs.isEmpty {
+                    let loadedRefs = await Task.detached(priority: .utility) {
+                        q.refs.map { AskRefLoader.loadFileRef($0, directory: refDirectory) }
+                    }.value
+                    guard self.askStore.session(id: session.id) === session else { return }
+                    session.loadedFileRefs[q.id] = loadedRefs
+                }
+                if !q.gitDiff.isEmpty {
+                    session.loadedGitDiffs[q.id] = q.gitDiff.compactMap { diffResultsByPath[$0] }
+                }
+            }
         }
     }
 

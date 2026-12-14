@@ -11,6 +11,8 @@ import AppKit
 import Foundation
 import GhosttyKit
 import LmuxHooks
+import LmuxSessions
+import LmuxTerminal
 import LmuxTokens
 import LmuxTranscript
 @testable import LmuxNotificationBar
@@ -677,8 +679,8 @@ func runLiquidGlassWorkbench() async -> Int32 {
     r.check("showInspectorTab(.trace) 自動展開 Inspector 並切換至 trace 分頁",
             c.model.inspectorVisible && c.model.inspectorTab == .trace)
 
-    c.showInspectorTab(.diff)
-    r.check("showInspectorTab(.diff) 切換至 diff 分頁", c.model.inspectorTab == .diff)
+    c.showInspectorTab(.digest)
+    r.check("showInspectorTab(.digest) 切換至 diff 分頁", c.model.inspectorTab == .digest)
 
     c.showInspectorTab(.preview)
     r.check("showInspectorTab(.preview) 切換至 preview 分頁", c.model.inspectorTab == .preview)
@@ -688,7 +690,7 @@ func runLiquidGlassWorkbench() async -> Int32 {
     c.root.footerHost.displayIfNeeded()
     await Task.yield()
     let footerBounds = c.root.footerHost.bounds
-    c.model.inspectorTab = .diff
+    c.model.inspectorTab = .digest
     await click(c.root.footerHost, at: NSPoint(x: footerBounds.minX + 32, y: footerBounds.midY))
     let clickedFooterTrace = c.model.inspectorVisible && c.model.inspectorTab == .trace
     await click(c.root.footerHost, at: NSPoint(x: footerBounds.maxX - 24, y: footerBounds.midY))
@@ -716,7 +718,9 @@ func runLiquidGlassWorkbench() async -> Int32 {
             clickedContextGauge && c.model.inspectorVisible && c.model.inspectorTab == .trace,
             "clicked=\(clickedContextGauge) visible=\(c.model.inspectorVisible) tab=\(c.model.inspectorTab)")
 
-    // F50: Wide footer shows Git branch + diff stats and opens Diff tab; compact footer keeps Git button.
+    // @feature: ask-context-ai-digest.feature
+    // @scenario: 底部狀態列保留 Git 變更統計純顯示且不再跳轉至 Diff 分頁
+    // F50: Wide footer shows the Git branch and exact change totals without navigating.
     let f50Repo = fm.temporaryDirectory.appendingPathComponent("wb-f50-git-\(UUID().uuidString)")
     defer { try? fm.removeItem(at: f50Repo) }
     try? fm.createDirectory(at: f50Repo, withIntermediateDirectories: true)
@@ -731,22 +735,22 @@ func runLiquidGlassWorkbench() async -> Int32 {
     c.root.layoutSubtreeIfNeeded()
     c.root.footerHost.displayIfNeeded()
     await Task.yield()
+    c.model.inspectorVisible = true
+    c.model.inspectorTab = .preview
     var clickedGitWide = false
     var gitWideHasBranchAndStats = false
     if let gitEl = findAccessibilityElement(in: c.root.footerHost, matching: {
         $0.accessibilityIdentifier?() == "footer-git-button"
-            || ($0.accessibilityLabel?()?.contains("Git 變更：") == true)
     }) {
         let title = (gitEl.accessibilityLabel?() ?? "") + " " + (gitEl.accessibilityTitle?() ?? "")
         gitWideHasBranchAndStats = !WindowFooterView.usesStackedMetrics(at: c.root.footerHost.bounds.width)
             && title.contains("feat/f50-footer")
-            && title.contains("+2")
-        c.model.inspectorTab = .preview
+            && title.contains("+2 -0")
         clickedGitWide = await clickAccessibilityElement(gitEl, in: c.root.footerHost)
         await Task.yield()
     }
-    r.check("F50: 寬視窗底部狀態列顯示 Git 分支與增刪統計並可點擊切至 Diff 分頁",
-            gitWideHasBranchAndStats && clickedGitWide && c.model.inspectorVisible && c.model.inspectorTab == .diff,
+    r.check("F50: 寬視窗底部狀態列顯示 Git 分支與增刪統計，點擊後保留預覽分頁",
+            gitWideHasBranchAndStats && clickedGitWide && c.model.inspectorVisible && c.model.inspectorTab == .preview,
             "hasBranch=\(gitWideHasBranchAndStats) clicked=\(clickedGitWide) tab=\(c.model.inspectorTab) width=\(c.root.footerHost.bounds.width)")
 
     // F54: Long Git branch name + full telemetry at 900pt & 820pt must keep Preview & Inspector controls visible & clickable.
@@ -812,7 +816,7 @@ func runLiquidGlassWorkbench() async -> Int32 {
     var clickedToggleWide = false
     if let previewWideEl, let toggleWideEl {
         c.model.inspectorVisible = true
-        c.model.inspectorTab = .diff
+        c.model.inspectorTab = .digest
         clickedPreviewWide = await clickAccessibilityElement(previewWideEl, in: c.root.footerHost)
         await Task.yield()
         let switchedToPreview = c.model.inspectorTab == .preview
@@ -844,7 +848,7 @@ func runLiquidGlassWorkbench() async -> Int32 {
     c.window.setFrame(savedWindowFrame, display: true)
     c.root.layoutSubtreeIfNeeded()
     r.check("F54: 長 Git 分支名稱在寬窄切換附近截斷並保持預覽與右側欄按鈕可見且可點擊",
-            checkoutRes.status == 0 && longBranchLoaded && wideControlsInBounds && clickedPreviewWide && toggledOffWide && compactInBounds && clickedGitCompact && c.model.inspectorVisible && c.model.inspectorTab == .diff,
+            checkoutRes.status == 0 && longBranchLoaded && wideControlsInBounds && clickedPreviewWide && toggledOffWide && compactInBounds && clickedGitCompact && !c.model.inspectorVisible && c.model.inspectorTab == .preview,
             "checkout=\(checkoutRes.status) loaded=\(longBranchLoaded) wide900=\(wide900.inBounds) wide820=\(wide820.inBounds) previewFrame=\(String(describing: previewWideFrame)) toggleFrame=\(String(describing: toggleWideFrame)) footer=\(footerScreenWide) clickedPreview=\(clickedPreviewWide) toggledOff=\(toggledOffWide) compactInBounds=\(compactInBounds) clickedGitCompact=\(clickedGitCompact)")
 
     // F3 / F10: 切換至原本記錄過預覽檔、但檔案已在磁碟刪除的 workspace 時，應立即關閉前一個預覽並清除 currentURL/previewView
@@ -863,6 +867,7 @@ func runLiquidGlassWorkbench() async -> Int32 {
     c.model.inspectorPreviewURLByWorkspace.removeValue(forKey: ws2.id)
     c.select(ws1)
 
+    c.showInspectorTab(.preview)
     c.root.rightInspectorHost.displayIfNeeded()
     await Task.yield()
     let inspBounds = c.root.rightInspectorHost.bounds
@@ -870,16 +875,16 @@ func runLiquidGlassWorkbench() async -> Int32 {
     await click(c.root.rightInspectorHost, at: NSPoint(x: inspBounds.width * 3.0 / 10.0, y: headerClickY))
     let clickedDocuments = c.model.inspectorTab == .documents
     await click(c.root.rightInspectorHost, at: NSPoint(x: inspBounds.width * 5.0 / 10.0, y: headerClickY))
-    let clickedDiff = c.model.inspectorTab == .diff
+    let clickedDigest = c.model.inspectorTab == .digest
     await click(c.root.rightInspectorHost, at: NSPoint(x: inspBounds.width * 7.0 / 10.0, y: headerClickY))
     let clickedTrace = c.model.inspectorTab == .trace
     await click(c.root.rightInspectorHost, at: NSPoint(x: inspBounds.width / 10.0, y: headerClickY))
     let clickedPreview = c.model.inspectorTab == .preview
     await click(c.root.rightInspectorHost, at: NSPoint(x: inspBounds.width * 9.0 / 10.0, y: headerClickY))
     let clickedTerminal = c.model.inspectorTab == .terminal
-    r.check("點擊掛載的 rightInspectorHost 頂部分頁列可切換 Documents / Diff / Trace / Preview / Terminal",
-            clickedDocuments && clickedDiff && clickedTrace && clickedPreview && clickedTerminal,
-            "documents=\(clickedDocuments) diff=\(clickedDiff) trace=\(clickedTrace) preview=\(clickedPreview) terminal=\(clickedTerminal)")
+    r.check("點擊掛載的 rightInspectorHost 頂部分頁列可切換 Documents / Digest / Trace / Preview / Terminal",
+            clickedDocuments && clickedDigest && clickedTrace && clickedPreview && clickedTerminal,
+            "documents=\(clickedDocuments) digest=\(clickedDigest) trace=\(clickedTrace) preview=\(clickedPreview) terminal=\(clickedTerminal)")
     c.showInspectorTab(.preview)
 
     c.root.rightClusterHost.displayIfNeeded()
@@ -939,14 +944,171 @@ func runLiquidGlassWorkbench() async -> Int32 {
     // 為 --liquid-glass-restore 預備寫入持久化狀態
     c.model.inspectorVisible = true
     c.model.inspectorWidth = 360
-    c.model.inspectorTab = .diff
+    c.model.inspectorTab = .digest
     c.saveNow()
 
     barLayout.extra = 45
     barLayout.isCollapsed = true
     barLayout.save()
 
+    await runMountedWorkspaceDigestChecks(r)
     return finish(r, c)
+}
+
+private actor WorkbenchDigestModel: LocalDigestModel {
+    nonisolated let availability: LocalDigestAvailability = .available
+    private(set) var calls = 0
+
+    func summarizeChunk(turns: [DigestTurnInput]) async throws -> String {
+        calls += 1
+        throw DigestInferenceError.unavailable
+    }
+
+    func summarizeOverview(chunks: [WorkspaceDigestChunk]) async throws -> String {
+        calls += 1
+        throw DigestInferenceError.unavailable
+    }
+}
+
+private struct WorkbenchDigestFixture {
+    let directory: URL
+    let name: String
+    let added: Int
+
+    var branch: String { "branch-\(name)" }
+    var preview: String { "\(name).md" }
+    var overview: String { "Persisted overview for \(name)" }
+    var summaries: [String] { (1...2).map { "Persisted timeline \($0) for \(name)" } }
+}
+
+// @feature: ask-context-ai-digest.feature
+// @scenario: 右側 Inspector 移除 Diff 分頁並於脈絡摘要分頁零延遲顯示總結與時間軸
+@MainActor
+func runMountedWorkspaceDigestChecks(_ report: Report) async {
+    let fm = FileManager.default
+    let base = fm.temporaryDirectory.appendingPathComponent("wb-digest-\(UUID().uuidString.prefix(8))", isDirectory: true)
+    defer { try? fm.removeItem(at: base) }
+    var isolatedPaths = paths
+    isolatedPaths.stateDir = base
+    guard let runtime = GhosttyRuntime(fontProfile: .korean) else {
+        report.check("mounts a controller for the Digest workbench", false)
+        return
+    }
+    let model = WorkbenchDigestModel()
+    let projects = base.appendingPathComponent("projects", isDirectory: true)
+    let oldProjects = ProcessInfo.processInfo.environment["LMUX_CLAUDE_PROJECTS"]
+    setenv("LMUX_CLAUDE_PROJECTS", projects.path, 1)
+    let c = LmuxController(runtime: runtime, paths: isolatedPaths, headless: true, digestModel: model)
+    if let oldProjects { setenv("LMUX_CLAUDE_PROJECTS", oldProjects, 1) }
+    else { unsetenv("LMUX_CLAUDE_PROJECTS") }
+    guard c.history.projectsRoot == projects else {
+        report.check("Digest workbench uses an isolated transcript directory", false)
+        return
+    }
+    let fixtures = [WorkbenchDigestFixture(directory: base.appendingPathComponent("alpha"), name: "alpha", added: 2),
+                    WorkbenchDigestFixture(directory: base.appendingPathComponent("beta"), name: "beta", added: 3)]
+    do {
+        let now = Date()
+        let index = try SessionIndex(databaseURL: c.history.databaseURL, projectsRoot: projects,
+                                     archiveDirectory: c.history.archiveDirectory)
+        for fixture in fixtures {
+            try fm.createDirectory(at: fixture.directory, withIntermediateDirectories: true)
+            let result = await runProcess("/usr/bin/git", ["init", "-q", "-b", fixture.branch, fixture.directory.path])
+            guard result.status == 0 else { throw CocoaError(.fileWriteUnknown) }
+            try String(repeating: "# \(fixture.name)\n", count: fixture.added)
+                .write(to: fixture.directory.appendingPathComponent(fixture.preview), atomically: true, encoding: .utf8)
+            let cwd = canonicalDigestCwd(fixture.directory.path)
+            let project = projects.appendingPathComponent(SessionIndex.projectDirectoryName(forCwd: cwd))
+            try fm.createDirectory(at: project, withIntermediateDirectories: true)
+            var summaries: [String: String] = [:]
+            for (offset, summary) in fixture.summaries.enumerated() {
+                let id = UUID().uuidString.lowercased()
+                summaries[id] = summary
+                let turns = (1...4).map { FixtureTurn(prompt: "Prompt \($0)", reply: "Completed reply \($0)") }
+                let transcript = fixtureJSONL(session: id, cwd: cwd, turns: turns,
+                                              start: now.addingTimeInterval(Double(-180 + offset * 60)))
+                try transcript.write(to: project.appendingPathComponent(id + ".jsonl"), atomically: true, encoding: .utf8)
+            }
+            try index.refresh()
+            for batch in try index.pendingDigestBatches(limit: 8, now: now) {
+                if let summary = summaries[batch.sessionID] {
+                    try index.saveDigestChunk(batch: batch, summary: summary, now: now)
+                }
+            }
+            let snapshot = try index.recentWorkspaceDigest(cwd: cwd, now: now)
+            guard snapshot.chunks.count == fixture.summaries.count,
+                  let earliest = snapshot.chunks.map(\.endTimestamp).min(), let latest = snapshot.latestChunkTimestamp,
+                  try index.saveWorkspaceOverview(cwd: cwd, overview: fixture.overview, sourceRevision: snapshot.sourceRevision,
+                                                  earliestInputEnd: earliest, latestInputEnd: latest, now: now) else {
+                throw CocoaError(.fileWriteUnknown)
+            }
+        }
+    } catch {
+        report.check("seeds both Git workspaces and their Digest cache", false, String(describing: error))
+        return
+    }
+
+    c.assumeAppActive = true
+    c.start(openingDirectories: fixtures.map(\.directory.path))
+    guard c.root != nil else {
+        report.check("mounts a controller for the Digest workbench", false)
+        return
+    }
+    let inspector = c.root.rightInspectorHost
+    c.showInspectorTab(.preview)
+    var compactLabels: [String] = []
+    let compactDigest = await waitFor(2) {
+        compactLabels = traceTexts(in: inspector)
+        return compactLabels.contains("脈絡")
+    }
+    report.check("mounted compact Inspector uses 脈絡 and drops the Diff tab",
+                 compactDigest && !compactLabels.contains("Diff") && !compactLabels.contains("變更 (Diff)"),
+                 "labels=\(compactLabels)")
+    c.model.inspectorWidth = 520
+    c.root.needsLayout = true
+    let wideDigest = await waitFor(2) { traceTexts(in: inspector).contains("脈絡摘要") }
+    let digestTab = findAccessibilityElement(in: inspector, matching: { $0.accessibilityLabel?() == "脈絡摘要" })
+    let clickedDigest = if let digestTab { await clickAccessibilityElement(digestTab, in: inspector) } else { false }
+    report.check("mounted wide Inspector exposes 脈絡摘要 and opens it by clicking the tab",
+                 wideDigest && clickedDigest && c.model.inspectorTab == .digest)
+
+    for fixture in fixtures {
+        let cwd = canonicalDigestCwd(fixture.directory.path)
+        guard let row = c.model.workspaces.firstIndex(where: { $0.focusedPane?.cwd.map(canonicalDigestCwd) == cwd }) else {
+            report.check("sidebar has the \(fixture.name) workspace", false)
+            continue
+        }
+        let other = fixtures.first { $0.name != fixture.name }!
+        c.root.sidebarHost.layoutSubtreeIfNeeded()
+        await click(c.root.sidebarHost, at: rowPoint(c, row))
+        var labels: [String] = []
+        let mountedDigest = await waitFor(3) {
+            labels = traceTexts(in: inspector)
+            return ([fixture.overview, "最近 3 小時時間軸"] + fixture.summaries).allSatisfy(labels.contains)
+                && !labels.contains(other.overview) && other.summaries.allSatisfy { !labels.contains($0) }
+        }
+        report.check("clicking the \(fixture.name) sidebar row mounts its persisted overview and timeline",
+                     c.model.selected?.focusedPane?.cwd.map(canonicalDigestCwd) == cwd && mountedDigest,
+                     "labels=\(labels)")
+        let chromeMatches = await waitFor(3) {
+            let footer = traceTexts(in: c.root.footerHost)
+            let titlebar = traceTexts(in: c.root.centerChipHost)
+            return footer.contains { $0.contains("\(fixture.branch)，+\(fixture.added) -0") }
+                && titlebar.contains(fixture.name) && titlebar.contains(fixture.branch)
+        }
+        c.showInspectorTab(.preview)
+        let previewMatches = await waitFor(2) {
+            let labels = traceTexts(in: inspector)
+            return labels.contains("預覽 \(fixture.preview)") && !labels.contains("預覽 \(other.preview)")
+        }
+        report.check("\(fixture.name) updates the mounted Git footer, titlebar and preview list", chromeMatches && previewMatches)
+        c.showInspectorTab(.digest)
+    }
+    let calls = await model.calls
+    report.check("mounted Digest reads both workspaces from persistence without model calls", calls == 0, "calls=\(calls)")
+    c.shutdown()
+    await c.waitForWorkspaceDigestShutdown()
+    await c.history.drain()
 }
 
 @MainActor
@@ -958,7 +1120,7 @@ func runLiquidGlassRestore() async -> Int32 {
     r.check("重開驗證：inspectorVisible 正確還原", c.model.inspectorVisible == true)
     r.check("重開驗證：inspectorWidth 還原為 360pt", abs(c.model.inspectorWidth - 360) < 0.5,
             "actual=\(c.model.inspectorWidth)")
-    r.check("重開驗證：inspectorTab 還原為 .diff", c.model.inspectorTab == .diff)
+    r.check("重開驗證：inspectorTab 還原為 .digest", c.model.inspectorTab == .digest)
 
     let suiteName = workbenchBarSuite
     let wbDefaults = UserDefaults(suiteName: suiteName)!

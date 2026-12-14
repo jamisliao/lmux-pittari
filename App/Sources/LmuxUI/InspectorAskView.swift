@@ -82,7 +82,7 @@ public struct InspectorAskView: View {
                         LazyVStack(alignment: .leading, spacing: 12) {
                             headerSection(pres)
                             AskContextCardView(
-                                context: session.context,
+                                context: session.contextForPresentation,
                                 isLoading: session.isLoadingContext,
                                 lenient: session.spec.lenient,
                                 intro: session.spec.intro

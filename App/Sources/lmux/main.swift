@@ -123,7 +123,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        controller?.shouldTerminate() ?? .terminateNow
+        guard let controller else { return .terminateNow }
+        let reply = controller.shouldTerminate()
+        guard reply == .terminateNow, controller.hasWorkspaceDigestRuntime else { return reply }
+        Task { @MainActor in
+            await controller.waitForWorkspaceDigestShutdown()
+            sender.reply(toApplicationShouldTerminate: true)
+        }
+        return .terminateLater
     }
 }
 
@@ -173,8 +180,15 @@ for sig in [SIGTERM, SIGINT, SIGHUP] {
     signal(sig, SIG_IGN)
     let src = DispatchSource.makeSignalSource(signal: sig, queue: .main)
     src.setEventHandler {
-        MainActor.assumeIsolated { (NSApp.delegate as? AppDelegate)?.controller?.shutdown() }
-        exit(0)
+        MainActor.assumeIsolated {
+            guard let controller = (NSApp.delegate as? AppDelegate)?.controller else { exit(0) }
+            controller.shutdown()
+            guard controller.hasWorkspaceDigestRuntime else { exit(0) }
+            Task { @MainActor in
+                await controller.waitForWorkspaceDigestShutdown()
+                exit(0)
+            }
+        }
     }
     src.resume()
     signalSources.append(src)

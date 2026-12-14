@@ -14,14 +14,19 @@ final class SQLiteDB {
 
     let handle: OpaquePointer
 
-    init(path: String) throws {
-        // The index holds prompt text: private, and SQLite gives -wal / -shm the same mode.
-        if path != ":memory:", !FileManager.default.fileExists(atPath: path) {
-            FileManager.default.createFile(atPath: path, contents: nil, attributes: [.posixPermissions: 0o600])
+    init(path: String, readOnly: Bool = false) throws {
+        if !readOnly {
+            // The index holds prompt text: private, and SQLite gives -wal / -shm the same mode.
+            if path != ":memory:", !FileManager.default.fileExists(atPath: path) {
+                FileManager.default.createFile(atPath: path, contents: nil, attributes: [.posixPermissions: 0o600])
+            }
+            for suffix in ["", "-wal", "-shm"] where FileManager.default.fileExists(atPath: path + suffix) {
+                chmod(path + suffix, 0o600)
+            }
         }
-        for suffix in ["", "-wal", "-shm"] where FileManager.default.fileExists(atPath: path + suffix) { chmod(path + suffix, 0o600) }
         var h: OpaquePointer?
-        let flags = SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE | SQLITE_OPEN_FULLMUTEX
+        let access = readOnly ? SQLITE_OPEN_READONLY : SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE
+        let flags = access | SQLITE_OPEN_FULLMUTEX
         guard sqlite3_open_v2(path, &h, flags, nil) == SQLITE_OK, let h else {
             let msg = h.map { String(cString: sqlite3_errmsg($0)) } ?? "cannot open \(path)"
             sqlite3_close(h)
@@ -60,7 +65,16 @@ final class SQLiteDB {
     }
 
     func transaction<T>(_ body: () throws -> T) throws -> T {
-        try exec("BEGIN IMMEDIATE")
+        try transact(begin: "BEGIN IMMEDIATE", body)
+    }
+
+    /// Pin a WAL snapshot across statements without reserving the writer lock.
+    func readTransaction<T>(_ body: () throws -> T) throws -> T {
+        try transact(begin: "BEGIN", body)
+    }
+
+    private func transact<T>(begin: String, _ body: () throws -> T) throws -> T {
+        try exec(begin)
         do {
             let r = try body()
             try exec("COMMIT")

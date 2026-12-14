@@ -197,13 +197,11 @@ func runLiquidGlassTelemetry() async -> Int32 {
     svc.refresh(cwd: subDir.path, immediate: true)
     let subRefreshed = await waitFor(8) { !svc.isLoading && svc.snapshot.cwd == subDir.path }
     let subFileEntry = svc.snapshot.files.first(where: { $0.path == "nested/sub/sub-note.md" })
-    let subResolved = InspectorDiffView.resolvePreviewURL(file: "nested/sub/sub-note.md", cwd: svc.snapshot.repoRoot ?? svc.snapshot.cwd)
     r.check("subdirectory cwd resolves repoRoot for untracked diff lines and previewURL",
             subRefreshed
             && svc.snapshot.repoRoot != nil
             && subFileEntry?.added == 2
-            && subFileEntry?.previewURL != nil
-            && subResolved?.resolvingSymlinksInPath() == subNote.resolvingSymlinksInPath(),
+            && subFileEntry?.previewURL?.resolvingSymlinksInPath() == subNote.resolvingSymlinksInPath(),
             "refreshed=\(subRefreshed) root=\(svc.snapshot.repoRoot ?? "nil") added=\(subFileEntry?.added ?? -1) url=\(subFileEntry?.previewURL?.path ?? "nil")")
 
     // 2c. A git without --attr-source also ignores GIT_ATTR_SOURCE: diff still works and repo filters stay disabled.
@@ -975,7 +973,7 @@ func runLiquidGlassTelemetry() async -> Int32 {
       "sidebarWidth": 40.0,
       "inspectorVisible": false,
       "inspectorWidth": 2500.0,
-      "inspectorTab": "diff"
+      "inspectorTab": "digest"
     }
     """
     if let clampedLayout = try? JSONDecoder().decode(LayoutFile.self, from: Data(outOfBoundsJSON.utf8)) {
@@ -983,12 +981,16 @@ func runLiquidGlassTelemetry() async -> Int32 {
                 clampedLayout.sidebarWidth == Double(LmuxTokens.Layout.sidebarWidthMin)
                 && clampedLayout.inspectorWidth == Double(LmuxTokens.Layout.rightInspectorWidthMax))
         r.check("inspectorVisible is restored as false", clampedLayout.inspectorVisible == false)
-        r.check("inspectorTab is restored as diff", clampedLayout.inspectorTab == .diff)
+        r.check("inspectorTab is restored as Digest", clampedLayout.inspectorTab == .digest)
     } else {
         r.check("out-of-bounds widths clamp to sidebarWidthMin (180) and inspectorWidthMax (1600)", false)
         r.check("inspectorVisible is restored as false", false)
-        r.check("inspectorTab is restored as diff", false)
+        r.check("inspectorTab is restored as Digest", false)
     }
+
+    let legacyDiffJSON = #"{"version":1,"workspaces":[],"inspectorTab":"diff"}"#
+    let legacyDiffLayout = try? JSONDecoder().decode(LayoutFile.self, from: Data(legacyDiffJSON.utf8))
+    r.check("legacy inspectorTab 'diff' falls back to Preview", legacyDiffLayout?.inspectorTab == .preview)
 
     let unknownTabJSON = """
     {
@@ -1140,29 +1142,6 @@ func runLiquidGlassTelemetry() async -> Int32 {
             && liveDisplay.outputTokens == 300
             && liveDisplay.cacheReadTokens == 800
             && liveDisplay.contextUsedTokens == 2000)
-
-    // 7. InspectorDiffView.displayState(for:)
-    let nonGitSnap = GitDiffSnapshot(cwd: "/tmp", isGitRepo: false)
-    r.check("InspectorDiffView.displayState for non-git repo",
-            InspectorDiffView.displayState(for: nonGitSnap) == .notGitRepo)
-
-    let cleanSnap = GitDiffSnapshot(cwd: "/tmp", isGitRepo: true, branch: "main", files: [])
-    r.check("InspectorDiffView.displayState for clean git repo",
-            InspectorDiffView.displayState(for: cleanSnap) == .clean(branch: "main"))
-
-    let diffFile = GitDiffFile(path: "Sources/Main.swift", status: "M", added: 5, deleted: 2, lines: [
-        GitDiffLine(id: 0, kind: .added, text: "+let x = 1"),
-        GitDiffLine(id: 1, kind: .removed, text: "-let x = 0")
-    ])
-    let dirtySnap = GitDiffSnapshot(cwd: "/tmp", isGitRepo: true, branch: "feat", totalAdded: 5, totalDeleted: 2, files: [diffFile])
-    r.check("InspectorDiffView.displayState for dirty git repo",
-            InspectorDiffView.displayState(for: dirtySnap) == .diff(branch: "feat", fileCount: 1, added: 5, deleted: 2))
-
-    // symlink / traversal / unsafe preview check
-    r.check("InspectorDiffView.resolvePreviewURL rejects unsafe control characters and path traversal",
-            InspectorDiffView.resolvePreviewURL(file: "test\u{202E}file.txt", cwd: "/tmp") == nil
-            && InspectorDiffView.resolvePreviewURL(file: "../README.md", cwd: unbornRepo.path) == nil
-            && InspectorDiffView.resolvePreviewURL(file: "passwd_link.txt", cwd: unbornRepo.path) == nil)
 
     // Large tracked diff > maxBytes still retains numstat counts and truncated = true for omitted following files
     let hugeRepo = fm.temporaryDirectory.appendingPathComponent("huge-\(UUID().uuidString)")
@@ -1472,6 +1451,7 @@ func runLiquidGlassTelemetry() async -> Int32 {
     let emptyPres = InspectorTraceView.presentation(for: emptyDisplay)
     r.check("InspectorTraceView empty display state",
             !emptyPres.hasActiveAgent && emptyPres.modelName == "—" && emptyPres.costText == "—")
+    await checkMountedTelemetryClearsOnWorkspaceSwitch(r, controller: c)
 
     r.check("InspectorTraceView.formatTokens formats <1k, >=1k, >=1M boundaries",
             InspectorTraceView.formatTokens(999) == "999"
@@ -1715,17 +1695,20 @@ func runLiquidGlassTelemetry() async -> Int32 {
                 GitDiffService.sameDirectory(GitDiffService.validatedCheckoutRoot(reported: liveRepo.path, cwd: nested.path), liveRepo.path)
                 && GitDiffService.validatedCheckoutRoot(reported: otherDirectory.path, cwd: nested.path) == nil)
         let liveWorkspace = c.newWorkspace(cwd: liveRepo.path, select: true)
-        c.showInspectorTab(.diff)
+        c.showInspectorTab(.digest)
         let liveService = c.model.gitDiffService
         let initial = await waitFor(5) { !liveService.isLoading && liveService.snapshot.isGitRepo }
         try "original\neditor save\n".write(to: tracked, atomically: true, encoding: .utf8)
         let refreshed = await waitFor(5) {
-            liveService.snapshot.files.first?.lines.contains(where: { $0.text == "+editor save" }) == true
+            !liveService.isLoading
                 && liveService.snapshot.totalAdded == 1
+                && liveService.snapshot.totalDeleted == 0
         }
-        r.check("an external save refreshes the selected worktree's Git stats and hunks",
+        r.check("an external save refreshes exact Git totals without loading hunks while Digest is shown",
                 initialized.status == 0 && added.status == 0 && committed.status == 0 && initial && refreshed
-                && c.model.selected === liveWorkspace)
+                && c.model.selected === liveWorkspace && c.model.inspectorTab == .digest
+                && !liveService.snapshotHasHunks
+                && liveService.snapshot.files.contains { $0.path == "nested/tracked.txt" && $0.lines.isEmpty })
         let previousSnapshot = liveService.snapshot
         let nextWorkspace = c.newWorkspace(cwd: otherDirectory.path, select: true)
         c.openScopedGitPreview(tracked, from: previousSnapshot, workspace: liveWorkspace)
@@ -1770,6 +1753,60 @@ func runLiquidGlassTelemetry() async -> Int32 {
     }
 
     return finish(r, c)
+}
+
+@MainActor
+private func checkMountedTelemetryClearsOnWorkspaceSwitch(_ r: Report, controller c: LmuxController) async {
+    let base = FileManager.default.temporaryDirectory.appendingPathComponent("trace-\(UUID().uuidString)")
+    let repo = base.appendingPathComponent("repo")
+    let plain = base.appendingPathComponent("plain")
+    let branch = "trace-switch-fixture"
+    do {
+        try FileManager.default.createDirectory(at: repo, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: plain, withIntermediateDirectories: true)
+        try "new file\n".write(to: repo.appendingPathComponent("tracked.txt"), atomically: true, encoding: .utf8)
+    } catch {
+        r.check("creates Git and non-Git workspace fixtures", false, String(describing: error))
+        return
+    }
+    defer { try? FileManager.default.removeItem(at: base) }
+    let initialized = await runProcess("/usr/bin/git", ["init", "-q", "-b", branch, repo.path])
+    let previous = c.model.selected
+    let tab = c.model.inspectorTab
+    let populated = c.newWorkspace(cwd: repo.path)
+    let empty = c.newWorkspace(cwd: plain.path, select: false)
+    defer {
+        if let previous { c.select(previous) }
+        c.showInspectorTab(tab)
+        c.closeWorkspace(populated)
+        c.closeWorkspace(empty)
+    }
+    guard initialized.status == 0, let pane = populated.focusedPane else {
+        r.check("starts the populated telemetry workspace", false)
+        return
+    }
+    c.handleHook(try! HookEvent(paneID: pane.id, payload: [
+        "hook_event_name": "SessionStart", "session_id": "trace-switch-session",
+        "source": "startup", "model": "claude-sonnet-4-5",
+    ]))
+    c.showInspectorTab(.trace)
+    let inspector = c.root.rightInspectorHost
+    let footer = c.root.footerHost
+    let displayedPopulated = await waitFor(3) {
+        traceTexts(in: inspector).contains("CONTEXT WINDOW")
+            && traceTexts(in: footer).contains { $0.contains(branch) }
+    }
+    c.select(empty)
+    let displayedEmpty = await waitFor(3) {
+        let trace = traceTexts(in: inspector)
+        let stats = traceTexts(in: footer)
+        return trace.contains("無資料") && !trace.contains("CONTEXT WINDOW")
+            && !stats.contains { $0.contains(branch) }
+            && findAccessibilityElement(in: footer, matching: { $0.accessibilityIdentifier?() == "footer-git-button" }) == nil
+    }
+    r.check("the mounted Trace and Git footer clear when switching to a non-Git workspace without an agent",
+            displayedPopulated && displayedEmpty,
+            "populated=\(displayedPopulated) empty=\(displayedEmpty)")
 }
 
 @MainActor

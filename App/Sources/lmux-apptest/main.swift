@@ -33,6 +33,7 @@
 //   lmux-apptest --scrollback    plain shell panes save their output at quit; --scrollback-restore shows it again
 //   lmux-apptest --security      pane tokens, external send, typed commands, transcript paths, links, socket caps
 //   lmux-apptest --rewind        ✎ × ⌘Z on a faithful fake of Claude Code's rewind menu (also in the main pass)
+//   lmux-apptest --workspace-digest  workspace digest behavior and integration tests
 //   lmux-apptest --e2e-bench     real Claude Code: rewind timings, back-outs, menu frames (RewindBench.swift)
 //   lmux-apptest --e2e           real Claude Code (offline, mock API) edit / remove / undo / copy, see E2E.swift
 //   lmux-apptest --e2e-hover     real Claude Code: the hover band, pill and × on each turn, see E2EHover.swift
@@ -87,6 +88,8 @@ final class Delegate: NSObject, NSApplicationDelegate {
                 code = await runGpuIdle(control: args.contains("--gpu-idle-control"))
             } else if args.contains("--statusline") {
                 code = await runStatusLineTelemetryTests()
+            } else if args.contains("--workspace-digest") {
+                code = await runWorkspaceDigest()
             } else if args.contains("--liquid-glass-telemetry") {
                 code = await runLiquidGlassTelemetry()
             } else if args.contains("--liquid-glass-workbench") {

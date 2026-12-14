@@ -579,20 +579,34 @@ private func checkClaudeHooksPreview(_ r: Report, _ c: LmuxController, env: [Str
         try Data("command = /bin/zsh\n".utf8).write(to: lightTheme)
         try Data("command = /bin/bash\n".utf8).write(to: darkTheme)
         do {
-            defer { try? baselineConfig.write(to: config, options: .atomic) }
+            let originalAppearance = c.settings.appearance
+            defer {
+                try? baselineConfig.write(to: config, options: .atomic)
+                c.setAppearance(originalAppearance)
+            }
+            func checkTheme(_ appearance: String, command expectedCommand: String, startup expectedStartup: URL) {
+                let command = c.runtime.app.flatMap { ghostty_app_lmux_shell_command($0) }
+                    .flatMap { String(validatingCString: $0) }
+                let label = "the \(appearance) Ghostty theme selects \(expectedStartup.lastPathComponent) for migration"
+                do {
+                    let preview = try c.planClaudeHooksPreview(install: true, settingsPath: settings.path)
+                    let startup = preview.legacyRemoval?.startup
+                    r.check(label, command == expectedCommand && startup == expectedStartup.path,
+                            "command: \(command ?? "none"), startup: \(startup ?? "none")")
+                } catch {
+                    r.check(label, false, "command: \(command ?? "none"), preview failed: \(error)")
+                }
+            }
             let fixture = "theme = light:\(lightTheme.path),dark:\(darkTheme.path)\n"
             try Data(fixture.utf8).write(to: config, options: .atomic)
-            if let app = c.runtime.app {
-                ghostty_app_set_color_scheme(app, GHOSTTY_COLOR_SCHEME_LIGHT)
-                let loadedTheme = c.runtime.reloadConfig()
-                let lightPreview = try? c.planClaudeHooksPreview(install: true, settingsPath: settings.path)
-                ghostty_app_set_color_scheme(app, GHOSTTY_COLOR_SCHEME_DARK)
-                let darkPreview = try? c.planClaudeHooksPreview(install: true, settingsPath: settings.path)
-                r.check("migration tracks the live Ghostty configuration after a theme changes command",
-                        loadedTheme && lightPreview?.legacyRemoval?.startup == rc.path
-                        && darkPreview?.legacyRemoval?.startup == bashProfile.path)
+            // A config reload takes its color scheme from the app's effective appearance.
+            c.setAppearance(.light)
+            if c.runtime.reloadConfig() {
+                checkTheme("light", command: "/bin/zsh", startup: rc)
+                c.setAppearance(.dark)
+                checkTheme("dark", command: "/bin/bash", startup: bashProfile)
             } else {
-                r.check("migration can inspect the live Ghostty app", false)
+                r.check("load the light and dark Ghostty theme fixture", false)
             }
         }
         guard c.runtime.reloadConfig(overrides: ["command = /bin/zsh"]) else {
