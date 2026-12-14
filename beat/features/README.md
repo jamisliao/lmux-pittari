@@ -2,7 +2,7 @@
 
 | capability | 內容 |
 |---|---|
-| [agent-state](agent-state/README.md) | 每個 tab 的 agent 狀態：壓縮時顯示進行中、背景子 agent 還在跑時維持進行中 |
+| [agent-state](agent-state/README.md) | 每個 tab 的 agent 狀態，涵蓋 OSC 7501、等待回應、壓縮與背景子 agent |
 | [notification-bar](notification-bar/README.md) | sidebar 底部的通知 bar：通知卡片、反白 focused tab 的通知 |
 | [build](build/README.md) | 自己編的 lmux.app 的 build 版號 |
 | [liquid-glass](liquid-glass/README.md) | 原生工作台、Agent 遙測與雙主題 UI 原型 |
@@ -20,3 +20,4 @@
 - [開啟選單](preview/open-menu.feature)
 - [原生 Liquid Glass 工作台](liquid-glass/liquid-glass-app.feature)
 - [Liquid Glass UI 原型](liquid-glass/liquid-glass-redesign-mockup.feature)
+- [OSC 7501 狀態回報](agent-state/osc7501-agent-status.feature)

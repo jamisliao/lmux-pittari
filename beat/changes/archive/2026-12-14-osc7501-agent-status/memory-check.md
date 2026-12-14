@@ -69,6 +69,6 @@ Core 通過 220/220，hook 延遲 p95 為 10.11 ms。Agent 通過 251/251。實�
 
 保留程序占用量門檻。超標時比較同一程序、同一輪的使用中配置量、空閒大型區域及 GPU 資源。不要用另一次通過的結果覆蓋失敗。
 
-[GpuIdle.swift](../../../App/Sources/lmux-apptest/GpuIdle.swift) 會在 F25 超標時列出關閉前、關閉後及兩次閒置取樣的 VM 和 malloc 資料。設定 `LMUX_GPU_CLOSE_SNAPSHOT_DIR` 可在取樣後暫停。開關工作區測試的 `LMUX_GPU_CLOSE_SNAPSHOT_ROUNDS` 預設為 `3,4`，可指定 `2,5,6`。各輪透過 `round-N.pid` 與 `round-N.done` 協調外部蒐集工具。暫停會改變時序，正式驗證不啟用。
+[GpuIdle.swift](../../../../App/Sources/lmux-apptest/GpuIdle.swift) 會在 F25 超標時列出關閉前、關閉後及兩次閒置取樣的 VM 和 malloc 資料。設定 `LMUX_GPU_CLOSE_SNAPSHOT_DIR` 可在取樣後暫停。開關工作區測試的 `LMUX_GPU_CLOSE_SNAPSHOT_ROUNDS` 預設為 `3,4`，可指定 `2,5,6`。各輪透過 `round-N.pid` 與 `round-N.done` 協調外部蒐集工具。暫停會改變時序，正式驗證不啟用。
 
 本機暫存證據位於 `/tmp/lmux-close.p42f6C/`。A、B、C 分別對應 `diag.log`、`detail.log`、`light.log`，搭配 `snap/`、`detail/`、`light/`。獨立對照為 `alloc.c` 與 `alloc.log`。

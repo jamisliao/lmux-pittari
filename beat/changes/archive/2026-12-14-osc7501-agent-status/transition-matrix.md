@@ -42,7 +42,7 @@ F32 兩例都在舊期限後送達一筆早於新回合的 Stop，確認它無�
 
 ## 結案判準
 
-六列已加入 [NativeProgram.test.swift](../../../App/Sources/lmux-apptest/NativeProgram.test.swift) 的 `checkClaudeSequence`。另測試還原歷史指令，以及新回合清除舊指令。
+六列已加入 [NativeProgram.test.swift](../../../../App/Sources/lmux-apptest/NativeProgram.test.swift) 的 `checkClaudeSequence`。另測試還原歷史指令，以及新回合清除舊指令。
 
 六列及原有功能測試都必須通過。新順序若違反同一規則，加入該規則的測試。其他違反規格的缺陷仍需追蹤。F25 另以完整套件的記憶體門檻驗證。
 

@@ -1,8 +1,12 @@
-# 設計：通知卡片與壓縮中的進行中狀態
+# Agent 狀態與通知設計
 
 ## Approach
 
-兩個獨立部分，各自可以單獨實作與測試。B 部分不依賴 A 部分。
+Claude Code 與 Antigravity 的有效 OSC 7501 回報提供一般狀態。Hook 提供 session、回覆、背景工作與壓縮等資訊。尚無有效 OSC 時，Claude Code 沿用 hook 與畫面提示，Antigravity 沿用 hook。Codex 沿用既有的 OSC 與 session 配對。通知面板、sidebar、`lmux list` 和 `lmux wait` 使用同一分頁的狀態。
+
+### OSC 7501
+
+Ghostty 以原查詢的結尾格式在同一 PTY 回覆能力查詢。Ghostty 標記 OSC 輸出的前景程序群組，lmux 再核對程序歸屬。詳見下列決策。
 
 ### A. 壓縮中顯示進行中（lmux 核心）
 
@@ -33,8 +37,7 @@
 | `stop` | 其他（沒有，或只有背景 shell，或子 agent 已結束） | 照原本規則（完成 + alert，清掉 `activeSubagents`） |
 
 - `HookEvent` 新欄位 `runningBackgroundSubagents: Int`：數 `background_tasks` 裡 `type == "subagent"` 且 `status == "running"` 的項目。
-- 後續的 `SubagentStop`、`UserPromptSubmit`（task-notification）、最後一個 `Stop` 都照原本規則；沒收到時，`idle_prompt` 照原本規則補成完成。
-- 已知限制：背景子 agent 跑超過閒置提醒的間隔時，`idle_prompt` 會讓 tab 提早顯示完成（未實測間隔）。
+- 後續的 `SubagentStop`、`UserPromptSubmit`（task-notification）、最後一個 `Stop` 都照原本規則；未收到相關事件且尚無有效 OSC 時，`idle_prompt` 可依備援規則補成完成。
 5. App 端（`App/Sources/LmuxUI/Agent.swift` 的 `processHook`）：主 agent 的 `preCompact` 把 `pane.lastTool` 設成 `"Compacting"`。進行中時 workspace 列第 2 行顯示 `lastTool`（`App/Sources/LmuxUI/Model.swift:241-246` 的 `runningDetail`），所以壓縮期間顯示 `Compacting`，而不是上一個回合的工具。下一個 `PreToolUse` 或 `UserPromptSubmit` 會照原本規則覆蓋或清掉它；壓縮結束（`PostCompact` 或 `SessionStart(compact)`）時，若 `lastTool` 還是 `Compacting` 也會清成 nil（回合中的自動壓縮之後 Claude 可能還沒呼叫工具）。
 6. App 端的 Esc 偵測（`Agent.swift` 的 `interruptKeyPressed`）：壓縮中（`pane.agent.isCompacting`，即 lmux 標成 running 的壓縮；回合中的自動壓縮、壓縮結束後都是 false，verify 審查指出原本看 `lastTool` 文字會在回合中壓縮後誤判）按 Esc，在第 2 次檢查（900ms）時視為中斷，tab 改成閒置。原因：**實機確認（2026-11-12 18:10）**壓縮中按 Esc，Claude 會取消壓縮，但 tab 仍顯示 `Compacting`；取消壓縮不寫 transcript 的中斷標記，標題也沒變回 `✳`。限制：Esc 若沒有取消壓縮（例如壓縮其實繼續），tab 會顯示閒置，直到下一個事件。
 
@@ -70,28 +73,6 @@
 4. 為什麼用 `git rev-list --count HEAD` 而不是「從 base commit 起算」：base 是上游某個 commit，rebase 之後會變，寫死會錯；總數單調遞增，足以分辨先後。代價：rebase 後同一份程式的數字會變。
 5. 為什麼 `dirty` 看 `git status --porcelain`：測試版常在未提交的狀態下 build，要看得出來。代價：`beat/` 文件改動、未追蹤的檔案（例如主 worktree 的 `.claude/`）也算 dirty（未區分）。`CFBundleVersion` 不是點分數字，Apple 建議只用數字；本 repo 只有 `bundle.sh`、`release/package.sh`（發佈時自己覆寫）與通知 bar 讀它。淺層 clone 的 commit 數是淺層的數字（未實測）。
 
-### C. 其他狀態的審查（實作的第一步）
-
-使用者回報除了壓縮，還有其他狀態沒正確顯示在 tab 上。審查步驟：
-
-1. 在 repo 外的暫時專案裝「只把 stdin 寫進 log」的 hook（`.claude/settings.local.json`，不動 `~/.claude/settings.json`），記錄三種情況的真實事件順序：完成時 `/compact`、閒置時 `/compact`、壓縮中按 Esc。
-2. 列出 Claude Code 文件上的全部 hook 事件與 `Notification` 的 `notification_type`（[Hooks reference](https://code.claude.com/docs/en/hooks)），確認本機 `claude --version` 支援 `PostCompact`。
-3. 逐一對照：lmux 有沒有訂閱（`HookInstaller.events`）、狀態機怎麼處理（`PaneAgent.handle`）、sidebar 怎麼顯示。
-4. 請使用者列出看過的錯誤情境，逐一對照到步驟 3 的結果。
-5. 每個確認的問題：在 `compaction-running-state.feature` 補場景，在本文件的 A 節補規則，再實作。改到 A 節既有規則時，直接改 Task 3。
-6. 沒有對應 hook、無法修正的情境：記在「風險」。
-
-#### 審查結果（進行中，2026-11-12）
-
-使用者回報的兩種情境：**子 agent 執行中**、**等我回答問題**，tab 顯示不對（細節待使用者描述）。
-
-lmux 目前訂閱 16 個事件。Claude Code 2.1.318 的 binary 內還有這些名稱（只確認字串存在，是否為 hook 事件、何時觸發：未查證）：`PermissionDenied`、`PostToolBatch`、`TaskCreated`、`TaskCompleted`、`TeammateIdle`、`UserPromptExpansion`。
-
-| 情境 | 目前行為（來源） | 可能的問題（未實測） |
-|---|---|---|
-| 子 agent 執行中 | 主 agent 的 `Stop` 一到就變成完成，並清掉子 agent 計數（`Core/Sources/LmuxHooks/AgentState.swift:177-184`）；之後子 agent 的事件不會讓它回到進行中（`AgentStateTests.swift:104-109`） | **已查證（2026-11-12 16:29，`compact-probe/events2.log`）**：派出背景子 agent 後，主 agent 的 `Stop` 在 16:29:06 到，其 `background_tasks` 有 `{"type":"subagent","status":"running"}`；子 agent 到 16:29:16 才 `SubagentStop`。這 10 秒 tab 顯示完成並發通知。16:29:17 又來一個 `UserPromptSubmit`（內容是 `<task-notification>`），16:29:19 再 `Stop` 一次，所以會發兩次完成通知。修法：A'。 |
-| 等我回答問題 | 已查證：在 `permission_mode: auto` 下，`AskUserQuestion` 的事件順序是 `PreToolUse` → `PermissionRequest` → `Notification(permission_prompt)` → `PostToolUse`，lmux 都會處理，**這個模式下重現不了**。**結論（2026-11-12 17:00）：無法重現，這次不修。** 在 `--permission-mode default` 下再記錄一次，仍沒有任何權限提示：使用者的 `~/.claude/settings.json` 有 `"defaultMode": "auto"`，`touch` 指令被自動核准（`PreToolUse` 後 1 秒就 `PostToolUse`，沒有 `PermissionRequest`）。使用者再被問時說「當時 Claude 沒有在問問題，tab 顯示完成 ✓」，這是正確的顯示（Claude 回合結束、等使用者），不是錯誤。若之後在真實使用中遇到 Claude 明確在等回答卻沒顯示需要輸入，請記下當時的事件再回報。需要輸入的來源：`PermissionRequest`、`Notification`（`permission_prompt` 等）、`AskUserQuestion`、`ExitPlanMode`、`Elicitation`；已在等待時，第二個提問不更新原因與訊息（`AgentState.swift:95-100`）；回到進行中靠同一個 agent 的下一個工具事件 | 拒絕權限時可能沒有任何事件（`PermissionDenied` 未訂閱），tab 停在需要輸入，直到下一個工具事件或 `Stop` |
-
 ## Key Decisions
 
 1. **壓縮結束回到原本狀態，不發通知。**
@@ -120,6 +101,23 @@ lmux 目前訂閱 16 個事件。Claude Code 2.1.318 的 binary 內還有這些�
    - 理由：改成多行要改 `Agent.swift` 的 `firstLine`，會一起改到 sidebar 第 2 行與系統通知。使用者的回覆第 1 行就是結論，資訊量足夠。
    - ADR 判斷：容易改 → 不寫 ADR。
 
+8. **以每次前景執行判定回報歸屬。** 能力查詢回覆只代表終端機支援 OSC 7501。macOS PTY 提供當下的前景程序群組。Ghostty 在讀取每批資料前後檢查群組，並在解析前標記該批輸出。觀察到前景群組更替後，直到讀取佇列排空前，暫存輸出的歸屬視為不明。控制序列跨越歸屬不同的兩批資料時也視為不明。lmux 只用 `app` 決定路由，再核對輸出記錄的前景群組與執行中的程序，沿用下述退出例外。歸屬不明時沿用既有狀態來源，收到可歸屬的回報後再由 OSC 更新常規狀態。
+9. **界定退出與更替的行為。** `clear`、程序退出或前景程序更替時，解除 OSC 歸屬及該次執行尚未完成的通知配對。程序退出後，只允許一次在退出前已記錄、可歸屬於原執行的 `done` 或 `error` 結尾回報，且處理時 shell 已取回前景、沒有後續工作接手。同名 agent 重新啟動也視為新執行。已確認的待查看結果在原程序退出或回報 `idle` 時保留。中斷或退出使進行中、等待回應回到閒置時，靜默更新。
+
+   同一次執行的退出或 `SessionEnd` 保留已接受的完成，待原互動 shell 取回前景後處理。OSC `clear` 保留已顯示的結果，並使未發布的結果與可判定早於清除的 hook 失效。UI Clear Status、確認中斷及 session 清除同樣建立失效界線。Hook 送出時間與 OSC 觀察時間以原始數值比較；仍在 PTY 等候解析的資料沒有可用的發出時間。
+10. **每次等待或完成各有一筆通知。** 用 pane、執行識別、回合和狀態轉換追蹤通知 ID。有效 OSC 回報離開 `blocked`，或已配對的 hook 確認該次等待已結束，都會解除這次等待。若連續兩次回報 `blocked`，同一回合的 hook 提供不同的請求識別時，即可辨認第二次等待，即使中間沒有 `working`。同一請求重送沿用原通知。單靠按鍵或無法配對的同類 `blocked`，一律保留目前的等待，因此只靠 OSC 仍可在有明確狀態轉換時辨認下一次等待。
+
+   Hook 先到且已建立通知時，對應的 OSC 回報沿用該 ID。OSC 先到時先顯示基本訊息，後續 hook 若能唯一對應該次轉換，按 ID 更新通知列表文字，保留讀取狀態與時間，且只發送一次桌面通知。配對時考慮已解除的等待與上一回合。若 session、回合與請求識別不足以排除較早的請求，保留原通知文字。舊通知已移除時，晚到細節直接略過。
+11. **保留 hook 提供的特殊狀態。** 用量限制等待、背景子 agent 延續的工作和已有的壓縮狀態，依其現行業務條件解除。一般的 `idle` 或 `done` 不會提早清除這些狀態。主回合完成若被背景工作延後，保留該次完成，待背景工作結束後再發布。
+
+   Claude 已有 hook session、但該回合只由 OSC 辨識開始時，等待主回合 Stop 逾 3 秒可先更新 tab 與 `lmux wait` 的完成狀態。晚到的主回合 Stop 確認沒有背景工作後才發出完成通知。若 Stop 列出背景子 agent，tab 恢復進行中，等最後一個結束再發出通知並登記指令。已收到開始 hook 的回合，仍可在 Stop 遺失時發出基本完成通知。
+
+   若開始 hook 較晚抵達，且執行、session 與時間界線都能配對，將它補入已觀察到的回合。保留已暫存的完成與通知識別。用量限制的開始與解除各自更新限制狀態，已接受的完成仍等其餘條件解除後發布。
+12. **Claude 指令交接以回合為單位登記。** 先保存主回合 `Stop` hook 的 session、逐字稿位置和回覆資料。每次收到主回合 `Stop`，或同一回合進入有效完成狀態時，都檢查是否已取得該回合的 `Stop` 資料，以及該回合是否已有效完成。兩者齊備時登記一次，讓「待確認指令」顯示該回合的 `lmux-command` 與 Beat Handoff 項目各一次。這項檢查也在最後一個背景子 agent 結束後進行。回合取消、下一回合開始、session 切換或程序更替時清除未配對的資料。
+13. **保留尚未收到有效 OSC 回報時的狀態路徑。** Claude Code 繼續用 hook 與畫面提示，Antigravity 繼續用 hook。未安裝 hook 時，OSC 仍可提供狀態與基本通知。指令交接與其他需要 session 資料的功能沿用 hook。
+14. **判定事件作用後才去重。** 同一程序與 session 的啟動事件可補資料，保留等待、活動識別與通知。已有有效 OSC 時，普通 `idle_prompt` 不會發出完成通知，仍可解除已記錄的壓縮。同一 Antigravity 回合中，送出時間較早的主 `Stop` 無法覆寫已接受的較新 `Stop`。Supersedes：OSC 已生效時，以閒置提醒補發完成的規則。見[歸檔事件規則](../../changes/archive/2026-12-14-osc7501-agent-status/event-policy.md)。
+15. **回覆與計時器屬於目前回合。** 回合更新後，舊計時器或晚到的舊回覆不能改寫新狀態。只有等待主 `Stop` 的暫存完成可以由後續新工作取代。已知背景工作、壓縮或用量限制仍會延後發布。
+
 ## Components
 
 | 檔案 | 類型 | 改動 |
@@ -138,6 +136,10 @@ lmux 目前訂閱 16 個事件。Claude Code 2.1.318 的 binary 內還有這些�
 | `App/Sources/LmuxNotificationBar/MessageText.swift`、`App/scripts/message-text-check.swift` | plugin（新） | `plainMessage`：只拿掉開頭的 Markdown 標記；自我檢查（`swiftc` 單獨編譯執行，比照 `plugin-protocol-check.swift`） |
 | `App/Sources/LmuxNotificationBar/NotificationBar.swift` | plugin | 摘要列、清單、`minHeight` |
 
+| `scripts/ghostty.patch` 與 `App/Sources/LmuxTerminal/SurfaceView.swift` | 終端機 | 能力查詢、OSC 狀態解析與前景程序歸屬 |
+| `App/Sources/LmuxUI/Wait.swift`、`SessionCommandHandoffs.swift` | lmux 原始檔 | 按回合讀取回覆，確認完成後登記指令 |
+| `App/Sources/lmux-apptest/NativeProgram.test.swift` | lmux 測試 | 回報與 hook 順序、背景工作、程序更替與通知配對 |
+
 ### 測試方式
 
 - A（Core）：`cd Core && swift test`（swift-testing，全部測試）。
@@ -154,3 +156,7 @@ lmux 目前訂閱 16 個事件。Claude Code 2.1.318 的 binary 內還有這些�
 - 目前 `~/.claude/settings.json` 的 lmux hook 指向 worktree 的 `App/build/lmux.app`。重新 build 時，正在用的 lmux 會暫時收不到狀態。
 - `Core/Sources/LmuxHooks/HookEvent.swift` 的註解原本說 `PostCompact` 只有 Codex 送，與 Claude Code 現況不符。因為 A' 已經改了這個檔案，順手更正了註解。
 - 卡片的 `maxHeight` 用 `NSLayoutManager.defaultLineHeight` 估計 SwiftUI `Text` 的行高，未實測；Task 8 用中文內容確認最後一行沒被切掉。
+
+## History
+
+- 2026-12-14 osc7501-agent-status 導入原生 OSC 狀態，統一回合歸屬與通知配對。

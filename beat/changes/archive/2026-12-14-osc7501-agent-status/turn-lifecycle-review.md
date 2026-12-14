@@ -13,7 +13,7 @@
 | F33 | blocked → 首次 SessionStart → 同一 blocked | 啟動 hook 把分頁重設為閒置。OSC 仍記著 blocked，重送時被丟棄。 |
 | F34 | 舊 Stop 回覆 OLD → 新 working → blocked | 回合 ID 已更新，wait 仍用上一次提示時間判斷回覆，傳回 OLD。 |
 
-依據為[第八輪報告](verify.md)、[事件處理](../../../App/Sources/LmuxUI/Agent.swift)及 [wait 回覆規則](../../../App/Sources/LmuxUI/Wait.swift)。四個案例均由獨立 PTY 注入事件重現。這只能證明程式會如何處理該順序，不能推算實際發生頻率。
+依據為[第八輪報告](verify.md)、[事件處理](../../../../App/Sources/LmuxUI/Agent.swift)及 [wait 回覆規則](../../../../App/Sources/LmuxUI/Wait.swift)。四個案例均由獨立 PTY 注入事件重現。這只能證明程式會如何處理該順序，不能推算實際發生頻率。
 
 ## 分開管理三種資料
 
