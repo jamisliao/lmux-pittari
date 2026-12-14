@@ -1,4 +1,5 @@
 import AppKit
+import LmuxSessions
 import LmuxTokens
 import LmuxTranscript
 
@@ -283,8 +284,9 @@ extension LmuxController {
         dismissCard(pane)
         if pendingUndo?.paneID == pane.id { clearPendingUndo(); hideToast(pane) }
         holdInput(pane)
-        var drive = RewindDrive(lastEsc: pane.lastEscKey)
+        var drive = RewindDrive(pane: pane)
         let outcome = await driveRewind(pane, turnUuid: turnUuid, mode: mode, restoreCode: restoreCode, &drive)
+        await cancelIntactDigestRewinds(drive)
         await finishRewind(pane, outcome, note: drive.note, mayHaveRemoved: drive.mayHaveRemoved)
         return outcome
     }
@@ -425,6 +427,18 @@ extension LmuxController {
 
     /// What one rewind has done to the pane so far.
     struct RewindDrive {
+        struct DigestAttempt {
+            var generation: Int64
+            let repliedBoundary: String?
+            var mayHaveRemoved = false
+        }
+
+        let sessionID: String?
+        let transcriptPath: String?
+        let focusedPaneID: String?
+        var interruptDigest: DigestAttempt?
+        var restoreDigest: DigestAttempt?
+
         /// When lmux (or the user, before) last pressed a lone Esc: the next Esc Esc waits out
         /// Claude's double-press window.
         var lastEsc: Date?
@@ -436,6 +450,42 @@ extension LmuxController {
         var note: String?
         /// Claude may have removed turns already (it took the last one back, or a Return went to the menu).
         var mayHaveRemoved = false
+
+        @MainActor init(pane: Pane? = nil) {
+            sessionID = pane?.claudeSessionID
+            transcriptPath = pane?.transcriptPath
+            focusedPaneID = pane?.workspace?.focusedPane?.id
+            lastEsc = pane?.lastEscKey
+        }
+    }
+
+    private static let rewindDigestFailure = "couldn’t record the transcript rewind"
+
+    private func rewindSourceIsCurrent(_ pane: Pane, _ drive: RewindDrive) -> Bool {
+        guard onScreen(pane) else {
+            pane.rewindStoppedHidden = true
+            return false
+        }
+        return !Task.isCancelled && pane.claudeSessionID == drive.sessionID && pane.transcriptPath == drive.transcriptPath
+            && pane.workspace?.focusedPane?.id == drive.focusedPaneID
+    }
+
+    private func prepareRewindDigest(_ drive: RewindDrive, turns: [TranscriptIndex.Turn],
+                                     boundary: String) async throws -> RewindDrive.DigestAttempt? {
+        guard let sessionID = drive.sessionID, let path = drive.transcriptPath else { return nil }
+        let baseline = DigestTranscriptBaseline(path: path, turnUUIDs: turns.map(\.uuid))
+        let generation = try await history.prepareDigestRewind(sessionID: sessionID, fromTurnUUID: boundary,
+                                                               transcriptBaseline: baseline)
+        let repliedBoundary = turns.last.flatMap { $0.uuid == boundary && $0.hasReply ? $0.uuid : nil }
+        return RewindDrive.DigestAttempt(generation: generation, repliedBoundary: repliedBoundary)
+    }
+
+    private func cancelIntactDigestRewinds(_ drive: RewindDrive) async {
+        guard let sessionID = drive.sessionID else { return }
+        for case let attempt? in [drive.interruptDigest, drive.restoreDigest] where !attempt.mayHaveRemoved {
+            do { try await history.cancelDigestRewind(sessionID: sessionID, generation: attempt.generation) }
+            catch { log("rewind: could not cancel digest suppression: \(error)") }
+        }
     }
 
     /// How long Claude's input box must hold still before lmux reads Claude as idle at its prompt,
@@ -446,6 +496,7 @@ extension LmuxController {
     private func driveRewind(_ pane: Pane, turnUuid: String, mode: RewindMode, restoreCode: Bool = false,
                              _ d: inout RewindDrive) async -> RewindOutcome {
         var turns = await loadTurns(pane)
+        guard rewindSourceIsCurrent(pane, d) else { return .failed("rewind source changed") }
         guard let pos = turns.firstIndex(where: { $0.uuid == turnUuid }) else { return .failed("turn not found") }
         // Compacted into Claude's summary: not in its menu.
         guard !turns[pos].beforeCompaction else { return .failed("compacted") }
@@ -470,16 +521,42 @@ extension LmuxController {
         func stoppable(_ rows: [String]) -> Bool { claudeWorking(pane) || Self.screenWorking(rows) || dialogUp(rows) }
         if !d.interrupted, stoppable(screenRows(pane)) {
             await waitEscWindow(&d)
-            if stoppable(screenRows(pane)) { pressRewindInterrupt(pane, &d) }
+            if stoppable(screenRows(pane)) {
+                // A lone interrupt can take back the latest turn, even for a rewind targeting an older one.
+                let latest = await loadTurns(pane)
+                guard rewindSourceIsCurrent(pane, d), latest.map(\.uuid) == turns.map(\.uuid),
+                      let boundary = latest.last?.uuid else {
+                    return .failed("rewind source changed")
+                }
+                do { d.interruptDigest = try await prepareRewindDigest(d, turns: latest, boundary: boundary) }
+                catch { return .failed(Self.rewindDigestFailure) }
+                guard rewindSourceIsCurrent(pane, d) else { return .failed("rewind source changed") }
+                let rows = screenRows(pane)
+                if stoppable(rows) {
+                    let draft = Self.inputText(rows)
+                    guard draft != nil || dialogUp(rows) else { return .failed("Claude’s input box isn’t on screen") }
+                    guard !Self.queuedPrompts(rows), (draft ?? "").isEmpty else {
+                        return .failed("Claude’s input has unsent text or queued messages")
+                    }
+                    pressRewindInterrupt(pane, &d)
+                }
+            }
             // A dialog just shown may not take a key yet: Esc again while it's still up, each one
             // past the double-press window (never an Esc Esc at the prompt it leaves).
             for _ in 0..<3 where dialogUp(screenRows(pane)) {
                 guard await waitScreen(pane, Self.doubleEscWindow + 0.1, { !dialogUp($0) }) == nil, dialogUp(screenRows(pane)) else { break }
+                if !d.sentInterrupt, d.interruptDigest == nil, let boundary = turns.last?.uuid {
+                    do { d.interruptDigest = try await prepareRewindDigest(d, turns: turns, boundary: boundary) }
+                    catch { return .failed(Self.rewindDigestFailure) }
+                }
+                guard rewindSourceIsCurrent(pane, d) else { return .failed("rewind source changed") }
+                let rows = screenRows(pane)
+                guard dialogUp(rows), !Self.queuedPrompts(rows) else { break }
                 log("rewind: Claude's dialog still up, Esc again")
                 if d.sentInterrupt { pressEsc(pane, &d) } else { pressRewindInterrupt(pane, &d) }
             }
         }
-        guard await waitIdle(pane, 8, afterEsc: d.lastEsc.map { Date().timeIntervalSince($0) < Self.doubleEscWindow + 0.1 } ?? false) != nil else {
+        guard let idle = await waitIdle(pane, 8, afterEsc: d.lastEsc.map { Date().timeIntervalSince($0) < Self.doubleEscWindow + 0.1 } ?? false) else {
             // At most a lone Esc was pressed here: no late menu to wait for.
             return await backOut(pane, "Claude is not at its prompt", waitLate: false)
         }
@@ -487,6 +564,16 @@ extension LmuxController {
         // so the pane would go on saying it works or waits for an answer.
         if d.sentInterrupt {
             confirmClaudeInterruption(pane, activity: d.interruptedActivity)
+        }
+        // A settled empty prompt and the same replied turn on the effective branch prove Esc
+        // stopped Claude without taking the turn back. Any later restore has its own marker.
+        if d.sentInterrupt, Self.idleInput(idle) == "", let boundary = d.interruptDigest?.repliedBoundary,
+           let path = d.transcriptPath, rewindSourceIsCurrent(pane, d),
+           let snapshot = await transcripts.snapshot(pane: pane.id, path: path, verifiedForAsk: true),
+           let stamp = snapshot.stamp, snapshot.turns.last?.uuid == boundary, snapshot.turns.last?.hasReply == true,
+           rewindSourceIsCurrent(pane, d), FileStamp.of(path) == stamp,
+           Self.idleInput(screenRows(pane)) == "" {
+            d.interruptDigest?.mayHaveRemoved = false
         }
 
         // 3) Esc right after an answerless turn makes Claude take that turn back by itself, its text in
@@ -512,6 +599,11 @@ extension LmuxController {
 
         // 4) Open the menu: "(current)" highlighted.
         await waitEscWindow(&d)
+        guard rewindSourceIsCurrent(pane, d) else { return .failed("rewind source changed") }
+        let beforeMenu = screenRows(pane)
+        guard Self.idleInput(beforeMenu) == "", !Self.queuedPrompts(beforeMenu) else {
+            return .failed("Claude is not at its prompt")
+        }
         await pressEscTwice(pane, &d)
         var state = await waitMenu(pane, 4)
         guard case .list(let first, _, _, _) = state, first == RewindMenu.current else {
@@ -554,16 +646,29 @@ extension LmuxController {
         }
         // …and where it is in the whole list agrees with the transcript (no turn one side has and the other hasn't).
         // One read: the settled selection, still the target's text, at the target's place in the whole list.
+        func isTargetEntry(_ rows: [String]) -> Bool {
+            let menu = RewindMenu.read(rows)
+            guard Self.selection(menu) == Self.selection(state), case .list(let shown, _, _, _) = menu else { return false }
+            return RewindMenu.matches(shown, prompt: prompt) && RewindMenu.selectedIndex(rows) == want
+        }
         let last = screenRows(pane)
-        guard Self.selection(RewindMenu.read(last)) == Self.selection(state),
-              case .list(let shown, _, _, _) = RewindMenu.read(last), RewindMenu.matches(shown, prompt: prompt),
-              let at = RewindMenu.selectedIndex(last), at == want else {
+        guard isTargetEntry(last) else {
             return await backOut(pane, "the entry is message \(RewindMenu.selectedIndex(last).map(String.init) ?? "?") of the list, not \(want)")
         }
 
-        // 6) Return on it: the confirmation, whose quote must be this prompt.
+        // 6) Return may restore directly, so suppress the original suffix before sending it.
+        guard rewindSourceIsCurrent(pane, d) else { return .failed("rewind source changed") }
+        do { d.restoreDigest = try await prepareRewindDigest(d, turns: turns, boundary: turnUuid) }
+        catch {
+            guard rewindSourceIsCurrent(pane, d) else { return .failed("rewind source changed") }
+            return await backOut(pane, Self.rewindDigestFailure)
+        }
+        guard rewindSourceIsCurrent(pane, d) else { return .failed("rewind source changed") }
+        guard isTargetEntry(screenRows(pane)) else { return await backOut(pane, "the rewind entry changed before Return") }
         guard pressReturn(pane) else { return await backOut(pane, "hidden") }
         // (Without file checkpoints Claude may restore right away.)
+        let mayHaveRemovedBeforeListReturn = d.mayHaveRemoved
+        d.restoreDigest?.mayHaveRemoved = true
         d.mayHaveRemoved = true
         guard let after = await waitScreen(pane, 4, { r in
             if case .confirm = RewindMenu.read(r) { return true }
@@ -580,6 +685,10 @@ extension LmuxController {
             // No file checkpoints: Claude restored the conversation only.
             return restoreCode ? conversationOnly(&d) : outcome
         }
+        // The first Return opened the checkpoint confirmation. Keep its marker until the final
+        // Return, or cancel this attempt if we can still leave without choosing a restore.
+        d.restoreDigest?.mayHaveRemoved = false
+        d.mayHaveRemoved = mayHaveRemovedBeforeListReturn
         guard RewindMenu.quoteMatches(quote, prompt: prompt) else {
             return await backOut(pane, "the confirmation quotes another message: \(quote)")
         }
@@ -606,12 +715,16 @@ extension LmuxController {
             return await backOut(pane, "\(option) not highlighted")
         }
         // One read right before Return: still exactly the option wanted, still the same selection.
-        guard case .confirm(_, let now, let nowSel?) = RewindMenu.read(screenRows(pane)),
+        guard rewindSourceIsCurrent(pane, d) else { return .failed("rewind source changed") }
+        guard case .confirm(let currentQuote, let now, let nowSel?) = RewindMenu.read(screenRows(pane)),
+              RewindMenu.quoteMatches(currentQuote, prompt: prompt),
               now[nowSel] == option, Self.selection(.confirm(quote: "", options: now, selected: nowSel))
                 == Self.selection(.confirm(quote: "", options: opts, selected: sel)) else {
             return await backOut(pane, "\(option) not highlighted at Return")
         }
         guard pressReturn(pane) else { return await backOut(pane, "hidden") }
+        d.restoreDigest?.mayHaveRemoved = true
+        d.mayHaveRemoved = true
         // The restore is chosen: from here on no key is pressed (an Esc could cut the restore
         // short). Claude has rewound once the menu is gone, however long that takes.
         pane.rewoundFrom = turnUuid
@@ -879,6 +992,7 @@ extension LmuxController {
     private func pressRewindInterrupt(_ pane: Pane, _ drive: inout RewindDrive) {
         let activity = pane.openHUDActivityID
         guard pressEsc(pane, &drive) else { return }
+        drive.interruptDigest?.mayHaveRemoved = true
         drive.interrupted = true
         drive.sentInterrupt = true
         drive.interruptedActivity = activity
@@ -913,28 +1027,53 @@ extension LmuxController {
     func undo(prompt: String, in pane: Pane, since: Int = 0) async -> RewindOutcome {
         // Busy since ⌘Z; the user's input is held from here on.
         holdInput(pane)
-        var d = RewindDrive(lastEsc: pane.lastEscKey)
+        var d = RewindDrive(pane: pane)
         let rows0 = screenRows(pane)
         if Self.queuedPrompts(rows0) || !(Self.inputText(rows0) ?? "").isEmpty {
             await finishRewind(pane, .failed("Claude’s input has unsent text or queued messages"))
             return .failed("Claude’s input has unsent text or queued messages")
         }
         let want = TurnLocator.normText(prompt)
+        func matchesSentPrompt(_ turn: TranscriptIndex.Turn) -> Bool {
+            let have = TurnLocator.normText(turn.prompt)
+            return turn.promptOffset >= since && (have == want || (turn.promptIsTruncated && want.hasPrefix(have)))
+        }
         if pane.agent.state == .running {
             await waitEscWindow(&d)
-            // Stopped: by lmux's Esc, or by the user's own just before.
-            if pane.agent.state != .running { d.interrupted = true } else { pressRewindInterrupt(pane, &d) }
+            if pane.agent.state == .running {
+                // Interrupt promptly even when Claude has not written the newly sent turn yet.
+                // Protect any visible turn that Esc could already take back before sending Esc.
+                let turns = await loadTurns(pane)
+                if let latest = turns.last, rewindSourceIsCurrent(pane, d), !latest.hasReply || matchesSentPrompt(latest) {
+                    do { d.interruptDigest = try await prepareRewindDigest(d, turns: turns, boundary: latest.uuid) }
+                    catch {
+                        await finishRewind(pane, .failed(Self.rewindDigestFailure))
+                        return .failed(Self.rewindDigestFailure)
+                    }
+                }
+                let rows = screenRows(pane)
+                if rewindSourceIsCurrent(pane, d), !Self.queuedPrompts(rows), (Self.inputText(rows) ?? "").isEmpty {
+                    if pane.agent.state == .running { pressRewindInterrupt(pane, &d) }
+                    else { d.interrupted = true }
+                } else {
+                    await cancelIntactDigestRewinds(d)
+                    let outcome = RewindOutcome.failed("Claude’s input has unsent text or queued messages")
+                    await finishRewind(pane, outcome)
+                    return outcome
+                }
+            } else {
+                // The user's own interrupt can race Undo and put the prompt back in the input.
+                d.interrupted = true
+            }
         }
         var found: TranscriptIndex.Turn?
         // × remembered as "Remove and Restore Files": ⌘Z restores them too, when Claude edited any.
         var restoreCode = false
         for _ in 0..<20 {
             let turns = await loadTurns(pane)
+            guard rewindSourceIsCurrent(pane, d) else { break }
             log("undo: since=\(since) turns=\(turns.map { "\($0.promptOffset):" + TurnLocator.norm($0.prompt).prefix(30) })")
-            found = turns.first { t in
-                let have = TurnLocator.normText(t.prompt)
-                return t.promptOffset >= since && (have == want || (t.promptIsTruncated && want.hasPrefix(have)))
-            }
+            found = turns.first(where: matchesSentPrompt)
             if let f = found {
                 restoreCode = settings.removeAction == .removeAndRestoreFiles
                     && turns.contains { $0.index >= f.index && !$0.editedFiles.isEmpty }
@@ -943,6 +1082,7 @@ extension LmuxController {
             await sleepMs(150)
         }
         guard let t = found else {
+            await cancelIntactDigestRewinds(d)
             let note = d.interrupted ? "Stopped Claude, but couldn’t find that message to undo it."
                                      : "Couldn’t find that message in the session to undo it."
             await finishRewind(pane, .failed("prompt not found"), note: note)
@@ -951,6 +1091,7 @@ extension LmuxController {
         hideHoverActions(pane)
         dismissCard(pane)
         let outcome = await driveRewind(pane, turnUuid: t.uuid, mode: .edit, restoreCode: restoreCode, &d)
+        await cancelIntactDigestRewinds(d)
         await finishRewind(pane, outcome, note: d.note, mayHaveRemoved: d.mayHaveRemoved)
         return outcome
     }

@@ -1,5 +1,6 @@
 import AppKit
 import LmuxHooks
+import LmuxSessions
 import LmuxTerminal
 import LmuxTokens
 import Observation
@@ -863,7 +864,7 @@ public enum InspectorTab: String, Codable, CaseIterable {
     case ask
     case preview
     case documents
-    case diff
+    case digest
     case trace
     case terminal
 }
@@ -905,6 +906,8 @@ public final class AppModel {
     public var inspectorVisible: Bool = true
     public var inspectorWidth: CGFloat = LmuxTokens.Layout.rightInspectorWidthDefault
     public var inspectorTab: InspectorTab = .preview
+    public var workspaceDigest: WorkspaceDigestSnapshot?
+    public var digestAvailability: LocalDigestAvailability = .unsupportedOS
     public var lastNonAskInspectorTab: InspectorTab = .preview
     public var inspectorAutoOpenedByAsk: Bool = false
     /// Changing it drops the multi-selection, so ⌘W never closes rows the filter hides.

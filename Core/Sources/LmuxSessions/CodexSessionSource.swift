@@ -47,16 +47,12 @@ extension SessionIndex {
             for name in (try? fm.contentsOfDirectory(atPath: d.path)) ?? [] {
                 guard let id = Self.codexSessionID(fileName: name) else { continue }
                 let url = d.appendingPathComponent(name)
-                guard let attrs = try? fm.attributesOfItem(atPath: url.path),
-                      attrs[.type] as? FileAttributeType == .typeRegular else { continue }
-                out.append(FileInfo(
+                guard let file = FileInfo(
                     id: id,
                     projectDir: "codex/\(y.lastPathComponent)/\(m.lastPathComponent)/\(d.lastPathComponent)",
                     url: url,
-                    size: (attrs[.size] as? NSNumber)?.intValue ?? 0,
-                    mtime: (attrs[.modificationDate] as? Date)?.timeIntervalSince1970 ?? 0,
-                    inode: (attrs[.systemFileNumber] as? NSNumber)?.intValue ?? 0,
-                    agent: .codex))
+                    agent: .codex) else { continue }
+                out.append(file)
             }
         } } }
         return out
@@ -78,7 +74,7 @@ extension SessionIndex {
     static func parseCodexFile(_ url: URL) throws -> Parsed {
         try autoreleasepool {
             let p = try CodexRollout.parse(url)
-            return Parsed(chunk: chunk(p, base: 0), indexedBytes: p.bytes, fingerprint: try fingerprint(url, endingAt: p.bytes))
+            return try Parsed(chunk: chunk(p, base: 0), indexedBytes: p.bytes, url: url)
         }
     }
 

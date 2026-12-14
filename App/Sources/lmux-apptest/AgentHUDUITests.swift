@@ -253,7 +253,7 @@ func checkAgentHUDWindow(_ report: Report, controller: LmuxController) async {
     window.setContentSize(NSSize(width: 600, height: 360))
     root.layoutSubtreeIfNeeded()
     let narrowTraceTicks = await waitFor(2) { clock.isRunning && inspectorHas("72%") }
-    c.showInspectorTab(.diff)
+    c.showInspectorTab(.digest)
     let switchedAt = Date()
     let narrowFooterTicks = await waitFor(2) {
         clock.isRunning && clock.now >= switchedAt && footerHas("72%") && !inspectorHas("72%")

@@ -38,11 +38,28 @@ struct HoverCache {
 }
 
 struct FileStamp: Equatable, Sendable {
+    private struct Timestamp: Equatable, Sendable {
+        let seconds: Int
+        let nanoseconds: Int
+
+        init(_ value: timespec) {
+            seconds = value.tv_sec
+            nanoseconds = value.tv_nsec
+        }
+    }
+
     let size: Int
-    let mtime: Date
+    private let device: dev_t
+    private let inode: ino_t
+    private let modifiedAt: Timestamp
+    // An in-place rewrite may preserve the size and restore the modification time.
+    private let changedAt: Timestamp
+
     static func of(_ path: String) -> FileStamp? {
-        guard let a = try? FileManager.default.attributesOfItem(atPath: path) else { return nil }
-        return FileStamp(size: (a[.size] as? NSNumber)?.intValue ?? 0, mtime: a[.modificationDate] as? Date ?? .distantPast)
+        var info = stat()
+        guard stat(path, &info) == 0 else { return nil }
+        return FileStamp(size: Int(info.st_size), device: info.st_dev, inode: info.st_ino,
+                         modifiedAt: Timestamp(info.st_mtimespec), changedAt: Timestamp(info.st_ctimespec))
     }
 }
 
@@ -64,7 +81,7 @@ final class TranscriptCache: @unchecked Sendable {
         let turns: [TranscriptIndex.Turn]
         let stamp: FileStamp?
         let customTitle: String?
-        let aiTitle: String?
+        var aiTitle: String?
         let bytesParsed: Int
         let fullReads: Int
         let telemetry: AgentTelemetrySnapshot
@@ -79,6 +96,9 @@ final class TranscriptCache: @unchecked Sendable {
     private var byPane: [String: TranscriptIndex] = [:]  // queue only
     /// Codex panes: their rollout reader (`CodexRollout`, same turn shape).
     private var codexByPane: [String: CodexRollout] = [:]  // queue only
+    /// Ask reuses an outline only for an exact file version. The incremental readers' tail
+    /// check cannot tell whether an earlier record was rewritten.
+    private var verifiedAskSnapshots: [String: (path: String, snapshot: Snapshot)] = [:]  // queue only
     private var claudeReads = 0
     private var codexReads = 0
 
@@ -104,44 +124,71 @@ final class TranscriptCache: @unchecked Sendable {
     }
 
     /// Bring the pane's index up to date with the file and return its turns.
-    func snapshot(pane: String, path: String, withCodexTitle: Bool = false, weeklyQuotaAfter: Date? = nil) async -> Snapshot? {
+    func snapshot(pane: String, path: String, withCodexTitle: Bool = false, weeklyQuotaAfter: Date? = nil,
+                  verifiedForAsk: Bool = false) async -> Snapshot? {
         if CodexRollout.isRollout(path) {
-            return await codexSnapshot(pane: pane, path: path, withTitle: withCodexTitle, weeklyQuotaAfter: weeklyQuotaAfter)
+            return await codexSnapshot(pane: pane, path: path, withTitle: withCodexTitle,
+                                       weeklyQuotaAfter: weeklyQuotaAfter, verifiedForAsk: verifiedForAsk)
         }
         return await withCheckedContinuation { c in
             queue.async {
                 self.claudeReads += 1
-                let idx = self.index(pane, path)
                 let stamp = FileStamp.of(path)
+                if verifiedForAsk, let cached = self.verifiedAskSnapshot(pane: pane, path: path, stamp: stamp) {
+                    c.resume(returning: cached)
+                    return
+                }
+                let idx = verifiedForAsk ? TranscriptIndex(url: URL(fileURLWithPath: path)) : self.index(pane, path)
                 guard (try? autoreleasepool { try idx.update() }) != nil else { c.resume(returning: nil); return }
-                c.resume(returning: Snapshot(turns: idx.turns, stamp: stamp, customTitle: idx.customTitle,
-                                             aiTitle: idx.aiTitle, bytesParsed: idx.bytesParsed, fullReads: idx.fullReads,
-                                             telemetry: idx.telemetry))
+                let snapshot = Snapshot(turns: idx.turns, stamp: stamp, customTitle: idx.customTitle,
+                                        aiTitle: idx.aiTitle, bytesParsed: idx.bytesParsed, fullReads: idx.fullReads,
+                                        telemetry: idx.telemetry)
+                if verifiedForAsk { self.rememberAskSnapshot(snapshot, pane: pane, path: path) }
+                c.resume(returning: snapshot)
             }
         }
     }
 
     /// Codex: the rollout's turns, and Codex's own title for the session (the rollout's
     /// `thread_name_updated`, else `$CODEX_HOME/session_index.jsonl`, read from its end).
-    func codexSnapshot(pane: String, path: String, withTitle: Bool = false, weeklyQuotaAfter: Date? = nil) async -> Snapshot? {
+    func codexSnapshot(pane: String, path: String, withTitle: Bool = false, weeklyQuotaAfter: Date? = nil,
+                       verifiedForAsk: Bool = false) async -> Snapshot? {
         await withCheckedContinuation { c in
             queue.async {
                 self.codexReads += 1
-                let r = self.rollout(pane, path, weeklyQuotaAfter: weeklyQuotaAfter)
                 let stamp = FileStamp.of(path)
-                guard (try? autoreleasepool { try r.update() }) != nil else { c.resume(returning: nil); return }
-                var title = r.threadName
-                if title == nil, withTitle, let id = r.meta.id, let home = CodexRollout.codexHome(ofRollout: path) {
-                    title = CodexThreadNames.name(of: id, in: CodexThreadNames.file(codexHome: home))
+                var snapshot: Snapshot
+                if verifiedForAsk, let cached = self.verifiedAskSnapshot(pane: pane, path: path, stamp: stamp) {
+                    snapshot = cached
+                } else {
+                    let r = verifiedForAsk ? CodexRollout(url: URL(fileURLWithPath: path), weeklyQuotaAfter: weeklyQuotaAfter)
+                        : self.rollout(pane, path, weeklyQuotaAfter: weeklyQuotaAfter)
+                    guard (try? autoreleasepool { try r.update() }) != nil else { c.resume(returning: nil); return }
+                    snapshot = Snapshot(turns: r.turns, stamp: stamp, customTitle: nil, aiTitle: r.threadName,
+                                        bytesParsed: r.bytesParsed, fullReads: r.fullReads,
+                                        telemetry: r.telemetry, weeklyQuota: r.weeklyQuota,
+                                        weeklyQuotaAmbiguityAt: r.weeklyQuotaAmbiguityAt,
+                                        codexSessionID: r.meta.id, codexQuotaRead: self.codexReads, codexCwd: r.meta.cwd)
+                    if verifiedForAsk { self.rememberAskSnapshot(snapshot, pane: pane, path: path) }
                 }
-                c.resume(returning: Snapshot(turns: r.turns, stamp: stamp, customTitle: nil, aiTitle: title,
-                                             bytesParsed: r.bytesParsed, fullReads: r.fullReads,
-                                             telemetry: r.telemetry, weeklyQuota: r.weeklyQuota,
-                                             weeklyQuotaAmbiguityAt: r.weeklyQuotaAmbiguityAt,
-                                             codexSessionID: r.meta.id, codexQuotaRead: self.codexReads,
-                                             codexCwd: r.meta.cwd))
+                if snapshot.aiTitle == nil, withTitle, let id = snapshot.codexSessionID,
+                   let home = CodexRollout.codexHome(ofRollout: path) {
+                    snapshot.aiTitle = CodexThreadNames.name(of: id, in: CodexThreadNames.file(codexHome: home))
+                }
+                c.resume(returning: snapshot)
             }
         }
+    }
+
+    private func verifiedAskSnapshot(pane: String, path: String, stamp: FileStamp?) -> Snapshot? {
+        guard let stamp, let cached = verifiedAskSnapshots[pane], cached.path == path,
+              cached.snapshot.stamp == stamp else { return nil }
+        return cached.snapshot
+    }
+
+    private func rememberAskSnapshot(_ snapshot: Snapshot, pane: String, path: String) {
+        guard let stamp = snapshot.stamp, FileStamp.of(path) == stamp else { return }
+        verifiedAskSnapshots[pane] = (path, snapshot)
     }
 
     /// Original markdown of a turn's reply, read from the file.
@@ -168,6 +215,7 @@ final class TranscriptCache: @unchecked Sendable {
         queue.async {
             self.byPane[pane] = nil
             self.codexByPane[pane] = nil
+            self.verifiedAskSnapshots[pane] = nil
         }
     }
 }

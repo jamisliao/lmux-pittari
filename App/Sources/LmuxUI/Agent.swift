@@ -342,7 +342,7 @@ extension LmuxController {
             model.gitDiffService.refresh(
                 cwd: cwd,
                 debounceMs: e.kind == .stop ? 400 : 1500,
-                includeHunks: model.inspectorVisible && model.inspectorTab == .diff
+                includeHunks: false
             )
         }
         if [.sessionStart, .userPromptSubmit, .preInvocation, .postToolUse, .postToolUseFailure, .stop].contains(e.kind) {

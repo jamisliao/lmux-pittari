@@ -9,6 +9,7 @@
 #   App/scripts/apptest.sh --quick          only the main pass (no restore / 50MB transcript / latency runs)
 #   App/scripts/apptest.sh --inspector-terminal [CASE ...]   all Inspector cases, or the named subset
 #   App/scripts/apptest.sh --session-command-dock [CASE ...] all Session Command Dock cases, or the named subset
+#   App/scripts/apptest.sh --workspace-digest  only the workspace digest suite
 #   App/scripts/apptest.sh --rewind         only ✎ × ⌘Z on the fake rewind menu (part of the main pass too)
 #   App/scripts/apptest.sh --preview        only the preview suite (preview-check, preview-webkit-check, --preview, --preview-restore)
 #   App/scripts/apptest.sh --sidebar-tabs   only the sidebar tab tree suite (--sidebar-tabs, --sidebar-tabs-restore)
@@ -482,6 +483,12 @@ run_inspector_ask_suite() {
   LMUX_STATE_DIR="$T/inspector-ask" LMUX_IGNORE_GHOSTTY_CONFIG=1 LMUX_PANE_COMMAND="$T/sink.sh" \
     "$BIN/lmux-apptest" --inspector-ask 2>/dev/null | filter || phase_failed $?
 }
+run_workspace_digest_suite() {
+  mkdir -p "$T/workspace-digest"
+  LMUX_STATE_DIR="$T/workspace-digest" LMUX_IGNORE_GHOSTTY_CONFIG=1 LMUX_PANE_COMMAND="$T/sink.sh" \
+    LMUX_CLAUDE_PROJECTS="$T/workspace-digest/projects" LMUX_CODEX_HOME="$T/workspace-digest/codex" \
+    "$BIN/lmux-apptest" --workspace-digest 2>/dev/null | filter || phase_failed $?
+}
 run_inspector_terminal_suite() {
   local case_name state pane_command
   if [ "$#" -eq 0 ]; then set -- reflow ownership directory launch workspace lifecycle collapse launch-focus preview last-tab window close-confirmation cmux; fi
@@ -524,6 +531,14 @@ if [ "${1:-}" = "--inspector-ask" ]; then
   run_inspector_ask_suite
   exit $status
 fi
+if [ "${1:-}" = "--workspace-digest" ]; then
+  run_workspace_digest_suite
+  leftovers || status=1
+  history_unchanged || status=1
+  windows_unseen || status=1
+  exit "$status"
+fi
+run_workspace_digest_suite
 LMUX_IGNORE_GHOSTTY_CONFIG=1 LMUX_PANE_COMMAND="$T/sink.sh" "$BIN/lmux-apptest" 2>/dev/null | filter || phase_failed $?
 # Titlebar buttons and ⇧⌘H in the real titled chrome (built off screen, never shown).
 mkdir -p "$T/titlebar"

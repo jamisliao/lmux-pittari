@@ -1281,15 +1281,18 @@ private func runInspectorTabAndSyncTests(_ r: Report, ctrl: LmuxController) asyn
 
     // 1. Dynamic tabs helper & compact label thresholds
     r.check("RightInspectorView hides .ask tab when focused pane has no ask and includes .documents",
-            RightInspectorView<EmptyView, EmptyView, EmptyView, EmptyView>.visibleTabs(hasAsk: false) == [.preview, .documents, .diff, .trace, .terminal]
-            && RightInspectorView<EmptyView, EmptyView, EmptyView, EmptyView>.visibleTabs(hasAsk: true) == [.ask, .preview, .documents, .diff, .trace, .terminal])
+            RightInspectorView<EmptyView, EmptyView, EmptyView, EmptyView>.visibleTabs(hasAsk: false) == [.preview, .documents, .digest, .trace, .terminal]
+            && RightInspectorView<EmptyView, EmptyView, EmptyView, EmptyView>.visibleTabs(hasAsk: true) == [.ask, .preview, .documents, .digest, .trace, .terminal])
     r.check("RightInspectorView uses compact labels when narrow",
             RightInspectorView<EmptyView, EmptyView, EmptyView, EmptyView>.tabLabel(.preview, compact: true) == "預覽"
             && RightInspectorView<EmptyView, EmptyView, EmptyView, EmptyView>.tabLabel(.documents, compact: true) == "文件"
             && RightInspectorView<EmptyView, EmptyView, EmptyView, EmptyView>.tabLabel(.ask, compact: true) == "待確認")
+    r.check("Digest uses the workspace context label at both Inspector widths",
+            RightInspectorView<EmptyView, EmptyView, EmptyView, EmptyView>.tabLabel(.digest, compact: true) == "脈絡"
+            && RightInspectorView<EmptyView, EmptyView, EmptyView, EmptyView>.tabLabel(.digest, compact: false) == "脈絡摘要")
 
-    // 2. Collapsed Inspector on .diff auto-opens on ask and restores collapsed .diff when switching/resolving
-    ctrl.showInspectorTab(.diff)
+    // 2. Collapsed Inspector on .digest auto-opens on ask and restores collapsed .digest when switching/resolving
+    ctrl.showInspectorTab(.digest)
     ctrl.model.inspectorVisible = false
     ctrl.syncInspectorForFocusedPane()
 
@@ -1304,16 +1307,16 @@ private func runInspectorTabAndSyncTests(_ r: Report, ctrl: LmuxController) asyn
     let created = ctrl.handleControl(["cmd": "ask-create", "token": tok1, "lenient": true, "spec": specObj])
     let sid = created["sessionId"] as? String ?? ""
 
-    r.check("pending ask auto-opens collapsed Inspector on .ask and remembers lastNonAskInspectorTab == .diff",
+    r.check("pending ask auto-opens collapsed Inspector on .ask and remembers lastNonAskInspectorTab == .digest",
             ctrl.model.inspectorVisible
             && ctrl.model.inspectorTab == .ask
-            && ctrl.model.lastNonAskInspectorTab == .diff
+            && ctrl.model.lastNonAskInspectorTab == .digest
             && ctrl.model.inspectorAutoOpenedByAsk)
 
     // Snapshot while on .ask MUST NOT persist "ask"
     let snap = ctrl.snapshotLayout()
-    r.check("snapshotLayout writes lastNonAskInspectorTab (.diff) instead of .ask",
-            snap.inspectorTab == .diff)
+    r.check("snapshotLayout writes lastNonAskInspectorTab (.digest) instead of .ask",
+            snap.inspectorTab == .digest)
 
     // Decode legacy layout containing "inspectorTab": "ask" -> falls back to .preview
     let legacyAskJSON = Data("""
@@ -1323,11 +1326,11 @@ private func runInspectorTabAndSyncTests(_ r: Report, ctrl: LmuxController) asyn
     r.check("LayoutFile decodes legacy inspectorTab 'ask' safely as .preview",
             decodedAsk?.inspectorTab == .preview)
 
-    // Switch to Tab C (no ask) -> restores .diff AND auto-collapses
+    // Switch to Tab C (no ask) -> restores .digest AND auto-collapses
     ctrl.select(wsC, focusing: paneC)
-    r.check("selecting workspace without pending ask restores .diff and auto-collapses auto-opened Inspector",
+    r.check("selecting workspace without pending ask restores .digest and auto-collapses auto-opened Inspector",
             !ctrl.model.inspectorVisible
-            && ctrl.model.inspectorTab == .diff
+            && ctrl.model.inspectorTab == .digest
             && !ctrl.model.inspectorAutoOpenedByAsk)
 
     // Switch back to ws1 -> auto-opens .ask again
@@ -1335,10 +1338,10 @@ private func runInspectorTabAndSyncTests(_ r: Report, ctrl: LmuxController) asyn
     r.check("returning to workspace with pending ask switches back to .ask",
             ctrl.model.inspectorVisible && ctrl.model.inspectorTab == .ask)
 
-    // Cancel resolves ask -> restores .diff and auto-collapses
+    // Cancel resolves ask -> restores .digest and auto-collapses
     ctrl.askStore.cancel(sessionID: sid)
-    r.check("cancelling pending ask restores .diff and auto-collapses auto-opened Inspector",
-            !ctrl.model.inspectorVisible && ctrl.model.inspectorTab == .diff)
+    r.check("cancelling pending ask restores .digest and auto-collapses auto-opened Inspector",
+            !ctrl.model.inspectorVisible && ctrl.model.inspectorTab == .digest)
 
     // 3. Previously open Inspector (.trace) switches to .ask and restores .trace WITHOUT collapsing
     ctrl.showInspectorTab(.trace)
@@ -1668,8 +1671,8 @@ private func runAskFocusAndShortcutTests(_ r: Report, ctrl: LmuxController) asyn
     ]])
     let sidKeep = cKeep["sessionId"] as? String ?? ""
     win.makeFirstResponder(tv)
-    ctrl.showInspectorTab(.diff)
-    r.check("switching to .diff returns firstResponder from NSText to pane.surface",
+    ctrl.showInspectorTab(.digest)
+    r.check("switching to .digest returns firstResponder from NSText to pane.surface",
             win.firstResponder === pane1.surface)
 
     ctrl.showInspectorTab(.ask)
@@ -1782,10 +1785,10 @@ private func runFullInspectorAskE2ETests(_ r: Report, ctrl: LmuxController) asyn
         "LMUX_PANE_NONCE": tokE2E
     ]
 
-    // Set initial workspace state: focused on paneE2E, existing preview URL loaded, inspector hidden on .diff
+    // Set initial workspace state: focused on paneE2E, existing preview URL loaded, inspector hidden on .digest
     ctrl.previewCoordinator.load(url: prevURL, workspaceID: wsE2E.id)
     ctrl.select(wsE2E, focusing: paneE2E)
-    ctrl.model.inspectorTab = .diff
+    ctrl.model.inspectorTab = .digest
     ctrl.model.inspectorVisible = false
     ctrl.syncInspectorForFocusedPane()
 
@@ -1916,7 +1919,7 @@ private func runFullInspectorAskE2ETests(_ r: Report, ctrl: LmuxController) asyn
     let a1FreeText = answers.dropFirst().first?["freeText"] as? String
     let bytesAfter = sinks.bytes(paneE2E.id).count
 
-    r.check("E2E Cmd+Return blocks while unanswered, submits normalized JSON to lmux ask stdout with 0 PTY leak, restores .diff/hidden, and focuses pane",
+    r.check("E2E Cmd+Return blocks while unanswered, submits normalized JSON to lmux ask stdout with 0 PTY leak, restores .digest/hidden, and focuses pane",
             normalizedOpt?.label == "藍綠發布"
             && normalizedOpt?.recommended == true
             && blockedScroll == "q_note"
@@ -1926,7 +1929,7 @@ private func runFullInspectorAskE2ETests(_ r: Report, ctrl: LmuxController) asyn
             && a1FreeText == "已完成檢查並核准發布"
             && bytesAfter == bytesBefore
             && ctrl.model.inspectorVisible == false
-            && ctrl.model.inspectorTab == .diff
+            && ctrl.model.inspectorTab == .digest
             && win.firstResponder === paneE2E.surface,
             "exit=\(cliRes.status) out=\(cliRes.out) err=\(cliRes.err)")
 
@@ -2014,13 +2017,13 @@ private func runFullInspectorAskE2ETests(_ r: Report, ctrl: LmuxController) asyn
         let activeA = ctrl.askStore.activeSession(for: paneA.id)
         let tabAOK = ctrl.model.inspectorTab == .ask && activeA?.id == sidA && activeA?.draftFreeText["qa"] == "草稿-A"
 
-        // User intentionally switches to .diff on Tab A; background ask on Tab B must NOT yank Tab A back to .ask
-        ctrl.showInspectorTab(.diff)
+        // User intentionally switches to .digest on Tab A; background ask on Tab B must NOT yank Tab A back to .ask
+        ctrl.showInspectorTab(.digest)
         _ = ctrl.handleControl(["cmd": "ask-create", "token": tokE2E, "lenient": true, "spec": [
             "title": "Tab B 第二題", "intro": "背景新增提問",
             "questions": [["id": "qb2", "question": "B2", "allowFreeText": true]]
         ]])
-        let stayedOnDiff = ctrl.model.inspectorTab == .diff
+        let stayedOnDigest = ctrl.model.inspectorTab == .digest
 
         ctrl.select(wsE2E, focusing: paneE2E)
         let activeB = ctrl.askStore.activeSession(for: paneE2E.id)
@@ -2029,43 +2032,9 @@ private func runFullInspectorAskE2ETests(_ r: Report, ctrl: LmuxController) asyn
         ctrl.select(wsC, focusing: paneC)
         let tabCOK = ctrl.model.inspectorTab != .ask && win.firstResponder === paneC.surface
 
-        r.check("E2E concurrent Tab A <-> Tab B drafts stay isolated, background ask does not yank .diff, and Tab C hides .ask + focuses terminal",
-                tabAOK && stayedOnDiff && tabBOK && tabCOK,
-                "tabAOK=\(tabAOK) stayedOnDiff=\(stayedOnDiff) tabBOK=\(tabBOK) tabCOK=\(tabCOK)")
+        r.check("E2E concurrent Tab A <-> Tab B drafts stay isolated, background ask does not yank .digest, and Tab C hides .ask + focuses terminal",
+                tabAOK && stayedOnDigest && tabBOK && tabCOK,
+                "tabAOK=\(tabAOK) stayedOnDigest=\(stayedOnDigest) tabBOK=\(tabBOK) tabCOK=\(tabCOK)")
     }
 
-    // F5: Opening .diff during a pending includeHunks=false refresh AND returning to .diff from Ask load tracked hunks
-    ctrl.askStore.markAllLost()
-    ctrl.select(wsE2E, focusing: paneE2E)
-    ctrl.model.inspectorVisible = false
-    ctrl.model.inspectorTab = .diff
-    ctrl.model.gitDiffService.refresh(cwd: repo.resolvingSymlinksInPath().path, immediate: false, debounceMs: 50, includeHunks: false)
-    ctrl.showInspectorTab(.diff)
-    let loadedDuringPending = await waitFor(5) {
-        !ctrl.model.gitDiffService.isLoading
-        && ctrl.model.gitDiffService.snapshotHasHunks
-        && !(ctrl.model.gitDiffService.snapshot.files.first(where: { $0.path == "src/App.swift" })?.lines.isEmpty ?? true)
-    }
-
-    let askReturnRes = ctrl.handleControl(["cmd": "ask-create", "token": tokE2E, "lenient": true, "spec": [
-        "title": "返回 Diff 檢查",
-        "intro": "確認關閉 Ask 回到 Diff 分頁會補齊 hunks",
-        "questions": [["id": "qr", "question": "確認？", "options": ["好"]]]
-    ]])
-    let askReturnSid = askReturnRes["sessionId"] as? String ?? ""
-    // Simulate a background refresh without hunks while .ask is visible
-    ctrl.model.gitDiffService.refresh(cwd: repo.resolvingSymlinksInPath().path, immediate: true, includeHunks: false)
-    _ = await waitFor(5) { !ctrl.model.gitDiffService.isLoading }
-    let droppedWhileAsk = !ctrl.model.gitDiffService.snapshotHasHunks
-    ctrl.askStore.cancel(sessionID: askReturnSid)
-    ctrl.syncAskStates()
-    let restoredDiffWithHunks = await waitFor(5) {
-        !ctrl.model.gitDiffService.isLoading
-        && ctrl.model.inspectorTab == .diff
-        && ctrl.model.gitDiffService.snapshotHasHunks
-        && !(ctrl.model.gitDiffService.snapshot.files.first(where: { $0.path == "src/App.swift" })?.lines.isEmpty ?? true)
-    }
-    r.check("F5: opening Diff during pending refresh and returning to Diff from Ask both load tracked hunks",
-            loadedDuringPending && droppedWhileAsk && restoredDiffWithHunks,
-            "duringPending=\(loadedDuringPending) droppedWhileAsk=\(droppedWhileAsk) restored=\(restoredDiffWithHunks)")
 }

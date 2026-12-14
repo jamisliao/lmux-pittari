@@ -1,6 +1,8 @@
 # lmux App
 
-The window surrounds a split tree of AppKit libghostty surfaces with a SwiftUI sidebar of workspaces, a unified 44pt glass titlebar, an optional Right Inspector (`即時預覽` / `變更 (Diff)` / `執行記錄` / `終端機`), and a 46pt full-width Window Footer. Turn count and recent tool calls appear in the Inspector’s Trace tab. The Inspector starts one interactive account shell per workspace and gives it keyboard focus. Collapsing the Inspector returns its keyboard focus to the previously focused central pane while the shell keeps running. When the Inspector terminal holds focus, central pane notifications stay unread and incoming Ask requests wait in the Ask tab for manual selection.
+The window surrounds a split tree of AppKit libghostty surfaces with a SwiftUI sidebar of workspaces, a unified 44pt glass titlebar, an optional Right Inspector (`即時預覽` / `文件` / `脈絡摘要` / `執行記錄` / `終端機`), and a 46pt full-width Window Footer. Turn count and recent tool calls appear in the Inspector’s Trace tab. The Inspector starts one interactive account shell per workspace and gives it keyboard focus. Collapsing the Inspector returns its keyboard focus to the previously focused central pane while the shell keeps running. When the Inspector terminal holds focus, central pane notifications stay unread and incoming Ask requests wait in the Ask tab for manual selection.
+
+**脈絡摘要** shows the cached workspace overview and the last three hours of conversation summaries. On macOS 26 or later with Apple Intelligence available, lmux builds those summaries on-device in the background and shares the cache with Ask. The Footer's Git branch and change totals remain available as read-only text.
 
 The Footer summarizes the current terminal tab. Open **執行記錄** to see the same tab’s activity, subagents, quota, context and tool history. Claude Code quota requires the optional **StatusLine bridge** in Settings. It keeps the existing Claude status line command. Codex weekly quota comes from the current session’s rollout when available.
 
@@ -57,7 +59,7 @@ App/scripts/readme.sh hero       # site hero video (2000 px, H.264 CRF 21 / VP9 
 | `LmuxTerminal` | libghostty runtime + `SurfaceView` (adapted from Ghostty, MIT) |
 | `LmuxTokens` | design tokens (`App/Sources/LmuxTokens/Tokens.swift`) |
 | `LmuxNotificationBar` | sidebar bottom Inbox & notification cards (`NotificationBarPlugin`, `BarLayout`, collapse/drag-threshold persistence, card rendering) |
-| `LmuxUI` | window, unified glass titlebar, sidebar, workspaces/splits (`Pane Tab Strip`), Right Inspector (`InspectorPreviewPane` / `InspectorDiffView` / `InspectorTraceView` / Terminal), keyboard focus routing between the Inspector shell and the central pane, Window Footer, optional-`surface` panes (`Pane.Content`: terminal or Markdown/HTML/plain-text `PreviewView`), dual-track `⌘`-click open menu, `AgentTelemetryStore`, `GitDiffService`, persistence, CLI socket, hooks onboarding |
+| `LmuxUI` | window, unified glass titlebar, sidebar, workspaces/splits (`Pane Tab Strip`), Right Inspector (`InspectorPreviewPane` / `InspectorDigestView` / `InspectorTraceView` / Terminal), keyboard focus routing between the Inspector shell and the central pane, Window Footer, optional-`surface` panes (`Pane.Content`: terminal or Markdown/HTML/plain-text `PreviewView`), dual-track `⌘`-click open menu, `AgentTelemetryStore`, `GitDiffService`, persistence, CLI socket, hooks onboarding |
 | `lmux` | the app (`main.swift` only) |
 | `lmux-cli` | the `lmux` command, bundled as `Contents/Resources/bin/lmux` (on PATH inside panes) |
 | `lmux-apptest`, `lmux-imetest` | headless harnesses |

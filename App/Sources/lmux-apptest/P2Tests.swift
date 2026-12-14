@@ -1317,10 +1317,17 @@ func rewindChecks(_ r: Report, _ c: LmuxController, _ w: NSWindow, fx: URL) asyn
     // logs every key it reads and what was chosen; the transcript fixture holds the same prompts.
     let fakeScript = URL(fileURLWithPath: env["LMUX_SCRIPTS_DIR"] ?? "scripts").appendingPathComponent("claude-rewind-fake.py").path
     /// `tools`: each turn's tool calls (files Claude edited), in the transcript only.
-    func rewindPane(_ name: String, prompts: [String], menu: [String]? = nil, tools: [(String, String)] = [], _ extra: [String: Any] = [:]) async
+    func rewindPane(_ name: String, prompts: [String], menu: [String]? = nil, tools: [(String, String)] = [],
+                    fixtureController: LmuxController? = nil, workspace: URL? = nil, project: URL? = nil,
+                    unansweredLast: Bool = false, _ extra: [String: Any] = [:]) async
         -> (pane: Pane, log: String, path: String) {
-        let path = fx.appendingPathComponent("rw-\(name).jsonl").path
-        try? fixtureJSONL(session: "rw-\(name)", cwd: "/tmp", turns: prompts.map { FixtureTurn(prompt: $0, reply: "OK", tools: tools) })
+        let controller = fixtureController ?? c
+        let cwd = workspace?.path ?? "/tmp"
+        let path = (project ?? fx).appendingPathComponent("rw-\(name).jsonl").path
+        let turns = prompts.enumerated().map { index, prompt in
+            FixtureTurn(prompt: prompt, reply: unansweredLast && index == prompts.count - 1 ? nil : "OK", tools: tools)
+        }
+        try? fixtureJSONL(session: "rw-\(name)", cwd: cwd, turns: turns)
             .write(toFile: path, atomically: true, encoding: .utf8)
         let spec = fx.appendingPathComponent("rw-\(name).json")
         var o: [String: Any] = ["prompts": menu ?? prompts]
@@ -1331,11 +1338,12 @@ func rewindChecks(_ r: Report, _ c: LmuxController, _ w: NSWindow, fx: URL) asyn
         let sh = fx.appendingPathComponent("rw-\(name).sh")
         try? "#!/bin/sh\nexec /usr/bin/python3 '\(fakeScript)' '\(spec.path)' '\(log)'\n".write(to: sh, atomically: true, encoding: .utf8)
         chmod(sh.path, 0o755)
-        let ws = c.newWorkspace(program: sh.path); made.append(ws)
+        let ws = controller.newWorkspace(cwd: workspace?.path, program: sh.path)
+        if controller === c { made.append(ws) }
         let p = ws.panes[0]
         _ = await waitFor(8) { rows(p).contains { $0.contains("manual mode on") } }
-        hookEvent(c, p, "SessionStart", session: "rw-\(name)", transcript: path, ["source": "startup"])
-        _ = await c.loadTurns(p)
+        hookEvent(controller, p, "SessionStart", session: "rw-\(name)", transcript: path, ["source": "startup", "cwd": cwd])
+        _ = await controller.loadTurns(p)
         return (p, log, path)
     }
     func fakeLog(_ path: String) -> [String] {
@@ -2108,6 +2116,11 @@ func rewindChecks(_ r: Report, _ c: LmuxController, _ w: NSWindow, fx: URL) asyn
     let ok2 = await c.rewind(rk.pane, turnUuid: "rw-compacted-u1", mode: .remove)
     r.check("…a rewind to it: refused, no key, the note says it was compacted",
             ok2 != .done && fakeLog(rk.log).isEmpty && note(rk.pane) == LmuxController.compactedNote, note(rk.pane))
+
+    await rewindDigestPrivacyChecks(r, fixtureDirectory: fx) { controller, name, cwd, project, prompts, interrupt, spec in
+        await rewindPane(name, prompts: prompts, fixtureController: controller, workspace: cwd, project: project,
+                         unansweredLast: interrupt, spec)
+    }
     return made
 }
 

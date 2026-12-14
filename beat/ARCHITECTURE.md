@@ -8,7 +8,7 @@ Native macOS terminal multiplexer built directly on Swift/AppKit/libghostty (`Ap
 graph LR
   CLI["Claude Code / Codex CLI / Antigravity"] -->|Hook Socket| Hooks["Core/LmuxHooks"]
   CLI -->|Append JSONL| Transcript["Core/LmuxTranscript"]
-  Sessions["Core/LmuxSessions"] -->|Search / Archive| AppUI
+  Sessions["Core/LmuxSessions"] -->|Search / Archive / Workspace digest cache| AppUI
   Hooks -->|State + Live Tools| AppUI["App/LmuxUI"]
   Transcript -->|Turns + Token Telemetry| AppUI
   Tokens["App/LmuxTokens"] -->|Dual-Theme Glass Tokens| AppUI
@@ -24,7 +24,7 @@ graph LR
 |---|---|---|
 | `Core/LmuxHooks` | Hook IPC socket, Claude/Codex/Antigravity state machine & live tool stream | [README.md](../Core/Sources/LmuxHooks/README.md) |
 | `Core/LmuxTranscript` | Incremental Claude JSONL & Codex rollout parser (turns, usage telemetry, local Markdown command handoff & Beat Handoff extraction) | [FORMAT.md](../Core/Sources/LmuxTranscript/FORMAT.md) |
-| `Core/LmuxSessions` | SQLite session FTS index & archive cleanup protection | [SessionIndex.swift](../Core/Sources/LmuxSessions/SessionIndex.swift) |
+| `Core/LmuxSessions` | SQLite session FTS index, transcript archives, and workspace digest cache | [SessionIndex.swift](../Core/Sources/LmuxSessions/SessionIndex.swift) |
 | `App/LmuxTokens` | Dual-theme Liquid Glass colors, typography, layout & contrast tokens | [App README](../App/README.md) |
 | `App/LmuxTerminal` | libghostty Metal runtime & terminal surface wrapper | [GhosttyRuntime.swift](../App/Sources/LmuxTerminal/GhosttyRuntime.swift) |
 | `App/LmuxUI` | Three-column chrome, panes/tabs, Right Inspector, Window Footer & Git diff | [App README](../App/README.md) |

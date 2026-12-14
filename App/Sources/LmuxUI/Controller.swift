@@ -209,8 +209,12 @@ public final class LmuxController: NSObject, NSWindowDelegate {
     var cmuxUndo: CmuxImportUndo?
     /// Closed sessions + search (R12).
     public private(set) var history: HistoryModel!
+    var workspaceDigestRuntime: WorkspaceDigestRuntime?
+    var askContextLoader: AskSessionContextLoader = .legacy
+    var digestShutdownTask: Task<Void, Never>?
 
-    public init(runtime: GhosttyRuntime, paths: LmuxPaths = LmuxPaths(), headless: Bool) {
+    public init(runtime: GhosttyRuntime, paths: LmuxPaths = LmuxPaths(), headless: Bool,
+                digestModel: (any LocalDigestModel)? = nil) {
         self.runtime = runtime
         self.paths = paths
         self.headless = headless
@@ -220,15 +224,18 @@ public final class LmuxController: NSObject, NSWindowDelegate {
         if model.telemetryStore == nil {
             model.telemetryStore = AgentTelemetryStore()
         }
-        model.gitDiffService.observeActiveWorktree { [weak model] in
-            model?.inspectorVisible == true && model?.inspectorTab == .diff
-        }
+        model.gitDiffService.observeActiveWorktree { false }
         previewCoordinator.onFileChange = { [weak self] newURL in
             guard let self,
                   let wsID = self.previewCoordinator.workspaceID ?? self.model.selectedID else { return }
             self.model.inspectorPreviewURLByWorkspace[wsID] = newURL
         }
         history = HistoryModel(paths: paths, controller: self)
+        if !headless || digestModel != nil {
+            let localModel = digestModel ?? WorkspaceDigestRuntime.defaultModel(headless: headless)
+            model.digestAvailability = localModel.availability
+            workspaceDigestRuntime = WorkspaceDigestRuntime(controller: self, history: history, model: localModel)
+        }
         notifier.onActivate = { [weak self] paneID in
             guard let self, let p = self.panesByID[paneID] else { return }
             // The window may be closed (red button) or minimized: bring it back first.
@@ -238,6 +245,7 @@ public final class LmuxController: NSObject, NSWindowDelegate {
         }
         model.askStore.onChange = { [weak self] in
             self?.syncAskStates()
+            self?.workspaceDigestRuntime?.pruneSnapshots()
         }
         runtime.actionHandler = { [weak self] target, action, view in
             self?.handleGhosttyAction(target: target, action: action, view: view)
@@ -315,11 +323,20 @@ public final class LmuxController: NSObject, NSWindowDelegate {
         scheduleSave()
         // History indexing / archiving runs off the main thread, after the window is up (a first
         // index only once History is opened).
-        DispatchQueue.main.async { [weak self] in self?.history.launch() }
+        if let workspaceDigestRuntime {
+            configureAskContextLoader()
+            workspaceDigestRuntime.start(cwd: selectedDigestDirectory)
+        } else {
+            DispatchQueue.main.async { [weak self] in self?.history.launch() }
+        }
         Task { await pruneForgottenBackups() }
         NotificationCenter.default.addObserver(forName: NSApplication.didBecomeActiveNotification, object: nil,
                                                queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated { self?.refreshPaneChrome(); self?.applySecureInput() }
+            MainActor.assumeIsolated {
+                self?.refreshPaneChrome()
+                self?.applySecureInput()
+                self?.workspaceDigestRuntime?.refreshAvailability()
+            }
         }
         NotificationCenter.default.addObserver(forName: NSApplication.didResignActiveNotification, object: nil,
                                                queue: .main) { [weak self] _ in
@@ -343,6 +360,7 @@ public final class LmuxController: NSObject, NSWindowDelegate {
     public func shutdown() {
         guard !didShutdown else { return }
         didShutdown = true
+        beginStoppingWorkspaceDigest()
         if let pendingClaudeMigration { clearClaudeMigration(pendingClaudeMigration) }
         applySecureInput()
         saveScrollback()
@@ -692,7 +710,7 @@ public final class LmuxController: NSObject, NSWindowDelegate {
                     self.model.gitDiffService.refresh(
                         cwd: c,
                         debounceMs: branchChanged ? 250 : 1200,
-                        includeHunks: self.model.inspectorVisible && self.model.inspectorTab == .diff
+                        includeHunks: false
                     )
                 }
             }
@@ -942,9 +960,10 @@ public final class LmuxController: NSObject, NSWindowDelegate {
             )
         }
         model.selectedID = ws.id
+        workspaceDigestRuntime?.setSelection(selectedDigestDirectory)
         model.gitDiffService.refresh(
             cwd: ws.focusedPane?.cwd ?? ws.panes.first?.cwd,
-            includeHunks: model.inspectorVisible && model.inspectorTab == .diff
+            includeHunks: false
         )
         if let activePane = ws.focusedPane ?? ws.panes.first, activePane.transcriptPath != nil {
             scheduleTelemetryRefresh(activePane, delay: 0.02)
@@ -1023,23 +1042,12 @@ public final class LmuxController: NSObject, NSWindowDelegate {
         focusCurrent()
     }
 
-    func refreshDiffHunksIfVisible() {
-        guard model.inspectorVisible,
-              model.inspectorTab == .diff,
-              let cwd = model.selected?.focusedPane?.cwd ?? model.selected?.panes.first?.cwd else {
-            return
-        }
-        if model.gitDiffService.needsHunksRefresh(for: cwd) {
-            model.gitDiffService.refresh(cwd: cwd, immediate: true, includeHunks: true)
-        }
-    }
-
     public func toggleInspector() {
+        if !model.inspectorVisible { reloadStaleInspectorDigest() }
         model.inspectorVisible.toggle()
         pendingInspectorTerminalFocus = nil
         if !model.inspectorVisible { model.selected?.inspectorTerminal?.setOcclusion(visible: false) }
         model.inspectorAutoOpenedByAsk = false
-        refreshDiffHunksIfVisible()
         if model.inspectorVisible && model.inspectorTab == .documents {
             refreshSessionDocuments(for: model.hudPane)
         }
@@ -1098,10 +1106,10 @@ public final class LmuxController: NSObject, NSWindowDelegate {
             model.inspectorAutoOpenedByAsk = false
         }
         model.inspectorTab = tab
+        reloadStaleInspectorDigest()
         if !model.inspectorVisible {
             model.inspectorVisible = true
         }
-        refreshDiffHunksIfVisible()
         if tab == .documents {
             refreshSessionDocuments(for: model.hudPane)
         }
@@ -1394,9 +1402,10 @@ public final class LmuxController: NSObject, NSWindowDelegate {
 
     func activePaneDidChange(to pane: Pane?, in ws: Workspace) {
         guard ws === model.selected else { return }
+        workspaceDigestRuntime?.setSelection(selectedDigestDirectory)
         model.gitDiffService.refresh(
             cwd: pane?.cwd,
-            includeHunks: model.inspectorVisible && model.inspectorTab == .diff
+            includeHunks: false
         )
         if let pane, pane.transcriptPath != nil {
             scheduleTelemetryRefresh(pane, delay: 0.02)
@@ -1830,9 +1839,10 @@ public final class LmuxController: NSObject, NSWindowDelegate {
         if pane.workspace === model.selected {
             root.updateHeader()
             if pane === pane.workspace?.focusedPane {
+                workspaceDigestRuntime?.setSelection(selectedDigestDirectory)
                 model.gitDiffService.refresh(
                     cwd: dir,
-                    includeHunks: model.inspectorVisible && model.inspectorTab == .diff
+                    includeHunks: false
                 )
             }
             if model.inspectorVisible && model.inspectorTab == .documents && pane === model.hudPane {

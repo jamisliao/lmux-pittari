@@ -210,7 +210,7 @@ public struct InspectorPreviewPane: View {
             Text("尚無開啟的預覽檔案")
                 .font(.system(size: 12, weight: .medium))
                 .foregroundColor(T.Colors.textPrimary.color)
-            Text("在終端機中 ⌘-點擊 支援的檔案\n或從「變更 (Diff)」點選檔案開啟預覽")
+            Text("在終端機中按住 ⌘ 鍵點擊支援的檔案，或從預覽清單選擇檔案")
                 .font(.system(size: 11))
                 .foregroundColor(T.Colors.textSecondary.color)
                 .multilineTextAlignment(.center)

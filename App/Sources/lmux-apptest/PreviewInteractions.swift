@@ -125,7 +125,7 @@ func runPreviewInteractionChecks(_ r: Report, _ c: LmuxController, _ fx: Preview
                 GhosttyRuntime.standardPasteboard.string(forType: .string) ?? "nil")
         answer = .inspectorPreview
         c.model.inspectorVisible = false
-        c.model.inspectorTab = .diff
+        c.model.inspectorTab = .digest
         click("docs/design.md")
         let inspectorPV = c.previewCoordinator.previewView
         if let inspectorPV, let hostView = c.window?.contentView {
@@ -514,9 +514,9 @@ func runPreviewInteractionChecks(_ r: Report, _ c: LmuxController, _ fx: Preview
                     c.window!.firstResponder === pv.webView || (c.window!.firstResponder as? NSView)?.isDescendant(of: pv.webView) == true,
                     "firstResponder=\(String(describing: c.window!.firstResponder))")
 
-            // 透過 controller.showInspectorTab(.diff) 離開 .preview：自動歸還焦點至終端機 pane
-            c.showInspectorTab(.diff)
-            r.check("showInspectorTab(.diff) 切離 inspectorPreview 後自動將焦點交還給終端機 pane",
+            // 透過 controller.showInspectorTab(.digest) 離開 .preview：自動歸還焦點至終端機 pane
+            c.showInspectorTab(.digest)
+            r.check("showInspectorTab(.digest) 切離 inspectorPreview 後自動將焦點交還給終端機 pane",
                     c.window!.firstResponder === ws1.panes[0].surface)
             pv.removeFromSuperview()
         }

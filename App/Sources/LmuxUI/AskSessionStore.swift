@@ -1,5 +1,7 @@
 import Foundation
 import Observation
+import LmuxHooks
+import LmuxSessions
 import LmuxTranscript
 import Security
 
@@ -73,6 +75,8 @@ public struct AskSessionContext: Sendable, Equatable {
     public var recentTools: [String]
     public var gitBranch: String?
     public var gitChangedCount: Int
+    public var workspaceOverview: String?
+    public var recentDigestChunks: [WorkspaceDigestChunk]
 
     public init(
         sessionTitle: String? = nil,
@@ -81,7 +85,9 @@ public struct AskSessionContext: Sendable, Equatable {
         touchedFiles: [String] = [],
         recentTools: [String] = [],
         gitBranch: String? = nil,
-        gitChangedCount: Int = 0
+        gitChangedCount: Int = 0,
+        workspaceOverview: String? = nil,
+        recentDigestChunks: [WorkspaceDigestChunk] = []
     ) {
         self.sessionTitle = sessionTitle
         self.initialGoal = initialGoal
@@ -90,6 +96,8 @@ public struct AskSessionContext: Sendable, Equatable {
         self.recentTools = recentTools
         self.gitBranch = gitBranch
         self.gitChangedCount = gitChangedCount
+        self.workspaceOverview = workspaceOverview
+        self.recentDigestChunks = recentDigestChunks
     }
 
     public var isEmpty: Bool {
@@ -100,6 +108,39 @@ public struct AskSessionContext: Sendable, Equatable {
             && recentTools.isEmpty
             && gitBranch == nil
             && gitChangedCount == 0
+            && (workspaceOverview?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
+            && recentDigestChunks.isEmpty
+    }
+
+    mutating func clearTranscriptFields() {
+        sessionTitle = nil
+        initialGoal = nil
+        recentTurns = []
+        touchedFiles = []
+        recentTools = []
+    }
+}
+
+/// The conversation and workspace that issued an Ask, captured before any asynchronous read.
+struct AskContextSource: Equatable, Sendable {
+    let paneID: String
+    let sessionID: String?
+    let transcriptPath: String?
+    let cwd: String?
+
+    init(paneID: String, sessionID: String?, transcriptPath: String?, cwd: String?) {
+        self.paneID = paneID
+        self.sessionID = sessionID
+        self.transcriptPath = transcriptPath.flatMap { $0.isEmpty ? nil : $0 }
+        self.cwd = cwd.map(canonicalDigestCwd).flatMap { $0.isEmpty ? nil : $0 }
+    }
+
+    func matches(_ invalidation: DigestInvalidation) -> Bool {
+        if sessionID == invalidation.sessionID { return true }
+        guard let transcriptPath, let invalidatedPath = invalidation.path else { return false }
+        if transcriptPath == invalidatedPath { return true }
+        let canonicalPath = canonicalDigestCwd(transcriptPath)
+        return !canonicalPath.isEmpty && canonicalPath == canonicalDigestCwd(invalidatedPath)
     }
 }
 
@@ -149,6 +190,20 @@ public final class AskSession: Identifiable {
     public var draftSelected: [String: [String]]
     public var draftFreeText: [String: String]
     public var scrollToQuestionID: String?
+    private(set) var contextSource: AskContextSource?
+    var legacyContextGeneration = UUID()
+    var digestContextGeneration = UUID()
+    fileprivate var publishedWorkspaceDigest: WorkspaceDigestSnapshot?
+    var capturedToolEntries: [ToolCallEntry] = []
+
+    var hasInvalidWorkspaceDigest: Bool { publishedWorkspaceDigest?.isCurrent() == false }
+
+    var contextForPresentation: AskSessionContext? {
+        guard var context, hasInvalidWorkspaceDigest else { return context }
+        context.workspaceOverview = nil
+        context.recentDigestChunks = []
+        return context
+    }
 
     public init(
         id: String,
@@ -166,6 +221,11 @@ public final class AskSession: Identifiable {
         self.loadedGitDiffs = [:]
         self.draftSelected = [:]
         self.draftFreeText = [:]
+    }
+
+    convenience init(id: String, paneID: String, createdInsidePane: Bool, spec: AskSpec, source: AskContextSource?) {
+        self.init(id: id, paneID: paneID, createdInsidePane: createdInsidePane, spec: spec)
+        self.contextSource = source
     }
 
     public func isQuestionAnswered(_ q: AskQuestion) -> Bool {
@@ -232,6 +292,7 @@ public final class AskSessionStore {
     private let now: () -> Date
 
     public var onChange: (() -> Void)?
+    var onContextPromotion: ((AskSession, _ refreshDigest: Bool) -> Void)?
 
     public init(now: @escaping () -> Date = Date.init) {
         self.now = now
@@ -276,6 +337,17 @@ public final class AskSessionStore {
         createdInsidePane: Bool,
         sessionID: String? = nil
     ) throws -> AskSession {
+        try create(spec: spec, paneID: paneID, createdInsidePane: createdInsidePane, sessionID: sessionID, source: nil)
+    }
+
+    @discardableResult
+    func create(
+        spec: AskSpec,
+        paneID: String,
+        createdInsidePane: Bool,
+        sessionID: String? = nil,
+        source: AskContextSource?
+    ) throws -> AskSession {
         let id = sessionID ?? Self.randomSessionID()
         guard sessionsByID[id] == nil else {
             throw AskSessionError.duplicateSessionID(id)
@@ -286,11 +358,108 @@ public final class AskSessionStore {
         guard sessionsByID.count < Self.maxPendingGlobal else {
             throw AskSessionError.globalCapacityExceeded(Self.maxPendingGlobal)
         }
-        let session = AskSession(id: id, paneID: paneID, createdInsidePane: createdInsidePane, spec: spec)
+        let session = AskSession(id: id, paneID: paneID, createdInsidePane: createdInsidePane, spec: spec, source: source)
         sessionsByID[id] = session
         paneQueues[paneID, default: []].append(id)
         onChange?()
         return session
+    }
+
+    var pendingContextCwds: Set<String> {
+        Set(sessionsByID.values.compactMap { $0.contextSource?.cwd })
+    }
+
+    var nextWorkspaceDigestExpiry: Date? {
+        sessionsByID.values.compactMap { $0.publishedWorkspaceDigest?.nextExpiry }.min()
+    }
+
+    func pendingContextSessions(cwds: Set<String>? = nil) -> [AskSession] {
+        sessionsByID.values.filter { session in
+            guard let cwd = session.contextSource?.cwd else { return false }
+            return cwds?.contains(cwd) ?? true
+        }
+    }
+
+    /// Clear already published content before starting any replacement reads.
+    @discardableResult
+    func invalidateContexts(_ invalidations: [DigestInvalidation]) -> [AskSession] {
+        let cwds = invalidations.reduce(into: Set<String>()) { $0.formUnion($1.cwds) }
+        var transcriptSessions: [AskSession] = []
+        for session in sessionsByID.values {
+            guard let source = session.contextSource else { continue }
+            let matching = invalidations.filter(source.matches)
+            if matching.contains(where: { $0.kind == .sourceChanged || $0.kind == .rewindPrepared })
+                || (source.cwd.map(cwds.contains) ?? false) {
+                clearWorkspaceDigest(for: session)
+            }
+            if !matching.isEmpty {
+                if matching.contains(where: { $0.kind == .sourceChanged }) {
+                    session.capturedToolEntries = []
+                }
+                clearLegacyTranscript(for: session)
+                transcriptSessions.append(session)
+            }
+        }
+        return transcriptSessions
+    }
+
+    func expireWorkspaceDigests() {
+        for session in sessionsByID.values {
+            expireWorkspaceDigest(for: session)
+        }
+    }
+
+    func publishLegacyContext(_ legacy: AskSessionContext, for session: AskSession, generation: UUID) {
+        guard sessionsByID[session.id] === session, session.legacyContextGeneration == generation else { return }
+        expireWorkspaceDigest(for: session)
+        var context = legacy
+        context.workspaceOverview = session.context?.workspaceOverview
+        context.recentDigestChunks = session.context?.recentDigestChunks ?? []
+        session.context = context
+    }
+
+    func publishWorkspaceDigest(
+        _ snapshot: WorkspaceDigestSnapshot?,
+        availability: LocalDigestAvailability,
+        for session: AskSession,
+        generation: UUID
+    ) {
+        guard sessionsByID[session.id] === session, session.digestContextGeneration == generation else { return }
+        let snapshot = snapshot.flatMap { $0.cwd == session.contextSource?.cwd ? $0 : nil }
+        let updated = AskContextBuilder.applyingWorkspaceDigest(
+            snapshot, availability: availability, to: session.context ?? AskSessionContext(), now: now()
+        )
+        session.publishedWorkspaceDigest = updated.workspaceOverview == nil ? nil : snapshot
+        if session.context != updated, session.context != nil || !updated.isEmpty {
+            session.context = updated
+        }
+    }
+
+    private func expireWorkspaceDigest(for session: AskSession) {
+        guard let expiry = session.publishedWorkspaceDigest?.nextExpiry, expiry <= now() else { return }
+        clearWorkspaceDigest(for: session)
+    }
+
+    func discardInvalidWorkspaceDigest(for session: AskSession) -> Bool {
+        guard let snapshot = session.publishedWorkspaceDigest else { return false }
+        guard !snapshot.isCurrent(at: now()) else { return false }
+        clearWorkspaceDigest(for: session)
+        return true
+    }
+
+    private func clearWorkspaceDigest(for session: AskSession) {
+        session.digestContextGeneration = UUID()
+        session.publishedWorkspaceDigest = nil
+        if var context = session.context {
+            context.workspaceOverview = nil
+            context.recentDigestChunks = []
+            if context != session.context { session.context = context }
+        }
+    }
+
+    private func clearLegacyTranscript(for session: AskSession) {
+        session.legacyContextGeneration = UUID()
+        session.context?.clearTranscriptFields()
     }
 
     /// Attaches a waiter to `sessionID` or delivers an unclaimed cached outcome immediately.
@@ -368,11 +537,20 @@ public final class AskSessionStore {
     private func resolveSession(_ sessionID: String, outcome: AskWaitOutcome) {
         guard let session = sessionsByID.removeValue(forKey: sessionID) else { return }
         if var queue = paneQueues[session.paneID] {
+            let wasActive = queue.first == sessionID
             queue.removeAll { $0 == sessionID }
             if queue.isEmpty {
                 paneQueues.removeValue(forKey: session.paneID)
             } else {
+                let next = wasActive ? queue.first.flatMap { sessionsByID[$0] } : nil
+                let refreshDigest = next.map(discardInvalidWorkspaceDigest) ?? false
                 paneQueues[session.paneID] = queue
+                if let next, let onContextPromotion {
+                    if next.contextSource?.transcriptPath != nil {
+                        clearLegacyTranscript(for: next)
+                    }
+                    onContextPromotion(next, refreshDigest)
+                }
             }
         }
         let waiter = waitersByID.removeValue(forKey: sessionID)

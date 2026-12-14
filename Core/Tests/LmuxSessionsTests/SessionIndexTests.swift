@@ -570,6 +570,17 @@ func koreanFixture() -> Fixture {
         _ = fresh
     }
 
+    @Test func fractionalModificationTimeDoesNotTriggerRearchiving() throws {
+        let env = try Env()
+        let source = try env.write(koreanFixture())
+        let timestamp = timespec(tv_sec: 1_700_000_000, tv_nsec: 123_456_789)
+        try #require(utimensat(AT_FDCWD, source.path, [timestamp, timestamp], 0) == 0)
+        let idx = try env.index()
+        try idx.refresh()
+        #expect(try idx.archiveAll() == 1)
+        #expect(try idx.archiveAll() == 0)
+    }
+
     @Test func trashingArchivesFirst() throws {
         let env = try Env()
         try env.write(koreanFixture())
@@ -636,6 +647,201 @@ func koreanFixture() -> Fixture {
         #expect(throws: SessionIndexError.notFound(sid1)) { try idx.moveToTrash(sid1) }
     }
 
+    @Test func retriesOnlyFilesFromThePersistedTrashRequest() throws {
+        let env = try Env()
+        let index = try env.index()
+        let source = try env.write(koreanFixture())
+        let sidecar = source.deletingPathExtension()
+        let fm = FileManager.default
+        try fm.createDirectory(at: sidecar, withIntermediateDirectories: true)
+        try index.refresh()
+        let archive = try index.archive(sid1)
+        let movedSource = env.root.appendingPathComponent("moved-source")
+        #expect(throws: CocoaError(.fileWriteNoPermission)) {
+            try index.moveToTrash(sid1) { item in
+                if item.pathExtension == "lzfse" { throw CocoaError(.fileWriteNoPermission) }
+                if item.pathExtension == "jsonl" { try fm.moveItem(at: item, to: movedSource) }
+                else { try fm.moveItem(at: item, to: env.root.appendingPathComponent("moved-sidecar")) }
+                return nil
+            }
+        }
+        let reopened = try env.index()
+        #expect(try reopened.pendingTrashSessionIDs() == [sid1])
+        #expect(try reopened.sessions().isEmpty)
+        #expect(throws: CocoaError(.fileWriteNoPermission)) {
+            try reopened.retryPendingTrash(sid1) { _ in throw CocoaError(.fileWriteNoPermission) }
+        }
+        #expect(try reopened.pendingTrashSessionIDs() == [sid1])
+        let movedArchive = env.root.appendingPathComponent("moved-archive")
+        let moved = try reopened.retryPendingTrash(sid1) { item in
+            #expect(canonicalDigestCwd(item.path) == canonicalDigestCwd(archive.path))
+            try fm.moveItem(at: item, to: movedArchive)
+            return movedArchive
+        }
+        #expect(moved == [movedArchive])
+        #expect(try reopened.pendingTrashSessionIDs().isEmpty)
+
+        try fm.moveItem(at: movedSource, to: source)
+        try reopened.refresh()
+        #expect(try reopened.retryPendingTrash(sid1) { _ in
+            Issue.record("A stale pending retry must never move a newly restored transcript")
+            return nil
+        }.isEmpty)
+        #expect(try reopened.session(sid1) != nil)
+        #expect(fm.fileExists(atPath: source.path))
+    }
+
+    @Test func explicitTrashSupersedesPendingRequestForRestoredSession() throws {
+        let env = try Env()
+        let index = try env.index(archiving: false)
+        let source = try env.write(koreanFixture())
+        let sidecar = source.deletingPathExtension()
+        let fm = FileManager.default
+        try fm.createDirectory(at: sidecar, withIntermediateDirectories: true)
+        try index.refresh()
+        let movedSource = env.root.appendingPathComponent("moved-source")
+        #expect(throws: CocoaError(.fileWriteNoPermission)) {
+            try index.moveToTrash(sid1) { item in
+                guard item.pathExtension == "jsonl" else { throw CocoaError(.fileWriteNoPermission) }
+                try fm.moveItem(at: item, to: movedSource)
+                return nil
+            }
+        }
+        try fm.moveItem(at: movedSource, to: source)
+        try index.refresh()
+        #expect(try index.session(sid1) != nil)
+        #expect(try index.pendingTrashSessionIDs() == [sid1])
+
+        #expect(throws: CocoaError(.fileWriteNoPermission)) {
+            try index.moveToTrash(sid1) { item in
+                #expect(canonicalDigestCwd(item.path) == canonicalDigestCwd(source.path))
+                throw CocoaError(.fileWriteNoPermission)
+            }
+        }
+        #expect(try index.pendingTrashSessionIDs() == [sid1])
+        #expect(fm.fileExists(atPath: source.path))
+        let originalSidecar = env.root.appendingPathComponent("original-sidecar")
+        try fm.moveItem(at: sidecar, to: originalSidecar)
+        try fm.createDirectory(at: sidecar, withIntermediateDirectories: true)
+        let replacementResult = sidecar.appendingPathComponent("new-tool-result.txt")
+        try Data("new tool result".utf8).write(to: replacementResult)
+        let priorInvalidations = try index.digestInvalidations(after: 0).count
+        let movedSidecar = env.root.appendingPathComponent("moved-sidecar")
+        let moved = try index.moveToTrash(sid1) { item in
+            let destination = item.pathExtension == "jsonl" ? movedSource : movedSidecar
+            try fm.moveItem(at: item, to: destination)
+            return destination
+        }
+        #expect(moved == [movedSource, movedSidecar])
+        #expect(fm.fileExists(atPath: movedSidecar.appendingPathComponent(replacementResult.lastPathComponent).path))
+        #expect(fm.fileExists(atPath: originalSidecar.path))
+        #expect(try index.session(sid1) == nil)
+        #expect(try index.pendingTrashSessionIDs().isEmpty)
+        #expect(try index.digestInvalidations(after: 0).count == priorInvalidations + 1)
+    }
+
+    @Test func explicitTrashDeletesMissingSessionWithPendingRequest() throws {
+        let env = try Env()
+        let index = try env.index()
+        let source = try env.write(koreanFixture())
+        let sidecar = source.deletingPathExtension()
+        let fm = FileManager.default
+        try fm.createDirectory(at: sidecar, withIntermediateDirectories: true)
+        try index.refresh()
+
+        let movedSource = env.root.appendingPathComponent("moved-source")
+        #expect(throws: CocoaError(.fileWriteNoPermission)) {
+            try index.moveToTrash(sid1) { item in
+                guard item.pathExtension == "jsonl" else { throw CocoaError(.fileWriteNoPermission) }
+                try fm.moveItem(at: item, to: movedSource)
+                return movedSource
+            }
+        }
+        try fm.moveItem(at: movedSource, to: source)
+        try index.refresh()
+        let archive = try index.archive(sid1)
+        try fm.removeItem(at: source)
+        try index.refresh()
+
+        let missingSession = try index.require(sid1)
+        try #require(missingSession.isMissing)
+        try #require(!index.search("세션").isEmpty)
+        try #require(index.pendingTrashSessionIDs() == [sid1])
+        let cursor = try #require(index.digestInvalidations(after: 0).last).id
+        let movedArchive = env.root.appendingPathComponent("moved-archive")
+        let movedSidecar = env.root.appendingPathComponent("moved-sidecar")
+        let moved = try index.moveToTrash(sid1) { item in
+            let destination = item.pathExtension == "lzfse" ? movedArchive : movedSidecar
+            try fm.moveItem(at: item, to: destination)
+            return destination
+        }
+
+        #expect(moved == [movedSidecar, movedArchive])
+        #expect(!fm.fileExists(atPath: archive.path))
+        #expect(try index.session(sid1) == nil)
+        #expect(try index.search("세션").isEmpty)
+        #expect(try index.pendingTrashSessionIDs().isEmpty)
+        let invalidations = try index.digestInvalidations(after: cursor)
+        #expect(invalidations.map(\.sessionID) == [sid1])
+        #expect(invalidations.map(\.path) == [missingSession.path.path])
+    }
+
+    @Test func explicitTrashRetainsPendingCopiesWhenRestoredSessionMovesProjects() throws {
+        let env = try Env()
+        let index = try env.index()
+        let source = try env.write(koreanFixture())
+        let oldSidecar = source.deletingPathExtension()
+        let fm = FileManager.default
+        try fm.createDirectory(at: oldSidecar, withIntermediateDirectories: true)
+        let oldToolResult = oldSidecar.appendingPathComponent("tool-result.txt")
+        try Data("private tool result".utf8).write(to: oldToolResult)
+        try index.refresh()
+        let oldArchive = try index.archive(sid1)
+        let movedSource = env.root.appendingPathComponent("moved-source")
+        #expect(throws: CocoaError(.fileWriteNoPermission)) {
+            try index.moveToTrash(sid1) { item in
+                guard item.pathExtension == "jsonl" else { throw CocoaError(.fileWriteNoPermission) }
+                try fm.moveItem(at: item, to: movedSource)
+                return movedSource
+            }
+        }
+
+        let relocated = env.projects.appendingPathComponent("-new-workspace/\(sid1).jsonl")
+        try fm.createDirectory(at: relocated.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try fm.moveItem(at: movedSource, to: relocated)
+        try index.refresh()
+        let restored = try index.require(sid1)
+        try #require(canonicalDigestCwd(restored.path.path) == canonicalDigestCwd(relocated.path))
+        let currentArchive = try index.archive(sid1)
+        try #require(currentArchive != oldArchive)
+        try fm.removeItem(at: relocated)
+        try index.refresh()
+        try #require(index.require(sid1).isMissing)
+        try #require(!index.search("세션").isEmpty)
+        try #require(index.pendingTrashSessionIDs() == [sid1])
+        try #require(fm.fileExists(atPath: oldArchive.path))
+        try #require(fm.fileExists(atPath: oldToolResult.path))
+
+        let destinations = [
+            canonicalDigestCwd(oldSidecar.path): env.root.appendingPathComponent("moved-old-sidecar"),
+            canonicalDigestCwd(oldArchive.path): env.root.appendingPathComponent("moved-old-archive"),
+            canonicalDigestCwd(currentArchive.path): env.root.appendingPathComponent("moved-current-archive"),
+        ]
+        let moved = try index.moveToTrash(sid1) { item in
+            let destination = try #require(destinations[canonicalDigestCwd(item.path)])
+            try fm.moveItem(at: item, to: destination)
+            return destination
+        }
+
+        #expect(Set(moved) == Set(destinations.values))
+        #expect(!fm.fileExists(atPath: oldToolResult.path))
+        #expect(!fm.fileExists(atPath: oldArchive.path))
+        #expect(!fm.fileExists(atPath: currentArchive.path))
+        #expect(try index.session(sid1) == nil)
+        #expect(try index.search("세션").isEmpty)
+        #expect(try index.pendingTrashSessionIDs().isEmpty)
+    }
+
     @Test func reopeningKeepsState() throws {
         let env = try Env()
         try env.write(koreanFixture())
@@ -647,6 +853,46 @@ func koreanFixture() -> Fixture {
         let idx = try env.index()
         #expect(try idx.refresh().unchanged == 1)
         #expect(try idx.session(sid1)?.isHidden == true)
+    }
+
+    @Test func publishesCommittedPrivacyChangesBeforeMovingResidualFiles() throws {
+        let env = try Env()
+        let index = try env.index()
+        let source = try env.write(koreanFixture())
+        let sidecar = source.deletingPathExtension()
+        let fm = FileManager.default
+        try fm.createDirectory(at: sidecar, withIntermediateDirectories: true)
+        try index.refresh()
+
+        let observer = try env.index()
+        var hideEvents: [DigestInvalidation] = []
+        try index.setHidden(sid1, onCommit: {
+            let record = try? observer.session(sid1)
+            #expect(record?.isHidden == true)
+            #expect(record?.isArchived == false)
+            hideEvents = (try? observer.digestInvalidations(after: 0)) ?? []
+        })
+        #expect(!hideEvents.isEmpty)
+        #expect(try observer.session(sid1)?.isArchived == true)
+
+        var trashPublished = false
+        let moved = env.root.appendingPathComponent("moved-transcript")
+        #expect(throws: CocoaError(.fileWriteNoPermission)) {
+            try index.moveToTrash(sid1, onCommit: {
+                #expect((try? observer.session(sid1)) == nil)
+                #expect((try? observer.pendingTrashSessionIDs()) == [sid1])
+                trashPublished = true
+            }) { item in
+                guard item.pathExtension == "jsonl" else {
+                    #expect(trashPublished)
+                    throw CocoaError(.fileWriteNoPermission)
+                }
+                #expect(!trashPublished)
+                try fm.moveItem(at: item, to: moved)
+                return moved
+            }
+        }
+        #expect(trashPublished)
     }
 }
 

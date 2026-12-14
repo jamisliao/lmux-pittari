@@ -15,7 +15,46 @@ enum PreviewCheck {
 
     static func html(_ md: String) -> String { MarkdownHTML.body(md) }
 
+    typealias HeadingTiming = (small: Double, large: Double)
+
+    static func headingScale(_ measure: () -> HeadingTiming) -> (passed: Bool, samples: [HeadingTiming]) {
+        func withinLimit(_ sample: HeadingTiming) -> Bool {
+            sample.large < max(sample.small, 0.05) * 6
+        }
+
+        // 用配對樣本的多數決容忍一次計時波動。前兩組結果一致時省略第三組。
+        var samples = [measure(), measure()]
+        let passes = samples.filter(withinLimit).count
+        if passes == 1 {
+            let third = measure()
+            samples.append(third)
+            return (withinLimit(third), samples)
+        }
+        return (passes == 2, samples)
+    }
+
+    static func checkHeadingScalePolicy() {
+        func check(_ timings: [HeadingTiming], passes: Bool, attempts: Int, _ label: String) {
+            var samples = timings.makeIterator()
+            let result = headingScale { samples.next()! }
+            expect(result.passed == passes, label)
+            expect(result.samples.count == attempts, "\(label)：應取樣 \(attempts) 次")
+        }
+
+        let recordedOutlier: HeadingTiming = (0.161736, 0.995261)
+        let linear: HeadingTiming = (0.16, 0.64)
+        let quadratic: HeadingTiming = (0.16, 1.36)
+        check([recordedOutlier, linear, linear], passes: true, attempts: 3, "允許單次標題轉換耗時偏高")
+        check([linear, quadratic, quadratic], passes: false, attempts: 3, "單次快速取樣不能掩蓋持續的二次方成長")
+        check([linear, linear], passes: true, attempts: 2, "兩次合格即結束取樣")
+        check([quadratic, quadratic], passes: false, attempts: 2, "兩次超標即判定失敗")
+        check([(0.01, 0.29), (0.01, 0.29)], passes: true, attempts: 2, "基準耗時保留 0.05 秒下限")
+        check([(0.125, 0.75), (0.125, 0.75)], passes: false, attempts: 2, "標題轉換剛好 6 倍仍算超標")
+    }
+
     static func main() {
+        checkHeadingScalePolicy()
+
         // 暫存資料夾：docs/design.md、docs/page.html、docs/notes.txt、docs/folder.md/（資料夾）
         let root = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("preview-check-\(getpid())")
         let docs = root.appendingPathComponent("docs")
@@ -341,17 +380,23 @@ enum PreviewCheck {
         expect(!has(evilLang, "\"\u{301}") && has(evilLang, "language-a&quot;"), "程式碼語言屬性不能被逃出：\(evilLang)")
 
         // 標題很多時轉換時間不會爆炸（以前每個標題都複製整份 HTML，二次方成長）
-        // 比「4 倍標題要花幾倍時間」而不是比秒數：線性約 4 倍，二次方更高；不受機器快慢影響。
-        func headingSeconds(_ n: Int) -> (Double, String) {
-            let md = (0..<n).map { "# H\($0)\n" }.joined()
-            let t0 = Date()
+        // 標題數放大 4 倍，線性成長約花 4 倍時間，舊實作約花 8.5 倍。
+        let smallHeadings = (0..<10_000).map { "# H\($0)\n" }.joined()
+        let largeHeadings = (0..<40_000).map { "# H\($0)\n" }.joined()
+        func headingSeconds(_ md: String) -> (Double, String) {
+            let clock = ProcessInfo.processInfo
+            let start = clock.systemUptime
             let out = html(md)
-            return (Date().timeIntervalSince(t0), out)
+            return (clock.systemUptime - start, out)
         }
-        let (small, _) = headingSeconds(10_000)
-        let (large, largeHTML) = headingSeconds(40_000)
-        expect(largeHTML.contains("<h1 id=\"h39999\">H39999</h1>") && large < max(small, 0.05) * 6,
-               "標題數 4 倍，時間不能超過 6 倍（實測：修好後約 4 倍，修好前約 8.5 倍）：\(small) 秒 → \(large) 秒")
+        let scale = headingScale {
+            let (small, _) = headingSeconds(smallHeadings)
+            let (large, largeHTML) = headingSeconds(largeHeadings)
+            expect(largeHTML.contains("<h1 id=\"h39999\">H39999</h1>"), "40,000 個標題的最後一個 ID 正確")
+            return (small, large)
+        }
+        let samples = scale.samples.map { "\($0.small) 秒 → \($0.large) 秒" }.joined(separator: "；")
+        expect(scale.passed, "標題數放大 4 倍時，多數樣本耗時須低於 6 倍：\(samples)")
 
         // @feature: plain-text-preview.feature
         // @scenario: 純文字檔以等寬字型原樣顯示

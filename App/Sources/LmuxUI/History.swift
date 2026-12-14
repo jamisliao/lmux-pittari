@@ -3,15 +3,17 @@ import Darwin
 import LmuxSessions
 import LmuxTokens
 import Observation
+import OSLog
 import SwiftUI
 
 private typealias T = LmuxTokens
+private let historyDigestLog = Logger(subsystem: "com.lmux.app", category: "history-digest")
 
 // History (R12): closed Claude Code sessions at the bottom of the sidebar, full-text
 // search (Korean too), click / Enter = resume in a new workspace at the session's cwd.
-// The index (SQLite FTS) lives in lmux's state dir and is only ever touched on one
-// background queue; ~/.claude/projects is read, never written (except an explicit
-// restore of an archived transcript, or Move to Trash). Only sessions at risk are
+// The index (SQLite FTS) lives in lmux's state dir. One background queue owns the writer,
+// and digest snapshots can use a separate WAL reader. ~/.claude/projects is read, except
+// for explicit transcript restores and Move to Trash. Only sessions at risk are
 // archived: older than Claude's cleanupPeriodDays - 5, hidden, or being trashed. Refreshes happen at launch and
 // after Stop / SessionEnd hooks (debounced) — no polling.
 
@@ -19,10 +21,39 @@ private typealias T = LmuxTokens
 private final class IndexBox: @unchecked Sendable {
     var index: SessionIndex?
     var archiving = false
+    var digestInvalidationCursor: Int64 = 0
+    private let digestReadLock = NSLock()
+    private var digestReadReady = false
+
+    var hasDigestReadBaseline: Bool { digestReadLock.withLock { digestReadReady } }
+
+    func setDigestReadReady(_ ready: Bool) {
+        digestReadLock.withLock { digestReadReady = ready }
+    }
+
+    func readPendingTrashSessionIDs() -> [String]? {
+        do {
+            return try index?.pendingTrashSessionIDs()
+        } catch {
+            historyDigestLog.error("Read pending Trash requests: \(String(describing: error), privacy: .private)")
+            return nil
+        }
+    }
+
+    func drainDigestInvalidations() -> [DigestInvalidation] {
+        do {
+            let events = try index?.digestInvalidations(after: digestInvalidationCursor) ?? []
+            if let tail = events.last { digestInvalidationCursor = tail.id }
+            return events
+        } catch {
+            historyDigestLog.error("Read digest invalidations: \(String(describing: error), privacy: .private)")
+            return []
+        }
+    }
 }
 
 @MainActor @Observable
-public final class HistoryModel {
+public final class HistoryModel: WorkspaceDigestPersistence {
     public struct Item: Identifiable, Equatable {
         public var id: String { record.id }
         public let record: SessionRecord
@@ -32,6 +63,8 @@ public final class HistoryModel {
     }
 
     public private(set) var sessions: [SessionRecord] = []
+    private(set) var pendingTrashSessionIDs: [String] = []
+    private(set) var retryingPendingTrash = false
     public private(set) var hits: [SearchHit] = []
     public private(set) var searchedQuery = ""
     public var query = "" {
@@ -48,6 +81,7 @@ public final class HistoryModel {
     public private(set) var refreshCount = 0
 
     @ObservationIgnored let queue = DispatchQueue(label: "lmux.history", qos: .utility)
+    @ObservationIgnored let digestReadQueue = DispatchQueue(label: "lmux.history.digest-read", qos: .userInitiated)
     @ObservationIgnored private let box = IndexBox()
     @ObservationIgnored weak var controller: LmuxController?
     @ObservationIgnored let databaseURL: URL
@@ -57,6 +91,8 @@ public final class HistoryModel {
     @ObservationIgnored let archiveDirectory: URL
     @ObservationIgnored private var refreshWork: DispatchWorkItem?
     @ObservationIgnored private var searchWork: DispatchWorkItem?
+    @ObservationIgnored public var onDidRefresh: (@MainActor () -> Void)?
+    @ObservationIgnored public var onDidInvalidateDigest: (@MainActor ([DigestInvalidation]) -> Void)?
     /// The index is in use: a History search was opened once (or the database already existed at
     /// launch). Until then nothing is indexed and Stop events don't refresh it.
     public private(set) var started = false
@@ -156,29 +192,32 @@ public final class HistoryModel {
             var all: [SessionRecord]?
             var err: String?
             do {
-                if box.index == nil {
-                    box.index = try SessionIndex(databaseURL: db, projectsRoot: root, archiveDirectory: archive, codexHome: codex)
-                }
+                let index = try Self.ensureIndex(box: box, db: db, root: root, archive: archive, codex: codex)
                 if let helper, HistoryIndexer.run(helper, "refresh", db: db, root: root, archive: archive, codex: codex,
                                                   qos: .utility) {
                     // Indexed by the helper; nothing left to do here.
                 } else {
-                    let stats = try box.index?.refresh()
+                    let stats = try index.refresh()
                     // A big (first) index frees a lot; hand it back to the system right away.
-                    if (stats?.reindexed ?? 0) > 20 { malloc_zone_pressure_relief(nil, 0) }
+                    if stats.reindexed > 20 { malloc_zone_pressure_relief(nil, 0) }
                 }
-                all = try box.index?.sessions(previewFirstPrompt: true)
+                all = try index.sessions(previewFirstPrompt: true)
             } catch {
                 err = "\(error)"
             }
+            let pendingTrash = box.readPendingTrashSessionIDs()
+            let invalidations = box.drainDigestInvalidations()
             DispatchQueue.main.async {
                 MainActor.assumeIsolated {
                     guard let self else { return }
                     if let all { self.sessions = all }
+                    if let pendingTrash { self.pendingTrashSessionIDs = pendingTrash }
                     self.lastError = err
                     self.indexing = false
                     self.refreshCount += 1
                     if !self.query.isEmpty { self.scheduleSearch(delay: 0) }
+                    self.deliverDigestInvalidations(invalidations)
+                    if all != nil { self.onDidRefresh?() }
                     completion?()
                 }
             }
@@ -200,12 +239,147 @@ public final class HistoryModel {
         }
     }
 
+    private nonisolated static func ensureIndex(box: IndexBox, db: URL, root: URL, archive: URL,
+                                                codex: URL) throws -> SessionIndex {
+        if let index = box.index { return index }
+        let index = try SessionIndex(databaseURL: db, projectsRoot: root, archiveDirectory: archive, codexHome: codex)
+        // A new History connection has no published snapshots from previous runs.
+        // Keep invalidations that commit after this point, including during initial refresh.
+        box.digestInvalidationCursor = try index.latestDigestInvalidationID()
+        box.index = index
+        box.setDigestReadReady(true)
+        return index
+    }
+
+    private func deliverDigestInvalidations(_ events: [DigestInvalidation]) {
+        if !events.isEmpty { onDidInvalidateDigest?(events) }
+    }
+
+    private func digestOperation<T: Sendable>(_ operation: String, publishInvalidations: Bool = false,
+                                               withoutDatabase: (@Sendable () -> T)? = nil,
+                                               _ body: @escaping @Sendable (SessionIndex) throws -> T) async throws -> T {
+        let box = box, db = databaseURL, root = projectsRoot, archive = archiveDirectory, codex = codexHome
+        return try await withCheckedThrowingContinuation { continuation in
+            queue.async {
+                if let withoutDatabase, box.index == nil {
+                    var attributes = stat()
+                    if lstat(db.path, &attributes) == -1, errno == ENOENT {
+                        continuation.resume(returning: withoutDatabase())
+                        return
+                    }
+                }
+                let result = Result {
+                    try body(Self.ensureIndex(box: box, db: db, root: root, archive: archive, codex: codex))
+                }
+                if case .failure(let error) = result {
+                    historyDigestLog.error("\(operation, privacy: .public): \(String(describing: error), privacy: .private)")
+                }
+                if publishInvalidations {
+                    let events = box.drainDigestInvalidations()
+                    DispatchQueue.main.async {
+                        self.deliverDigestInvalidations(events)
+                        continuation.resume(with: result)
+                    }
+                } else {
+                    continuation.resume(with: result)
+                }
+            }
+        }
+    }
+
+    public func pendingDigestBatches(limit: Int = 1, excluding: Set<DigestBatchKey> = [],
+                                     now: Date = Date()) async -> [PendingDigestBatch] {
+        (try? await digestOperation("Read pending digest batches", publishInvalidations: true) {
+            try $0.pendingDigestBatches(limit: limit, excluding: excluding, now: now)
+        }) ?? []
+    }
+
+    public func pendingWorkspaceOverviews(limit: Int = 1, excluding: Set<DigestOverviewKey> = [],
+                                          now: Date = Date()) async -> [WorkspaceDigestSnapshot] {
+        (try? await digestOperation("Read pending workspace overviews", publishInvalidations: true) {
+            try $0.pendingWorkspaceOverviews(limit: limit, excluding: excluding, now: now)
+        }) ?? []
+    }
+
+    public func canReadAskTranscript(sessionID: String, path: String) async -> Bool {
+        await askTranscriptAccess(sessionID: sessionID, path: path) != .blocked
+    }
+
+    public func askTranscriptAccess(sessionID: String, path: String) async -> AskTranscriptAccess {
+        (try? await digestOperation("Verify Ask transcript", withoutDatabase: {
+            path.hasPrefix("/") && FileManager.default.isReadableFile(atPath: path) ? .unrestricted : .blocked
+        }) {
+            try $0.askTranscriptAccess(sessionID: sessionID, path: path)
+        }) ?? .blocked
+    }
+
+    @discardableResult
+    public func saveDigestChunk(batch: PendingDigestBatch, summary: String, now: Date) async -> Bool {
+        (try? await digestOperation("Save digest chunk") {
+            try $0.saveDigestChunk(batch: batch, summary: summary, now: now)
+        }) ?? false
+    }
+
+    @discardableResult
+    public func saveWorkspaceOverview(cwd: String, overview: String, sourceRevision: Int64, earliestInputEnd: Date,
+                                      latestInputEnd: Date, now: Date) async -> Bool {
+        (try? await digestOperation("Save workspace overview") {
+            try $0.saveWorkspaceOverview(cwd: cwd, overview: overview, sourceRevision: sourceRevision,
+                                         earliestInputEnd: earliestInputEnd, latestInputEnd: latestInputEnd, now: now)
+        }) ?? false
+    }
+
+    public func recentWorkspaceDigest(cwd: String, windowSeconds: TimeInterval = 10_800,
+                                      now: Date = Date()) async -> WorkspaceDigestSnapshot? {
+        await workspaceDigestSnapshot(canonicalCwd: canonicalDigestCwd(cwd), windowSeconds: windowSeconds, now: now)
+    }
+
+    func workspaceDigestSnapshot(canonicalCwd: String, windowSeconds: TimeInterval = 10_800,
+                                 now: Date = Date()) async -> WorkspaceDigestSnapshot? {
+        // The writer performs migrations and establishes the invalidation baseline before the first publication.
+        if !box.hasDigestReadBaseline {
+            return try? await digestOperation("Read workspace digest", withoutDatabase: { nil }) {
+                index -> WorkspaceDigestSnapshot? in
+                try index.recentWorkspaceDigest(canonicalCwd: canonicalCwd, windowSeconds: windowSeconds, now: now)
+            }
+        }
+        let db = databaseURL
+        return await withCheckedContinuation { continuation in
+            digestReadQueue.async {
+                do {
+                    let snapshot = try SessionIndex.recentWorkspaceDigest(databaseURL: db, canonicalCwd: canonicalCwd,
+                                                                          windowSeconds: windowSeconds, now: now)
+                    continuation.resume(returning: snapshot)
+                } catch {
+                    historyDigestLog.error("Read workspace digest: \(String(describing: error), privacy: .private)")
+                    continuation.resume(returning: nil)
+                }
+            }
+        }
+    }
+
+    public func prepareDigestRewind(sessionID: String, fromTurnUUID: String,
+                                    transcriptBaseline: DigestTranscriptBaseline? = nil) async throws -> Int64 {
+        try await digestOperation("Prepare digest rewind", publishInvalidations: true) {
+            try $0.prepareDigestRewind(sessionID: sessionID, fromTurnUUID: fromTurnUUID, transcriptBaseline: transcriptBaseline)
+        }
+    }
+
+    public func cancelDigestRewind(sessionID: String, generation: Int64) async throws {
+        try await digestOperation("Cancel digest rewind", publishInvalidations: true) {
+            try $0.cancelDigestRewind(sessionID: sessionID, generation: generation)
+        }
+    }
+
     /// Tests: the open index's Codex home (nil: none open, or opened without Codex); `drop` closes it first.
     func indexCodexHome(drop: Bool = false) async -> URL? {
         let box = box
         return await withCheckedContinuation { (c: CheckedContinuation<URL?, Never>) in
             queue.async {
-                if drop { box.index = nil }
+                if drop {
+                    box.setDigestReadReady(false)
+                    box.index = nil
+                }
                 c.resume(returning: box.index?.codexHome)
             }
         }
@@ -268,10 +442,12 @@ public final class HistoryModel {
         queue.async { [weak self] in
             var info: ResumeInfo?
             var err: String?
+            var restored = false
             do {
                 guard let index = box.index else { throw SessionIndexError.notFound(id) }
                 var i = try index.resumeInfo(id)
                 if i.needsRestore {
+                    restored = true
                     try index.restore(id)
                     i = try index.resumeInfo(id)
                 }
@@ -279,10 +455,13 @@ public final class HistoryModel {
             } catch {
                 err = "\(error)"
             }
+            let invalidations = box.drainDigestInvalidations()
             DispatchQueue.main.async {
                 MainActor.assumeIsolated {
                     guard let self else { return }
                     self.lastError = err
+                    self.deliverDigestInvalidations(invalidations)
+                    if restored { self.onDidRefresh?() }
                     let ws = info.flatMap { self.controller?.openResumedSession(id, info: $0) }
                     completion?(ws)
                 }
@@ -300,17 +479,122 @@ public final class HistoryModel {
         sessions.removeAll { $0.id == id }
         hits.removeAll { $0.session.id == id }
         let box = box
-        queue.async { try? box.index?.setHidden(id) }
+        queue.async { [weak self] in
+            do {
+                try box.index?.setHidden(id) {
+                    let invalidations = box.drainDigestInvalidations()
+                    DispatchQueue.main.async { self?.deliverDigestInvalidations(invalidations) }
+                }
+            } catch {
+                historyDigestLog.error("Hide session: \(String(describing: error), privacy: .private)")
+            }
+        }
     }
 
     /// Explicit hard delete via the macOS Trash. Returns the trashed items' URLs.
     public func moveToTrash(_ id: String, completion: (@MainActor ([URL]) -> Void)? = nil) {
+        performMoveToTrash(id) { result, _ in
+            completion?((try? result.get()) ?? [])
+        }
+    }
+
+    private func performMoveToTrash(_ id: String,
+                                    completion: @escaping @MainActor (Result<[URL], Error>, Bool) -> Void) {
         sessions.removeAll { $0.id == id }
         hits.removeAll { $0.session.id == id }
+        performTrash([id], onlyPending: false, completion: completion)
+    }
+
+    private func performTrash(_ ids: [String], onlyPending: Bool,
+                              completion: @escaping @MainActor (Result<[URL], Error>, Bool) -> Void) {
+        guard let firstID = ids.first else { completion(.success([]), false); return }
         let box = box
-        queue.async {
-            let urls = (try? box.index?.moveToTrash(id)) ?? []
-            DispatchQueue.main.async { MainActor.assumeIsolated { completion?(urls) } }
+        queue.async { [weak self] in
+            var committed = false
+            let result = Result {
+                guard let index = box.index else { throw SessionIndexError.notFound(firstID) }
+                var moved: [URL] = []
+                var failure: Error?
+                for id in ids {
+                    do {
+                        if onlyPending {
+                            moved += try index.retryPendingTrash(id)
+                        } else {
+                            moved += try index.moveToTrash(id) {
+                                committed = true
+                                let invalidations = box.drainDigestInvalidations()
+                                DispatchQueue.main.async { self?.deliverDigestInvalidations(invalidations) }
+                            }
+                        }
+                    } catch {
+                        historyDigestLog.error("Move transcript to Trash: \(String(describing: error), privacy: .private)")
+                        failure = failure ?? error
+                    }
+                }
+                if let failure { throw failure }
+                return moved
+            }
+            let pendingTrash = box.readPendingTrashSessionIDs()
+            let invalidations = box.drainDigestInvalidations()
+            let original: SessionRecord?
+            if !onlyPending, case .failure = result, !committed, pendingTrash != nil,
+               let record = try? box.index?.session(firstID), !record.isHidden {
+                original = record
+            } else {
+                original = nil
+            }
+            let removalCommitted = !onlyPending && ((try? result.get()) != nil || committed
+                || (original == nil && pendingTrash?.contains(firstID) == true))
+            DispatchQueue.main.async {
+                if let self {
+                    if let pendingTrash { self.pendingTrashSessionIDs = pendingTrash }
+                    if removalCommitted {
+                        self.sessions.removeAll { $0.id == firstID }
+                        self.hits.removeAll { $0.session.id == firstID }
+                    } else if let original, !self.sessions.contains(where: { $0.id == original.id }) {
+                        let date = original.updatedAt ?? .distantPast
+                        let position = self.sessions.firstIndex { ($0.updatedAt ?? .distantPast) < date }
+                        self.sessions.insert(original, at: position ?? self.sessions.endIndex)
+                    }
+                    if !onlyPending && !self.query.isEmpty { self.scheduleSearch(delay: 0) }
+                    self.deliverDigestInvalidations(invalidations)
+                }
+                completion(result, original != nil)
+            }
+        }
+    }
+
+    private func moveToTrashWithRetry(_ id: String) {
+        performMoveToTrash(id) { [weak self] result, originalStillIndexed in
+            guard case .failure = result, let self else { return }
+            self.showTrashRetry { [weak self] in
+                if originalStillIndexed { self?.moveToTrashWithRetry(id) }
+                else { self?.retryPendingTrash([id]) }
+            }
+        }
+    }
+
+    func retryPendingTrash(_ ids: [String]) {
+        guard !retryingPendingTrash else { return }
+        retryingPendingTrash = true
+        performTrash(ids, onlyPending: true) { [weak self] result, _ in
+            guard let self else { return }
+            self.retryingPendingTrash = false
+            if case .failure = result {
+                self.showTrashRetry { [weak self] in self?.retryPendingTrash(ids) }
+            }
+        }
+    }
+
+    private func showTrashRetry(_ retry: @escaping @MainActor () -> Void) {
+        guard let controller, !controller.headless else { return }
+        let alert = NSAlert()
+        alert.messageText = "Couldn’t finish moving session files to the Trash"
+        alert.informativeText = "You can retry moving the remaining transcript files."
+        alert.addButton(withTitle: "Retry")
+        alert.addButton(withTitle: "Cancel")
+        alert.beginSheetModal(for: controller.window) { response in
+            if response == .alertFirstButtonReturn { retry() }
         }
     }
 
@@ -322,7 +606,7 @@ public final class HistoryModel {
         alert.addButton(withTitle: "Move to Trash")
         alert.addButton(withTitle: "Cancel")
         alert.beginSheetModal(for: c.window) { [weak self] resp in
-            if resp == .alertFirstButtonReturn { self?.moveToTrash(item.record.id) }
+            if resp == .alertFirstButtonReturn { self?.moveToTrashWithRetry(item.record.id) }
         }
     }
 
@@ -414,20 +698,37 @@ struct HistorySection: View {
     private var searching: Bool { !history.query.trimmingCharacters(in: .whitespaces).isEmpty }
 
     var body: some View {
-        if history.started ? history.totalCount == 0 && !history.indexing : !history.available {
+        let showSearch = history.started ? history.totalCount > 0 || history.indexing : history.available
+        let pendingTrash = history.pendingTrashSessionIDs
+        if !showSearch && pendingTrash.isEmpty {
             EmptyView()
         } else {
             let items = Array(history.items.prefix(T.Layout.historyMaxResults))
             VStack(alignment: .leading, spacing: 0) {
                 Rectangle().fill(T.Colors.glassBorder.color).frame(height: 0.5)
-                if expanded {
+                if showSearch && expanded {
                     panel(items)
                         .transition(.opacity.combined(with: .move(edge: .bottom)))
                 }
-                field
+                if !pendingTrash.isEmpty {
+                    Button(pendingTrash.count == 1 ? "Retry Trash" : "Retry Trash (\(pendingTrash.count))", systemImage: "trash") {
+                        history.retryPendingTrash(pendingTrash)
+                    }
+                    .font(T.Typography.rowMeta.font)
+                    .buttonStyle(.plain)
+                    .foregroundStyle(T.Colors.accent.color)
+                    .disabled(history.retryingPendingTrash)
+                    .help("Move the remaining History session files to the Trash")
+                    .accessibilityIdentifier("history-retry-trash")
                     .padding(.horizontal, T.Layout.rowInsetX)
-                    .padding(.top, expanded ? 4 : 8)
-                    .padding(.bottom, 8)
+                    .padding(.vertical, 8)
+                }
+                if showSearch {
+                    field
+                        .padding(.horizontal, T.Layout.rowInsetX)
+                        .padding(.top, expanded ? 4 : 8)
+                        .padding(.bottom, 8)
+                }
             }
             .animation(reduceMotion ? nil : .easeOut(duration: T.Motion.historyExpand), value: expanded)
             .onChange(of: history.focusRequest) { searchFocused = true }

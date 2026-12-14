@@ -331,10 +331,14 @@ func runSessionCommandDockCanvasMaterial() async -> Int32 {
     controller.setAppearance(.light)
     controller.root.layoutSubtreeIfNeeded()
     let lightPaneFrame = content.paneFrame
-    let lightBackdropColor = T.Colors.canvasTint.nsColor.usingColorSpace(.sRGB)
-    report.check("light mode preserves 8pt paneGap and light canvas token",
-                 abs(lightPaneFrame.minX - T.Layout.paneGap) <= 0.5
-                 && (lightBackdropColor?.redComponent ?? 0) > 0.8)
+    let canvasAppearance = canvasBackdrop.effectiveAppearance
+    canvasAppearance.performAsCurrentDrawingAppearance {
+        let canvasRed = canvasBackdrop.translucentTint.nsColor.usingColorSpace(.sRGB)?.redComponent ?? 0
+        report.check("light mode preserves 8pt paneGap and light canvas token",
+                     canvasAppearance.bestMatch(from: [.aqua, .darkAqua]) == .aqua
+                     && abs(lightPaneFrame.minX - T.Layout.paneGap) <= 0.5 && canvasRed > 0.8,
+                     "appearance=\(canvasAppearance.name.rawValue) paneGap=\(lightPaneFrame.minX) red=\(canvasRed)")
+    }
 
     // 4. Dark + Reduce Transparency + Narrow window: opaque solid fills, live typing, and Footer control work.
     controller.setAppearance(.dark)
@@ -423,10 +427,15 @@ func runSessionCommandDockChromeMaterial() async -> Int32 {
     // 3. Light / Dark switching and drag/opaque fallback behave cleanly across all chrome backdrops.
     controller.setAppearance(.light)
     controller.root.layoutSubtreeIfNeeded()
-    let lightTitleColor = T.Colors.titlebarBackground.nsColor.usingColorSpace(.sRGB)
-    let lightSelectedColor = T.Colors.glassCardSelected.nsColor.usingColorSpace(.sRGB)
-    report.check("light mode keeps bright titlebar and selection pill tokens",
-                 (lightTitleColor?.redComponent ?? 0) > 0.9 && (lightSelectedColor?.redComponent ?? 0) > 0.9)
+    let chromeAppearance = controller.root.effectiveAppearance
+    chromeAppearance.performAsCurrentDrawingAppearance {
+        let titleRed = T.Colors.titlebarBackground.nsColor.usingColorSpace(.sRGB)?.redComponent ?? 0
+        let selectionRed = T.Colors.glassCardSelected.nsColor.usingColorSpace(.sRGB)?.redComponent ?? 0
+        report.check("light mode keeps bright titlebar and selection pill tokens",
+                     chromeAppearance.bestMatch(from: [.aqua, .darkAqua]) == .aqua
+                     && titleRed > 0.9 && selectionRed > 0.9,
+                     "appearance=\(chromeAppearance.name.rawValue) titleRed=\(titleRed) selectionRed=\(selectionRed)")
+    }
 
     controller.setAppearance(.dark)
     controller.root.setAllBackdropsResizing(true)

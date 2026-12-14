@@ -1,5 +1,6 @@
 import AppKit
 import GhosttyKit
+import LmuxSessions
 import LmuxTerminal
 import LmuxTokens
 import SwiftUI
@@ -21,7 +22,9 @@ extension EnvironmentValues {
 public struct AskContextCardView: View {
     public let context: AskSessionContext?
     public let isLoading: Bool
-    @State private var isExpanded: Bool
+    private let expandsByDefault: Bool
+    @State private var expansionOverride: Bool?
+    @State private var isTimelineExpanded = false
     @Environment(\.askFontDelta) private var fontDelta
 
     private func fs(_ base: CGFloat) -> CGFloat { max(10, base + fontDelta) }
@@ -29,7 +32,7 @@ public struct AskContextCardView: View {
     public init(context: AskSessionContext?, isLoading: Bool, lenient: Bool, intro: String) {
         self.context = context
         self.isLoading = isLoading
-        _isExpanded = State(initialValue: Self.defaultExpanded(lenient: lenient, intro: intro))
+        self.expandsByDefault = Self.defaultExpanded(lenient: lenient, intro: intro)
     }
 
     public static func defaultExpanded(lenient: Bool, intro: String) -> Bool {
@@ -42,10 +45,12 @@ public struct AskContextCardView: View {
     }
 
     public var body: some View {
+        let overview = context?.workspaceOverview?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let isExpanded = expansionOverride ?? (expandsByDefault || overview?.isEmpty == false)
         if isLoading || Self.hasVisibleContent(context) {
             VStack(alignment: .leading, spacing: 6) {
                 Button {
-                    isExpanded.toggle()
+                    expansionOverride = !isExpanded
                 } label: {
                     HStack(spacing: 6) {
                         Image(systemName: isExpanded ? "chevron.down" : "chevron.right")
@@ -94,6 +99,12 @@ public struct AskContextCardView: View {
     @ViewBuilder
     private func expandedDetails(_ ctx: AskSessionContext) -> some View {
         VStack(alignment: .leading, spacing: 6) {
+            if let overview = ctx.workspaceOverview?.trimmingCharacters(in: .whitespacesAndNewlines), !overview.isEmpty {
+                workspaceOverview(overview)
+            }
+            if !ctx.recentDigestChunks.isEmpty {
+                digestTimeline(ctx.recentDigestChunks)
+            }
             if let title = ctx.sessionTitle {
                 Text("任務：\(title)")
                     .font(.system(size: fs(17), weight: .medium))
@@ -138,6 +149,70 @@ public struct AskContextCardView: View {
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func workspaceOverview(_ overview: String) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Label {
+                Text("工作區脈絡總結")
+            } icon: {
+                Image(systemName: "sparkles")
+                    .foregroundStyle(T.Colors.accent.color)
+                    .accessibilityHidden(true)
+            }
+            .font(.system(size: fs(16), weight: .semibold))
+            .foregroundStyle(T.Colors.textPrimary.color)
+            .accessibilityAddTraits(.isHeader)
+
+            Text(overview)
+                .font(.system(size: fs(17)))
+                .foregroundStyle(T.Colors.textPrimary.color)
+                .fixedSize(horizontal: false, vertical: true)
+                .textSelection(.enabled)
+        }
+        .padding(8)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(T.Colors.glassSurfaceRecessed.color, in: RoundedRectangle(cornerRadius: 6))
+    }
+
+    private func digestTimeline(_ chunks: [WorkspaceDigestChunk]) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Button {
+                isTimelineExpanded.toggle()
+            } label: {
+                HStack(spacing: 6) {
+                    Image(systemName: isTimelineExpanded ? "chevron.down" : "chevron.right")
+                        .accessibilityHidden(true)
+                    Text("最近 3 小時時間軸（\(chunks.count)）")
+                }
+                .font(.system(size: fs(16), weight: .medium))
+                .foregroundStyle(T.Colors.textSecondary.color)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("ask-digest-timeline-toggle")
+            .accessibilityValue(isTimelineExpanded ? "已展開" : "已收合")
+
+            if isTimelineExpanded {
+                ForEach(chunks) { chunk in
+                    let start = chunk.startTimestamp.formatted(date: .omitted, time: .shortened)
+                    let end = chunk.endTimestamp.formatted(date: .omitted, time: .shortened)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("\(start)–\(end)")
+                            .font(.system(size: fs(14)).monospacedDigit())
+                            .foregroundStyle(T.Colors.textTertiary.color)
+                            .accessibilityLabel("\(start) 至 \(end)")
+                        Text(chunk.summary)
+                            .font(.system(size: fs(16)))
+                            .foregroundStyle(T.Colors.textSecondary.color)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .textSelection(.enabled)
+                    }
+                    .padding(.leading, 14)
+                }
+            }
+        }
     }
 }
 

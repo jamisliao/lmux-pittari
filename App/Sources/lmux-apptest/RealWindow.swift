@@ -170,7 +170,7 @@ func runRealWindow() async -> Int32 {
 
     NSApp.setActivationPolicy(.regular)
     guard let runtime = GhosttyRuntime(fontProfile: .korean) else { print("runtime init failed"); return 2 }
-    let c = LmuxController(runtime: runtime, paths: paths, headless: false)
+    let c = LmuxController(runtime: runtime, paths: paths, headless: false, digestModel: UnavailableDigestModel())
     c.buildMainMenu()
     c.history.helper = Bundle.main.executableURL
     // Hosted runners have a 1024x768 screen: every point the test grabs must be on it.
