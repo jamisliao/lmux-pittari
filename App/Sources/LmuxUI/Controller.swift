@@ -893,9 +893,7 @@ public final class LmuxController: NSObject, NSWindowDelegate {
         interruptChecks[pane.id] = nil
         transcriptReads[pane.id] = nil
         pane.programExitWatch?.cancel()
-        pane.claudeShellWatch?.cancel()
-        pane.claudeShellWatch = nil
-        pane.claudeShellPID = nil
+        clearClaudeShellWatch(pane)
         pane.nativeForegroundWatch?.cancel()
         invalidateProgramArgv(pane)
         panesByID[pane.id] = nil
@@ -1615,7 +1613,7 @@ public final class LmuxController: NSObject, NSWindowDelegate {
         if case .needsInput = pane.agent.state, pane.codexReport == nil, pane.programApp == nil {
             let permission = pane.agent.state == .needsInput(.permission)
             pane.agent.userTyped()
-            if permission { checkClaudeWorkingAfterInput(pane) }
+            if permission { checkClaudeWorkingAfterInput(pane, detectLocalShell: false) }
         }
         if !pane.hasPendingAsk { pane.unread = 0 }
         refreshPaneChrome()

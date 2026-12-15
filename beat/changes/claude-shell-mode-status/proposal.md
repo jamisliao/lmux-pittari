@@ -20,5 +20,5 @@
   - `App/Sources/LmuxUI/Agent.swift`
   - `App/Sources/LmuxUI/Model.swift`
   - `App/Sources/LmuxUI/Controller.swift`
-- 不影響 Codex、Antigravity 或一般 shell tab。
+- 不影響 Codex、Antigravity 或一般終端機 tab。
 - 不增加背景常駐輪詢（僅在輸入 Enter 後短暫探測，偵測後改為事件驅動 `kqueue` 監聽）。

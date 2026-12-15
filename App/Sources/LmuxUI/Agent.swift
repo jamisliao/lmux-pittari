@@ -545,7 +545,8 @@ extension LmuxController {
 
         let focused = isPaneFocused(pane)
         if e.agent == .claude, !e.isSubagent,
-           [.userPromptSubmit, .preToolUse, .stop, .stopFailure, .sessionStart, .sessionEnd, .interrupt].contains(e.kind) {
+           [.userPromptSubmit, .preToolUse, .postToolUse, .postToolUseFailure, .permissionRequest,
+            .stop, .stopFailure, .sessionStart, .sessionEnd, .interrupt].contains(e.kind) {
             clearClaudeShellWatch(pane)
         }
         var agent = pane.agent
@@ -756,13 +757,18 @@ extension LmuxController {
 
     /// Look briefly after input for work that did not send a start hook. Reads the active
     /// screen so it still works with Claude's terminal title disabled.
-    func checkClaudeWorkingAfterInput(_ pane: Pane) {
+    func checkClaudeWorkingAfterInput(_ pane: Pane, detectLocalShell: Bool = true) {
         guard let session = pane.claudeSessionID, !pane.runsCodex, let pid = pane.claudePID,
               !hasNativeWait(pane) else { return }
+        let allowLocalShell: Bool
         switch pane.agent.state {
-        case .idle, .done, .needsInput(.permission): break
+        case .idle, .done:
+            allowLocalShell = detectLocalShell && pane.agentKind == .claude
+        case .needsInput(.permission):
+            allowLocalShell = false
         default: return
         }
+        let existingShells = allowLocalShell ? ClaudeProcess.detachedShellChildren(of: pid) : []
         let check = UUID()
         let stateChanged = pane.stateChangedAt
         pane.claudeWorkCheck = check
@@ -774,14 +780,16 @@ extension LmuxController {
                       pane.stateChangedAt == stateChanged, !self.hasNativeWait(pane) else { return }
                 let foreground = pane.foregroundPID
                 guard foreground > 0, getpgid(pid) == foreground else { return }
-                if pane.agentKind == .claude, let shellPID = ClaudeProcess.detachedShellChild(of: pid) {
+                if let screen = pane.surface?.activeText(),
+                   Self.screenWorking(screen.components(separatedBy: "\n")) {
+                    self.claudeStartedWorking(pane)
+                    return
+                }
+                if allowLocalShell,
+                   let shellPID = ClaudeProcess.detachedShellChild(of: pid, excluding: existingShells) {
                     self.claudeStartedShellCommand(pane, childPID: shellPID)
                     return
                 }
-                guard let screen = pane.surface?.activeText(),
-                      Self.screenWorking(screen.components(separatedBy: "\n")) else { continue }
-                self.claudeStartedWorking(pane)
-                return
             }
         }
     }
@@ -796,14 +804,19 @@ extension LmuxController {
         clearClaudeShellWatch(pane)
         pane.claudeShellPID = pid
         let src = DispatchSource.makeProcessSource(identifier: pid, eventMask: .exit, queue: .main)
-        src.setEventHandler { [weak self, weak pane] in
-            MainActor.assumeIsolated { self?.claudeShellChildExited(pane, pid: pid) }
+        let exited: () -> Void = { [weak self, weak pane, weak src] in
+            guard let src, !src.isCancelled else { return }
+            src.cancel()
+            guard let self, let pane else { return }
+            MainActor.assumeIsolated { self.claudeShellChildExited(pane, pid: pid) }
+        }
+        src.setEventHandler(handler: exited)
+        // Registration is asynchronous: if the child exited before the kernel watch installed, finish now.
+        src.setRegistrationHandler {
+            if !ClaudeProcess.isLive(pid) { exited() }
         }
         pane.claudeShellWatch = src
         src.resume()
-        if !ClaudeProcess.alive(pid) {
-            claudeShellChildExited(pane, pid: pid)
-        }
     }
 
     private func claudeShellChildExited(_ pane: Pane?, pid: pid_t) {
@@ -945,6 +958,7 @@ extension LmuxController {
     /// missed (cmux #1027/#2576): the agent process is untouched, and the next hook event updates
     /// the pane normally again.
     public func clearStatus(_ pane: Pane) {
+        clearClaudeShellWatch(pane)
         invalidateNativeEvents(pane, at: clock_gettime_nsec_np(CLOCK_REALTIME))
         let clearedAt = Date()
         pane.hudCodexQuotaInvalidatedAt = max(pane.hudCodexQuotaInvalidatedAt, clearedAt)
@@ -1374,6 +1388,7 @@ extension LmuxController {
             let reporter = pane.programApp ?? detachedReporter
             guard app == reporter, fromReporter(pane, app: app, s.state) else { return }
             if Self.nativeProgramAgent(app) != nil {
+                if Self.nativeProgramAgent(app) == .claude { clearClaudeShellWatch(pane) }
                 invalidateNativeEvents(pane, at: s.observedAtNanos ?? clock_gettime_nsec_np(CLOCK_REALTIME))
             }
             log("program report: pane=\(pane.id.prefix(8)) \(app) clear")
@@ -1394,6 +1409,7 @@ extension LmuxController {
         if !finishedAfterExit, s.state == pane.programReport, s.app == pane.programApp, s.kind == pane.programKind, !newAsk,
            !followsCompletion, pane.programGroup == pane.foregroundPID { return }
         guard finishedAfterExit || fromReporter(pane, app: s.app, s.state) else { return }
+        if nativeAgent == .claude { clearClaudeShellWatch(pane) }
         if let nativeAgent {
             if finishedAfterExit {
                 pane.lastWords = nil
