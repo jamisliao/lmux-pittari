@@ -367,6 +367,32 @@ func runLiquidGlass() async -> Int32 {
         r.check("TitlebarCenterChip passes clicks through transparent outer margins while catching hits on the capsule",
                 marginPassesThrough && centerHitsChip,
                 "marginNil=\(marginPassesThrough) centerHit=\(centerHitsChip) pillW=\(c.root.chipState.renderedPillWidth) frameW=\(chipFrameInSuper.width)")
+
+        // Wide titlebar lets the capsule expand beyond 400pt to fit long title + branch + path.
+        let savedBranchForChip = wsTitle.focusedPane?.branch
+        let savedCwdForChip = wsTitle.focusedPane?.cwd
+        let savedWinFrame = w.frame
+        w.setFrame(NSRect(x: savedWinFrame.origin.x, y: savedWinFrame.origin.y, width: 1200, height: savedWinFrame.height), display: false)
+        wsTitle.customTitle = "jkopay-agents"
+        wsTitle.focusedPane?.branch = "beat/a2a-client-to-api-common"
+        wsTitle.focusedPane?.cwd = NSHomeDirectory() + "/work/jkopay-agents/.worktrees/a2a-client-to-api-common"
+        c.root.updateHeader()
+        c.root.layoutSubtreeIfNeeded()
+        c.root.centerChipHost.displayIfNeeded()
+        let expandedBeyond400 = await waitFor(2) {
+            c.root.layoutSubtreeIfNeeded()
+            CATransaction.flush()
+            return c.root.centerChipHost.frame.width > 400 && c.root.chipState.renderedPillWidth > 400
+        }
+        r.check("TitlebarCenterChip sizes to content beyond 400pt when titlebar space allows",
+                expandedBeyond400,
+                "frameW=\(c.root.centerChipHost.frame.width) pillW=\(c.root.chipState.renderedPillWidth)")
+        wsTitle.customTitle = savedTitleForChip
+        wsTitle.focusedPane?.branch = savedBranchForChip
+        wsTitle.focusedPane?.cwd = savedCwdForChip
+        w.setFrame(savedWinFrame, display: false)
+        c.root.updateHeader()
+        c.root.layoutSubtreeIfNeeded()
     }
     let wide = TitlebarCenterChip.computeChipLayout(availableWidth: 500, title: "lmux", branch: "main", path: "~/src/lmux")
     r.check("computeChipLayout: wide window shows title, branch, and path",

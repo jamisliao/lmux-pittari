@@ -122,6 +122,14 @@ _Avoid_: chunk digest, timeline snippet, rolling note
 由本機 Apple Intelligence 彙整同一 **workspace** 近期 **對話脈絡小塊**（可跨 `/clear` 新對話）而成的 2 句精簡總結（已完成事項＋最新停滯點），零延遲顯示於 **右側 Inspector** 的「脈絡摘要」分頁與 **待確認面板** 的 **Session 上下文補充** 最上方。
 _Avoid_: pinned headline, overview summary, AI context
 
+**標題列資訊膠囊**:
+位於視窗統一標題列中央的玻璃膠囊元件，顯示目前選取 **workspace** 的狀態燈、名稱、Git 分支與工作目錄路徑，寬度依內容在左右標題列按鈕之間的可用空間內展開。
+_Avoid_: top pill, header chip, center pill
+
+**linked worktree**:
+透過 `git worktree add` 建立的獨立工作目錄（其 `.git` 為指向主倉庫 `.git/worktrees/<name>` 的檔案，與一般主倉庫及 submodule 區隔）。
+_Avoid_: worktree folder, git checkout dir
+
 ## Relationships
 
 - 每個 **workspace** 擁有一棵分割樹，每個葉節點（分割格）上方有一個 **Pane Tab Strip**，管理一個以上的 **終端機 tab** 或 **預覽 tab**

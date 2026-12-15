@@ -783,6 +783,56 @@ func runP2(_ r: Report, _ c: LmuxController, _ w: NSWindow) async {
     h1.cwd = NSHomeDirectory(); h1.title = "~"
     r.check("the home dir is titled Home", wsH.title == "Home", wsH.title)
     h1.cwd = "/"; h1.title = "/"
+
+    // Linked git worktree: terminal tabs use the worktree directory name directly (manual rename still wins;
+    // main repos and submodules keep the existing rules).
+    let wtRoot = FileManager.default.temporaryDirectory.appendingPathComponent("lmux-wt-test-\(UUID().uuidString)")
+    defer { try? FileManager.default.removeItem(at: wtRoot) }
+    let mainRepo = wtRoot.appendingPathComponent("jkopay-agents")
+    let mainGitWorktreeMeta = mainRepo.appendingPathComponent(".git/worktrees/a2a-client-to-api-common")
+    let mainGitModuleMeta = mainRepo.appendingPathComponent(".git/modules/submod")
+    let linkedWt = mainRepo.appendingPathComponent(".worktrees/a2a-client-to-api-common")
+    let linkedSubdir = linkedWt.appendingPathComponent("src/api")
+    let submodDir = mainRepo.appendingPathComponent("vendor/submod")
+    try? FileManager.default.createDirectory(at: mainGitWorktreeMeta, withIntermediateDirectories: true)
+    try? FileManager.default.createDirectory(at: mainGitModuleMeta, withIntermediateDirectories: true)
+    try? FileManager.default.createDirectory(at: linkedSubdir, withIntermediateDirectories: true)
+    try? FileManager.default.createDirectory(at: submodDir, withIntermediateDirectories: true)
+    try? "ref: refs/heads/main\n".write(to: mainRepo.appendingPathComponent(".git/HEAD"), atomically: true, encoding: .utf8)
+    try? "ref: refs/heads/beat/a2a-client-to-api-common\n".write(to: mainGitWorktreeMeta.appendingPathComponent("HEAD"), atomically: true, encoding: .utf8)
+    try? "gitdir: \(mainGitWorktreeMeta.path)\n".write(to: linkedWt.appendingPathComponent(".git"), atomically: true, encoding: .utf8)
+    try? "ref: refs/heads/main\n".write(to: mainGitModuleMeta.appendingPathComponent("HEAD"), atomically: true, encoding: .utf8)
+    try? "gitdir: \(mainGitModuleMeta.path)\n".write(to: submodDir.appendingPathComponent(".git"), atomically: true, encoding: .utf8)
+
+    let savedH1Cwd = h1.cwd, savedH1Branch = h1.branch, savedH1Wt = h1.worktreeName, savedH1Title = h1.title, savedH1TitleState = h1.titleState
+    let savedWsCustom = wsH.customTitle
+    wsH.customTitle = nil
+    h1.title = "running claude"
+    h1.titleState = TitleState(title: "Auto session title", isManual: false)
+    c.paneDidChangeDirectory(h1, linkedSubdir.path)
+    let wtHeaders = wsH.headerTitles(running: { _ in "Claude Code" })
+    r.check("linked worktree tab uses worktree name even from a subdir and over auto session title",
+            h1.worktreeName == "a2a-client-to-api-common"
+            && h1.branch == "beat/a2a-client-to-api-common"
+            && h1.headerTitle == "a2a-client-to-api-common"
+            && wtHeaders[ObjectIdentifier(h1)] == "a2a-client-to-api-common",
+            "wt=\(h1.worktreeName ?? "nil") header=\(h1.headerTitle) map=\(wtHeaders[ObjectIdentifier(h1)] ?? "nil")")
+    c.renamePane(h1, to: "custom tab")
+    r.check("manual rename still overrides linked worktree name",
+            h1.headerTitle == "custom tab", h1.headerTitle)
+    c.renamePane(h1, to: nil)
+    r.check("clearing manual rename restores linked worktree name",
+            h1.headerTitle == "a2a-client-to-api-common", h1.headerTitle)
+    c.paneDidChangeDirectory(h1, mainRepo.path)
+    r.check("main git repo does not set worktreeName and keeps normal title rules",
+            h1.worktreeName == nil && h1.headerTitle == "running claude",
+            "wt=\(h1.worktreeName ?? "nil") header=\(h1.headerTitle)")
+    c.paneDidChangeDirectory(h1, submodDir.path)
+    r.check("git submodule is not treated as a linked worktree",
+            h1.worktreeName == nil && h1.headerTitle == "running claude",
+            "wt=\(h1.worktreeName ?? "nil") header=\(h1.headerTitle)")
+    h1.cwd = savedH1Cwd; h1.branch = savedH1Branch; h1.worktreeName = savedH1Wt
+    h1.title = savedH1Title; h1.titleState = savedH1TitleState; wsH.customTitle = savedWsCustom
     r.check("…and / is /", wsH.title == "/", wsH.title)
     h1.cwd = cwdSaved; h1.title = ".../Desktop/workspace/lmux"
     h1.title = "vim notes.md"

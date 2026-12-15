@@ -680,7 +680,11 @@ public final class LmuxController: NSObject, NSWindowDelegate {
         surface.focusDidChange(false)
         let pane = Pane(id: id, surface: surface)
         pane.cwd = validCwd
-        if let c = validCwd { pane.branch = GitBranch.read(cwd: c) }
+        if let c = validCwd {
+            let info = GitBranch.readInfo(cwd: c)
+            pane.branch = info.branch
+            pane.worktreeName = info.worktreeName
+        }
         surface.onProgramStatus = { [weak self, weak pane] status in
             guard let self, let pane else { return }
             self.programStatus(pane, status)
@@ -702,9 +706,10 @@ public final class LmuxController: NSObject, NSWindowDelegate {
             // Titles change after each command: a cheap moment to notice `git checkout` without
             // spawning `git` on every spinner/output title change while an agent is active.
             if let c = pane.cwd {
-                let b = GitBranch.read(cwd: c)
-                let branchChanged = b != pane.branch
-                if branchChanged { pane.branch = b }
+                let info = GitBranch.readInfo(cwd: c)
+                let branchChanged = info.branch != pane.branch
+                if branchChanged { pane.branch = info.branch }
+                if info.worktreeName != pane.worktreeName { pane.worktreeName = info.worktreeName }
                 if pane.workspace === self.model.selected && pane === pane.workspace?.focusedPane,
                    branchChanged || pane.agent.state == .idle {
                     self.model.gitDiffService.refresh(
@@ -1835,10 +1840,13 @@ public final class LmuxController: NSObject, NSWindowDelegate {
         if pane.surface != nil { pane.reportedWorkingDirectory = dir }
         guard pane.cwd != dir else { return }
         pane.cwd = dir
-        pane.branch = GitBranch.read(cwd: dir)
-        if pane.workspace === model.selected {
+        let info = GitBranch.readInfo(cwd: dir)
+        pane.branch = info.branch
+        pane.worktreeName = info.worktreeName
+        if let ws = pane.workspace, ws === model.selected {
+            refreshHeaders(ws)
             root.updateHeader()
-            if pane === pane.workspace?.focusedPane {
+            if pane === ws.focusedPane {
                 workspaceDigestRuntime?.setSelection(selectedDigestDirectory)
                 model.gitDiffService.refresh(
                     cwd: dir,

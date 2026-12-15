@@ -96,6 +96,8 @@ public final class Pane: Identifiable {
     /// Latest working directory reported by the terminal through OSC 7.
     @ObservationIgnored var reportedWorkingDirectory: String?
     public var branch: String?
+    /// Linked git worktree directory name when `cwd` is inside a linked worktree (`gitdir: .../worktrees/<name>`).
+    public var worktreeName: String?
 
     // Sidebar rows observe their presentation independently of the agent's internal state.
     private struct AgentPresentation: Equatable {
@@ -389,11 +391,21 @@ public final class Pane: Identifiable {
         return false
     }
 
-    /// The pane's own title (POLISH.md 4): the Claude session title, else a meaningful terminal
+    /// The pane's own title (POLISH.md 4): a manual rename, else the linked git worktree name
+    /// (for terminal panes), else the Claude session title, else a meaningful terminal
     /// title, else the cwd's folder ("Home" for ~). Empty means "nothing meaningful yet".
     public var headerTitle: String {
+        if titleState.isManual, let t = sessionTitle { return t }
+        if preview == nil, let wt = worktreeTitle { return wt }
         if let t = sessionTitle { return t }
         return shellTitle
+    }
+
+    /// Linked worktree name, cleaned; nil when the pane is not in a linked git worktree.
+    var worktreeTitle: String? {
+        guard let raw = worktreeName?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty else { return nil }
+        let t = Pane.displayTitle(raw)
+        return t.isEmpty ? nil : t
     }
 
     /// The Claude session title (auto, `/rename` or manual), cleaned; nil when there is none.
@@ -650,7 +662,8 @@ public final class Workspace: Identifiable {
         let shown = title
         func own(_ p: Pane) -> String {
             let t = p.headerTitle
-            return (!p.titleState.isManual && t == shown) ? (running(p) ?? t) : t
+            let keepsOwnTitle = p.titleState.isManual || (p.preview == nil && p.worktreeTitle != nil)
+            return (!keepsOwnTitle && t == shown) ? (running(p) ?? t) : t
         }
         let groups = Dictionary(grouping: panes.enumerated(), by: { own($0.element) })
         for (title, members) in groups {
