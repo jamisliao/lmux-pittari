@@ -308,6 +308,43 @@ enum ClaudeProcess {
         return pids.prefix(max(0, Int(n) / MemoryLayout<pid_t>.size)).filter { $0 > 0 }
     }
 
+    /// Direct shell children of `parent` running in their own process group (Claude Code's `!` shell mode
+    /// spawns `/bin/zsh -c ...` detached, while MCP servers and `caffeinate` share `parent`'s group).
+    static func detachedShellChildren(of parent: pid_t) -> Set<pid_t> {
+        guard parent > 0 else { return [] }
+        let parentGroup = getpgid(parent)
+        guard parentGroup > 0 else { return [] }
+        var pids = [pid_t](repeating: 0, count: 128)
+        let bytes = proc_listpids(UInt32(PROC_PPID_ONLY), UInt32(parent), &pids, Int32(pids.count * MemoryLayout<pid_t>.size))
+        guard bytes > 0 else { return [] }
+        let count = Int(bytes) / MemoryLayout<pid_t>.size
+        var result: Set<pid_t> = []
+        for pid in pids.prefix(count) where pid > 0 {
+            var info = proc_bsdshortinfo()
+            let size = Int32(MemoryLayout.size(ofValue: info))
+            guard proc_pidinfo(pid, PROC_PIDT_SHORTBSDINFO, 0, &info, size) == size,
+                  info.pbsi_status != SZOMB else { continue }
+            let pgid = pid_t(info.pbsi_pgid)
+            guard pgid > 0, pgid != parentGroup else { continue }
+            guard let comm = name(pid), shells.contains(comm), comm != "login" else { continue }
+            result.insert(pid)
+        }
+        return result
+    }
+
+    static func detachedShellChild(of parent: pid_t, excluding existing: Set<pid_t> = []) -> pid_t? {
+        detachedShellChildren(of: parent).first { !existing.contains($0) }
+    }
+
+    /// True while `pid` exists and is not a zombie.
+    static func isLive(_ pid: pid_t) -> Bool {
+        var info = proc_bsdshortinfo()
+        let size = Int32(MemoryLayout.size(ofValue: info))
+        return pid > 0
+            && proc_pidinfo(pid, PROC_PIDT_SHORTBSDINFO, 0, &info, size) == size
+            && info.pbsi_status != SZOMB
+    }
+
     /// Signal zero also accepts zombies. A reporter watch needs a member that can still exit.
     static func isLiveMember(_ pid: pid_t, ofGroup pgid: pid_t) -> Bool {
         var info = proc_bsdshortinfo()
@@ -613,9 +650,10 @@ extension LmuxController {
     }
 
     func hideHoverActions(_ pane: Pane) {
-        pane.view.overlay.turnBar?.setShown(false)
-        pane.view.overlay.turnBand = nil
-        pane.view.overlay.showTip(nil)
+        guard let overlay = pane.existingView?.overlay else { return }
+        overlay.turnBar?.setShown(false)
+        overlay.turnBand = nil
+        overlay.showTip(nil)
     }
 
     // MARK: - Input label (R7)
@@ -635,7 +673,7 @@ extension LmuxController {
 
     /// Workspace accent + title over the rule above Claude's input box.
     func refreshInputLabel(_ pane: Pane) {
-        let ov = pane.view.overlay
+        guard let ov = pane.existingView?.overlay else { return }
         // Only with 2+ workspaces: with one there is no wrong session to guard against.
         guard pane.runsClaude, let ws = pane.workspace, ws === model.selected, !pane.busy, model.workspaces.count >= 2 else {
             ov.inputLabel.isHidden = true
@@ -743,12 +781,13 @@ extension LmuxController {
     }
 
     func dismissCard(_ pane: Pane) {
-        if let m = pane.view.overlay.card?.keyMonitor {
+        let overlay = pane.existingView?.overlay
+        if let m = overlay?.card?.keyMonitor {
             NSEvent.removeMonitor(m)
-            pane.view.overlay.card?.keyMonitor = nil
+            overlay?.card?.keyMonitor = nil
         }
-        pane.view.overlay.card?.removeFromSuperview()
-        pane.view.overlay.card = nil
+        overlay?.card?.removeFromSuperview()
+        overlay?.card = nil
         pane.surface?.keyInterceptor = nil
     }
 
@@ -784,8 +823,8 @@ extension LmuxController {
     }
 
     func hideToast(_ pane: Pane) {
-        pane.view.overlay.toast?.removeFromSuperview()
-        pane.view.overlay.toast = nil
+        pane.existingView?.overlay.toast?.removeFromSuperview()
+        pane.existingView?.overlay.toast = nil
     }
 
     // MARK: - Copy original (R10)
@@ -876,7 +915,7 @@ extension LmuxController {
         if !pane.needsInput { checkClaudeWorkingAfterInput(pane) }
         // The prompt leaves the input box and Claude redraws below it: the label goes with
         // the old box and comes back over the new one.
-        pane.view.overlay.inputLabel.isHidden = true
+        pane.existingView?.overlay.inputLabel.isHidden = true
         scheduleOverlayRefresh(pane, delay: 0.3)
     }
 
@@ -896,7 +935,7 @@ extension LmuxController {
     }
 
     /// Whether a confirm card is up in `pane` (tests).
-    func cardShown(_ pane: Pane) -> Bool { pane.view.overlay.card != nil }
+    func cardShown(_ pane: Pane) -> Bool { pane.existingView?.overlay.card != nil }
 
     // MARK: - Undo send (R7)
 

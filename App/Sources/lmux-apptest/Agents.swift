@@ -43,6 +43,42 @@ func runAgents() async -> Int32 {
     let other = c.newWorkspace(select: false)
     let op = other.panes[0]
     _ = await sinks.waitReady(op.id)
+
+    // @feature: osc7501-agent-status.feature
+    // @scenario: 終端機回覆能力查詢
+    r.section = "osc 7501: capability query"
+    let queryResult = dir.appendingPathComponent("query-result")
+    let queryProbe = script("query-probe", #"""
+    exec /usr/bin/python3 - "\#(queryResult.path)" <<'PY'
+    import os, pathlib, select, sys, time, tty
+
+    terminal = os.open("/dev/tty", os.O_RDWR)
+    tty.setraw(terminal)
+    reply = b"\x1b]7501;?:states=idle,working,done,blocked,error:kinds=permission,question,auth"
+    results = []
+    for ending in (b"\x07", b"\x1b\\"):
+        os.write(terminal, b"\x1b]7501;?" + ending)
+        os.write(terminal, b"\x1b[c")
+        answer = b""
+        deadline = time.monotonic() + 1
+        while (remaining := deadline - time.monotonic()) > 0:
+            if select.select([terminal], [], [], remaining)[0]:
+                answer += os.read(terminal, 4096)
+        expected = reply + ending
+        results.append("ok" if answer.startswith(expected + b"\x1b[?") and
+                       answer.count(b"\x1b]7501;") == 1 else answer.hex() or "missing")
+    pathlib.Path(sys.argv[1]).write_text("\n".join(results))
+    PY
+    """#)
+    let unrelated = sinks.text(op.id)
+    let queryWorkspace = c.newWorkspace(select: false, program: queryProbe.path)
+    let queried = await waitFor(6) { fm.fileExists(atPath: queryResult.path) }
+    let replies = (try? String(contentsOf: queryResult, encoding: .utf8)) ?? "probe did not finish"
+    r.check("BEL and ST each receive one support reply before primary DA", queried && replies == "ok\nok", replies)
+    r.check("capability replies are confined to the requesting PTY", sinks.text(op.id) == unrelated)
+    c.closeWorkspace(queryWorkspace)
+    await checkNativeReporters(c, r, in: dir)
+    r.section = "osc 7501: any agent"
     let n0 = c.notifier.postedCount
     // The harness's pane runs `cat` in the foreground: what a `cat`-ed file could say.
     c.programStatus(op, report(.blocked, "question"))
@@ -589,6 +625,25 @@ func runAgents() async -> Int32 {
             bg.status == 0 && bgWS != nil && c.model.selectedID == selected0 && c.model.selected?.focusedPane?.id == focused0
             && bg.out.hasPrefix("workspace \(bgWS?.id ?? "?") pane "), bg.out + bg.err)
     r.check("…its command runs there", await sinks.wait(bgPane, contains: "echo bg"), sinks.text(bgPane))
+    if let pane = c.pane(id: bgPane), let workspace = bgWS {
+        r.check("…a background terminal starts without a pane view", pane.surface?.surface != nil && pane.existingView == nil)
+        var hook = HookEvent(paneID: pane.id, name: "SessionStart")
+        hook.sessionID = "background-view"
+        c.handleHook(hook)
+        hook = HookEvent(paneID: pane.id, name: "SessionEnd")
+        hook.sessionID = "background-view"
+        c.handleHook(hook)
+        r.check("…background hook updates do not build a pane view", pane.existingView == nil)
+        c.select(workspace)
+        r.check("…selecting the workspace builds and wires the pane view",
+                pane.existingView?.header.onDoubleClick != nil && pane.surface?.superview === pane.existingView)
+        if let selected0, let original = c.model.workspaces.first(where: { $0.id == selected0 }) { c.select(original) }
+    }
+    let neverShown = c.newWorkspace(select: false)
+    let neverShownPane = neverShown.panes[0]
+    c.closeWorkspace(neverShown)
+    r.check("…closing an unseen terminal does not build its pane view",
+            neverShownPane.existingView == nil && neverShownPane.surface?.surface == nil)
     let fg = await runProcess(cli, ["new-workspace"], env: cliEnv)
     r.check("…without it, unchanged: the new workspace is selected", fg.status == 0
             && fg.out.contains(c.model.selectedID ?? "?") && c.model.selectedID != selected0, fg.out)

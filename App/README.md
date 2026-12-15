@@ -28,6 +28,7 @@ App/scripts/apptest.sh --quick   # main pass only (incl. preview checks); script
 App/scripts/apptest.sh --preview # Markdown/HTML/plain-text preview suite alone (preview-check, WKWebView checks, preview UI)
 App/scripts/apptest.sh --liquid-glass # Liquid Glass chrome, telemetry, workbench, and layout-restore checks
 App/scripts/apptest.sh --statusline   # Claude bridge, Agent HUD quota and mounted window checks
+App/scripts/apptest.sh --agy-native   # Antigravity OSC 7501 approval with the installed agy and a local Gemini mock
 App/scripts/apptest.sh --screenshots DIR   # + DIR/p1-*.png, DIR/p2-*.png, dark and light (offscreen render)
 App/scripts/apptest.sh --real-window [DIR] # CI ONLY (refuses unless GITHUB_ACTIONS=true): VISIBLE window driven by real
                                  #   CGEvents: window drag, traffic lights, titlebar buttons, divider/sidebar/window
@@ -89,15 +90,21 @@ App/scripts/readme.sh hero       # site hero video (2000 px, H.264 CRF 21 / VP9 
 - **Focus (R6)**: any click on a pane (terminal or header) focuses it; after any click the keyboard is
   always on a visible pane of the selected workspace (never the sidebar, never a hidden pane).
 - **Agent state (R13-R15)**: each pane gets `LMUX_PANE_ID`, `LMUX_SOCKET` (hooks) and `LMUX_CONTROL_SOCKET`
-  (CLI). Hook events drive `PaneAgent` per pane -> row status pills (`⚡ 執行中` with neutral spinner,
+  (CLI). Hook events and OSC 7501 reports drive `PaneAgent` per pane -> row status pills (`⚡ 執行中` with neutral spinner,
   `🔔 需要確認`, `✓ 完成`, `✕ 失敗`) + blue `activePaneRing` (focused pane) vs amber `needsInputRing`
   (unfocused needs-input pane), unread badges, and bell count. A pane is bound to its first live
   top-level session: lmux-hook reports the claude that ran it (pid, process group, its ancestors' groups), and a
   `claude -p` started inside it (Claude's Bash tool) is in another group with the pane's claude among its ancestors,
   so its events never change the pane's session, state or title. `/clear`, `/resume` and a new claude after quitting
-  rebind it (SessionStart from the pane's foreground claude). System notifications are posted
-  only from the state machine's `notify` decision (never for the focused pane). Typing into a pane clears its
-  needs-input. Claude sends no hook when Esc / ⌃C interrupts a turn, so the key arms one look at ~0.3 s (and, if
+  rebind it (SessionStart from the pane's foreground claude). Ghostty replies to OSC 7501
+  capability queries on the requesting PTY. `SurfaceView.ProgramStatus` carries the sampled
+  foreground process group so lmux can confirm which Claude Code or Antigravity process reported
+  the status. A group of zero marks output whose ownership is uncertain. Hooks still supply
+  session data, activity details, and special states such as usage limits and background work.
+  System notifications are posted
+  only from the state machine's `notify` decision (never for the focused pane). Typing can clear a hook-based
+  needs-input state. A wait reported through native OSC remains until the agent reports or its matching hook
+  confirms a state change. Claude sends no hook when Esc / ⌃C interrupts a turn, so the key arms one look at ~0.3 s (and, if
   needed, ~1.2 s) at the transcript's newly appended tail: the `[Request interrupted by user…]` marker, or Claude's
   terminal title back to `✳` (Esc before any reply writes no marker) -> `PaneAgent.userInterrupted()`, idle with no
   alert, notification or unread. A hook arriving first cancels the look; an Esc that stopped nothing leaves the pane
@@ -214,12 +221,14 @@ App/scripts/readme.sh hero       # site hero video (2000 px, H.264 CRF 21 / VP9 
   Claude transcripts (only read, never archived); Copy original uses Stop's `last_assistant_message` or the rollout.
   ×, ✎ and ⌘Z undo are refused for Codex panes. If `codex` starts and no hook arrives within 8 s, one note in that
   pane (trust the hooks, or check that hooks are on in Codex), once per launch.
-- **Antigravity (`agy` CLI)**: hooks only, never a wrapper. `lmux-hook agy <Event>` tags events with `agy` and
-  writes into the top-level `"lmux"` group of `~/.gemini/config/hooks.json` (overridable via `LMUX_AGY_HOOKS_PATH`),
-  leaving foreign groups untouched. Outside lmux, the shell fallback emits `{"decision":"allow"}` for
-  `PreToolUse` and `Stop`, and `{}` for the other events.
-  Multi-invocation turns (`PreInvocation` / `PostInvocation`), `ask_question` / `ask_permission`, and `Stop`
-  (`terminationReason` -> done/failed/interrupt) drive `PaneAgent`. Cancellation leaves the session bound for
+- **Antigravity (`agy` CLI)**: native OSC 7501 plus hooks, never a wrapper. Valid OSC 7501 reports from the
+  foreground `agy` process update regular states (`working`, `blocked`, `done`, `error`, `idle`) directly.
+  `lmux-hook agy <Event>` tags events with `agy` and writes into the top-level `"lmux"` group of
+  `~/.gemini/config/hooks.json` (overridable via `LMUX_AGY_HOOKS_PATH`), leaving foreign groups untouched.
+  Outside lmux, the shell fallback emits `{"decision":"allow"}` for `PreToolUse` and `Stop`, and `{}` for the
+  other events. Hooks act as the fallback when OSC 7501 is unavailable and supply session binding, activity
+  details, and lifecycle events (`PreInvocation` / `PostInvocation`, `ask_question` / `ask_permission`, and
+  `Stop` with `terminationReason` -> done/failed/interrupt) to `PaneAgent`. Cancellation leaves the session bound for
   resuming and returns the footer to idle. Restore types `agy <safe flags> --resume <id>`
   via `AgyCommand` (stripping one-shot/secret flags). Claude-only features (Rewind, Undo Send, `TranscriptIndex`)
   are guarded off for `.agy` panes; `AgyHooksSetup` and `SettingsModel` (`agyFound`, `agyHooksInstalled`) manage
@@ -271,8 +280,9 @@ App/scripts/readme.sh hero       # site hero video (2000 px, H.264 CRF 21 / VP9 
 - Headless only: `LMUX_WINDOW_SIZE=1728x1080` (window size in points, default 1280x800) and
   `LMUX_HEADLESS_BACKGROUND=1` (the window counts as not key, like lmux behind another app: no pane is
   focused, so no cursor blinks and idle panes release their GPU memory), for memory budgets.
-- GPU memory: an unfocused pane that hasn't drawn for 3 s releases its render resources and Metal command
-  queue (`scripts/ghostty.patch`); once every pane is idle, Metal frees its per-process driver memory
+- GPU memory: background workspaces and restored terminals start their PTYs immediately and defer Metal
+  rendering until first shown. An unfocused pane that hasn't drawn for 3 s releases its render resources
+  and Metal command queue (`scripts/ghostty.patch`); once every pane is idle, Metal frees its per-process driver memory
   (~115 MB on Apple silicon). A pane only has focus while the window is key (as in Ghostty), so in the
   background everything goes idle; the focused pane keeps its resources, the others rebuild in ~3 ms.
   `bundle.sh` checks the shipped TTF fonts register with CoreText (`App/scripts/check-fonts.swift`).

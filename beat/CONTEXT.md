@@ -16,6 +16,27 @@ _Avoid_: window tab, pane session
 位於中央分割格內、由 `libghostty` 驅動的終端機分頁。
 _Avoid_: terminal pane, shell session
 
+**OSC 7501 能力查詢**:
+程式詢問 **終端機 tab** 是否支援 OSC 7501。
+
+**OSC 7501 狀態回報**:
+程式透過 OSC 7501 回報自身狀態，由 lmux 更新 **終端機 tab**。
+
+**進行中**:
+**終端機 tab** 的 agent 正在工作。
+
+**完成**:
+agent 已結束回合，結果待使用者查看。
+
+**閒置**:
+agent 沒有進行中的回合，也沒有待查看的結果。
+
+**背景子 agent**:
+Claude 以背景模式派出、主回合結束後仍在工作的子 agent。
+
+**待確認指令**:
+定義見 [GLOSSARY.md](../GLOSSARY.md)。這是 Claude Code 回覆中交給使用者執行的指令。
+
 **預覽 tab**:
 位於中央分割格內、以 `WKWebView` 渲染 **可預覽檔案** 的獨立分頁。
 _Avoid_: preview window, inline preview

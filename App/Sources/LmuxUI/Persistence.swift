@@ -335,7 +335,7 @@ extension LmuxController {
         let input = Self.resumeCommand(p.claudeSession, saved: p.resumeCommand, agent: agent)
         let session = input == nil ? nil : p.claudeSession
         let env = (session == nil ? nil : p.resumeEnvironment)?.filter { HookClient.replayable($0.key) } ?? [:]
-        let restored = makePane(id: id, cwd: p.cwd, initialInput: input, extraEnvironment: env)
+        let restored = makePane(id: id, cwd: p.cwd, initialInput: input, extraEnvironment: env, startHidden: true)
         if input == nil { restoreScrollback(savedID: p.id, into: restored) }
         restored.title = p.title ?? ""
         restored.claudeSessionID = session

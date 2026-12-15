@@ -125,15 +125,12 @@ public struct PaneAgent: Sendable, Equatable {
     }
 
     @discardableResult
-    public mutating func handle(_ e: HookEvent, focused: Bool) -> AgentTransition {
+    public mutating func handle(_ e: HookEvent, focused: Bool, preserveBackgroundOnRateLimit: Bool = false) -> AgentTransition {
         recordToolEvent(e)
         let from = state
         var alert: AgentAlert?
         let agent = e.agentID ?? ""
-        // Anything the main agent does again means it isn't waiting for the limit any more.
-        if usageLimitResets != nil, !e.isSubagent, ![.notification, .stopFailure, .unknown].contains(e.kind) {
-            clearUsageLimit()
-        }
+        resumeFromUsageLimit(on: e)
 
         func needInput(_ r: NeedsInputReason, _ msg: String?) {
             if case .needsInput = state { return }  // already blocked: dedupe
@@ -258,8 +255,11 @@ public struct PaneAgent: Sendable, Equatable {
         case .stop:
             guard !e.isSubagent else { break }
             if let ids = e.backgroundSubagentIDs, !ids.isEmpty {
-                // Paused, not finished: the background subagents wake it again. Claude Code's list wins.
-                activeSubagents = Set(ids.prefix(Self.subagentCap))
+                // The Stop lists children running when it was sent. A child's newer Stop
+                // may already have arrived by the time we receive that list.
+                activeSubagents = Set(ids.prefix(Self.subagentCap).filter {
+                    !subagentActivity.stopped($0, after: e)
+                })
                 awaitingBackgroundSubagents = true
                 if case .needsInput = state { break }  // a background subagent's dialog is still up
                 blockingAgent = nil
@@ -282,10 +282,13 @@ public struct PaneAgent: Sendable, Equatable {
             }
         case .stopFailure:
             guard !e.isSubagent else { break }
-            activeSubagents.removeAll()
-            awaitingBackgroundSubagents = false
+            let resets = Self.usageLimitResetTime(error: e.errorType, message: e.lastAssistantMessage)
+            if resets == nil || !preserveBackgroundOnRateLimit {
+                activeSubagents.removeAll()
+                awaitingBackgroundSubagents = false
+            }
             blockingAgent = nil
-            if let resets = Self.usageLimitResetTime(error: e.errorType, message: e.lastAssistantMessage) {
+            if let resets {
                 usageLimitResets = resets
                 usageLimitZone = Self.usageLimitZoneName(message: e.lastAssistantMessage)
                 state = .running
@@ -349,6 +352,7 @@ public struct PaneAgent: Sendable, Equatable {
             toolStream.finalizeRunning(as: .succeeded)
             blockingAgent = nil
             activeSubagents.removeAll()
+            awaitingBackgroundSubagents = false
             subagentActivity.finishRunning()
             if state != .done {
                 state = .done
@@ -398,6 +402,18 @@ public struct PaneAgent: Sendable, Equatable {
         return true
     }
 
+    /// A Claude Code local shell command (`! <cmd>`) finished: move to done with an alert.
+    @discardableResult
+    public mutating func claudeShellCommandFinished(focused: Bool) -> AgentTransition? {
+        guard state == .running else { return nil }
+        let from = state
+        stateBeforeCompaction = nil
+        blockingAgent = nil
+        state = .done
+        let alert = AgentAlert.done(lastMessage: nil)
+        return AgentTransition(from: from, to: state, alert: alert, notify: focused ? nil : alert)
+    }
+
     /// Claude Code's turn was stopped with Esc / Ctrl+C: it sends no hook then, the app sees the
     /// interrupt marker in the transcript instead. Same as Codex's Interrupt: idle, no alert.
     @discardableResult
@@ -422,14 +438,22 @@ public struct PaneAgent: Sendable, Equatable {
     /// said it won't: the user's turn, as with `quota_auto_resume_stale`. A no-op unless waiting.
     /// `knownReset` false: the reset time couldn't be read, so the alert claims no reset.
     @discardableResult
-    public mutating func usageLimitPassed(focused: Bool, knownReset: Bool = true) -> AgentTransition {
+    public mutating func usageLimitPassed(focused: Bool, knownReset: Bool = true, reportCompletion: Bool = true) -> AgentTransition {
         let from = state
         guard usageLimitResets != nil else { return AgentTransition(from: from, to: state, alert: nil, notify: nil) }
         clearUsageLimit()
+        guard reportCompletion else { return AgentTransition(from: from, to: state, alert: nil, notify: nil) }
         blockingAgent = nil
         state = .done
         let alert = AgentAlert.done(lastMessage: knownReset ? "Usage limit reset" : "Usage limit wait ended")
         return AgentTransition(from: from, to: state, alert: alert, notify: focused ? nil : alert)
+    }
+
+    /// Main-agent activity can release the limit even when OSC supplies ordinary state.
+    public mutating func resumeFromUsageLimit(on event: HookEvent) {
+        if usageLimitResets != nil, !event.isSubagent, ![.notification, .stopFailure, .unknown].contains(event.kind) {
+            clearUsageLimit()
+        }
     }
 
     private mutating func clearUsageLimit() {

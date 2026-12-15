@@ -260,6 +260,17 @@ extension LmuxController {
         refreshTurns(pane)
     }
 
+    // A provisional OSC completion can still be followed by a Stop with background work.
+    // Check eligibility again after the asynchronous reply read.
+    private func canPublishHandoffs(_ pane: Pane, sessionID: String, turnUUID: String) -> Bool {
+        guard pane.agent.state == .done, !pane.failed else { return false }
+        let tracker = commandHandoffTrackers[pane.id]
+        if pane.commandHandoffs.completedTurnUUID == turnUUID { return true }
+        if tracker?.awaitingTurnReply == true, tracker?.lastStopSessionID == sessionID { return true }
+        return pane.commandHandoffs.turnGeneration == 0
+            && (pane.restoredDoneSession == sessionID || tracker?.resumedSessionID == sessionID)
+    }
+
     func refreshCommandHandoffs(_ pane: Pane, path: String) {
         guard pane.agentKind == .claude,
               pane.runsClaude,
@@ -310,12 +321,7 @@ extension LmuxController {
             return
         }
 
-        let hasStopEvidence = (tracker?.awaitingTurnReply == true && tracker?.lastStopSessionID == sessionID)
-            || pane.commandHandoffs.completedTurnUUID == lastTurn.uuid
-            || (pane.agent.state == .done && pane.commandHandoffs.turnGeneration == 0)
-        guard hasStopEvidence else {
-            return
-        }
+        guard canPublishHandoffs(pane, sessionID: sessionID, turnUUID: lastTurn.uuid) else { return }
 
         if let expected = tracker?.expectedStopReply,
            tracker?.awaitingTurnReply == true,
@@ -335,17 +341,6 @@ extension LmuxController {
         }
 
         // Reply version changed or first completion for this turn: clear stale items before async read.
-        if let expected = tracker?.expectedStopReply,
-           tracker?.awaitingTurnReply == true,
-           let head = lastTurn.replyHead?.trimmingCharacters(in: .whitespacesAndNewlines),
-           !head.isEmpty {
-            let expectedPrefix = String(expected.prefix(min(expected.count, 80)))
-            if !head.hasPrefix(expectedPrefix) && !head.contains(expectedPrefix) {
-                scheduleCommandHandoffReload(pane, path: path)
-                return
-            }
-        }
-
         if pane.commandHandoffs.completedTurnUUID == lastTurn.uuid,
            pane.commandHandoffs.replyVersion != replyVersion {
             setCommandHandoffItems([], on: pane)
@@ -396,6 +391,7 @@ extension LmuxController {
                   pane.transcriptPath == capturedSource.transcriptPath,
                   pane.commandHandoffs.generation == capturedSource.generation,
                   pane.commandHandoffs.turnGeneration == capturedTurnGen,
+                  self.canPublishHandoffs(pane, sessionID: sessionID, turnUUID: capturedTurnUUID),
                   let currentLast = pane.hover.turns.last,
                   currentLast.uuid == capturedTurnUUID,
                   !currentLast.interrupted,

@@ -1,4 +1,5 @@
 import AppKit
+import GhosttyKit
 import IOSurface
 import LmuxHooks
 import LmuxSessions
@@ -1292,8 +1293,21 @@ func bigTranscriptChecks(_ r: Report, _ c: LmuxController, fx: URL, created: ino
     let prog = ScreenFixture.script(screen, input: "next", dir: fx, name: "big")
     let ws = c.newWorkspace(program: prog); created.append(ws)
     let p = ws.panes[0]
-    _ = await waitFor(5) { rows(p).contains { $0.contains("accept edits") } }
+    guard await waitFor(5, { rows(p).contains { $0.contains("accept edits") } }),
+          let surface = p.surface, let renderer = surface.surface else {
+        r.check("the transcript fixture is visible before sampling memory", false)
+        return
+    }
+    // Start the interval after the terminal's initial draw has settled. Ghostty's
+    // active swap chain and command queue can already exceed the transcript budget
+    // on a Retina display, before we have asked lmux to read even one byte.
+    let startupFootprint = footprint()
+    surface.focusDidChange(false)
+    let released = await waitFor(8) { ghostty_surface_gpu_resource_state(renderer) == 0 }
     let base = footprint()
+    r.check("the transcript fixture releases its startup GPU resources before sampling", released,
+            "footprint after first draw: \(startupFootprint >> 20) MiB, before parsing: \(base >> 20) MiB")
+    guard released else { return }
     let sampler = PeakSampler()
     hookEvent(c, p, "SessionStart", session: "big-1", transcript: url.path, ["source": "resume"])
     let first = await c.loadTurns(p)
@@ -1424,6 +1438,14 @@ func rewindChecks(_ r: Report, _ c: LmuxController, _ w: NSWindow, fx: URL) asyn
     r.check("…and as 2.1.322 draws it: “↑ 3 more”, “↓ 1 more”; the entry is message 5 of the list",
             RewindMenu.read(listRows322) == .list(selected: "sixth one", row: 12, above: 3, below: 1)
                 && RewindMenu.selectedIndex(listRows322) == 5, "\(RewindMenu.read(listRows322)) \(String(describing: RewindMenu.selectedIndex(listRows322)))")
+    var narrowListRows = listRows322
+    narrowListRows[3] = "   Restore the code and/or conversation to the point"
+    narrowListRows.insert("   before…", at: 4)
+    r.check("the wrapped rewind instruction does not count as a menu entry",
+            RewindMenu.read(narrowListRows) == .list(selected: "sixth one", row: 13, above: 3, below: 1)
+                && RewindMenu.selectedIndex(narrowListRows) == 5, "\(RewindMenu.read(narrowListRows))")
+    r.check("the selected rewind entry ignores earlier transcript instructions",
+            RewindMenu.selectedIndex(["Scroll back to the point before this output"] + narrowListRows) == 5)
     let confirmRows = [String(repeating: "▔", count: 40), "   Rewind", "",
                        "   Confirm you want to restore to the point before you sent this message:", "",
                        "   │ please WRITEFILE /private/tmp/x", "   │ y/note.txt", "   │ (4s ago)", "",

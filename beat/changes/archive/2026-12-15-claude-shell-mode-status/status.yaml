@@ -1,0 +1,10 @@
+name: claude-shell-mode-status
+created: 2026-12-15
+phase: archive
+preset: full
+pipeline:
+  proposal: { status: done }
+  gherkin: { status: done }
+  design: { status: done }
+  tasks: { status: done }
+verification: { status: passed, critical: 0, warning: 0, date: 2026-12-15, sha: 2378523, mode: incremental, round: 2 }

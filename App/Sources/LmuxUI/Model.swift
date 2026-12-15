@@ -86,7 +86,17 @@ public final class Pane: Identifiable {
     }
     /// 終端機前景程式的 process group；預覽 tab 沒有程式，是 0（跟沒有前景程式的終端機一樣）。
     public var foregroundPID: pid_t { surface?.foregroundPID ?? 0 }
-    @ObservationIgnored public private(set) lazy var view = PaneView(pane: self)
+    @ObservationIgnored private(set) var existingView: PaneView?
+    @ObservationIgnored var onRename: (() -> Void)?
+    @ObservationIgnored var displayHeaderTitle: String?
+    public var view: PaneView {
+        if let existingView { return existingView }
+        let view = PaneView(pane: self)
+        view.header.onDoubleClick = onRename
+        view.setHeaderTitle(displayHeaderTitle ?? headerTitle)
+        existingView = view
+        return view
+    }
     @ObservationIgnored public weak var workspace: Workspace?
 
     /// Terminal title (OSC 0/2).
@@ -253,12 +263,21 @@ public final class Pane: Identifiable {
     @ObservationIgnored var programGroup: pid_t = 0
     /// The user typed while it waited for them: its next `blocked` is a new ask, not a repeat.
     @ObservationIgnored var programAnswered = false
+    @ObservationIgnored var nativeProgramTurn = NativeProgramTurn()
+    @ObservationIgnored var nativeInvalidatedAtNanos: UInt64?
+    @ObservationIgnored var nativeReporterShell: NativeReporterShell?
+    @ObservationIgnored var nativeHookGroup: pid_t?
     /// Fires when the reporter's process exits (kqueue, no polling): a reporter that dies without
     /// `clear` doesn't leave the row running until the next title change.
     @ObservationIgnored var programExitWatch: DispatchSourceProcess?
+    /// Samples the PTY foreground group while a native reporter is attached or has final output queued.
+    @ObservationIgnored var nativeForegroundWatch: DispatchSourceTimer?
     /// The reporter that exited (forgotten): its last words, still on their way through the pty,
-    /// count once until the next title change.
+    /// count once while the shell is foreground and before another job takes over.
     @ObservationIgnored var lastWords: (app: String, group: pid_t)?
+    @ObservationIgnored var departedNativeGroup: pid_t?
+    /// A confirmed result can outlive the reporter binding until a new turn starts.
+    @ObservationIgnored var nativeResultAgent: AgentKind?
     /// The foreground job's argv, looked up once per job (`fromReporter`): a file full of reports
     /// costs one process lookup, and one "ignored" log line (the job it was logged for).
     @ObservationIgnored var programArgv: (group: pid_t, argv: [String])?
@@ -317,6 +336,9 @@ public final class Pane: Identifiable {
     /// since the last look (`updateAttention`).
     @ObservationIgnored var lastActivityAt = Date()
     @ObservationIgnored var claudeWorkCheck: UUID?
+    /// Active detached shell child spawned by Claude Code's `!` local shell mode, and its kqueue exit watcher.
+    @ObservationIgnored var claudeShellPID: pid_t?
+    @ObservationIgnored var claudeShellWatch: DispatchSourceProcess?
     /// That last look at the screen: its `activeTextHash` and when.
     @ObservationIgnored var screenHash: Int?
     @ObservationIgnored var screenSampledAt = Date.distantPast
@@ -848,6 +870,49 @@ public final class Workspace: Identifiable {
     }
 }
 
+/// Correlates one native OSC turn with its hook details and notification entries.
+struct NativeProgramTurn {
+    private static let permissionHistoryLimit = 64
+    let id = UUID()
+    var startedAt: Date?
+    var previousTurnEndedAt: Date?
+    var observedStart = false
+    var expectsStop = false
+    var permissionID: String?
+    var permissionMessage: String?
+    var permissionNotification: UUID?
+    var previousPermissionIDs: [String] = []
+    var lastWaitEndedAt: Date?
+    var completionNotification: UUID?
+    var reportedCompletion: SurfaceView.ProgramStatus?
+    var failureNotification: UUID?
+    var pendingCompletion: SurfaceView.ProgramStatus?
+    var completionGraceExpired = false
+    var completionNotificationDeferred = false
+    var antigravityBackground = false
+    var stop: HookEvent?
+    var stopObservedAt: Date?
+    var handoffRegistered = false
+
+    mutating func endWait(at time: Date) {
+        if let permissionID {
+            previousPermissionIDs.append(permissionID)
+            if previousPermissionIDs.count > Self.permissionHistoryLimit { previousPermissionIDs.removeFirst() }
+        }
+        permissionID = nil
+        permissionMessage = nil
+        permissionNotification = nil
+        lastWaitEndedAt = time
+    }
+}
+
+struct NativeReporterShell: Equatable {
+    let pid: pid_t
+    let group: pid_t
+    let startedSeconds: UInt64
+    let startedMicroseconds: UInt64
+}
+
 /// One entry of the bell's list: an agent alert (needs input, done, failed) or a CLI notify.
 public struct NotificationEntry: Identifiable, Equatable {
     public let id: UUID
@@ -855,7 +920,7 @@ public struct NotificationEntry: Identifiable, Equatable {
     public let workspaceID: String?
     /// The workspace's title when it was posted (the row shows the current one while it exists).
     public let title: String
-    public let message: String
+    public internal(set) var message: String
     public let kind: String
     public let date: Date
     public var read: Bool
@@ -984,6 +1049,12 @@ public final class AppModel {
     func recordNotification(_ e: NotificationEntry) {
         notifications.insert(e, at: 0)
         if notifications.count > Self.notificationCap { notifications.removeLast(notifications.count - Self.notificationCap) }
+    }
+
+    func updateNotification(_ id: UUID?, message: String) -> Bool {
+        guard let id, let index = notifications.firstIndex(where: { $0.id == id }) else { return false }
+        notifications[index].message = message
+        return true
     }
 
     /// The pane was seen (its unread count went to 0): its entries are read.

@@ -114,6 +114,13 @@ struct SubagentActivities: Sendable, Equatable {
         unpairedStops[id] != nil || entries[id]?.activity.isRunning == false
     }
 
+    func stopped(_ id: String, after parentStop: HookEvent) -> Bool {
+        guard parentStop.sessionID == sessionID, parentStop.agent == provider,
+              let snapshot = parentStop.sentAtNanos, let entry = entries[id] ?? unpairedStops[id],
+              entry.hasExactFinish, let finishedAt = entry.completionTime else { return false }
+        return finishedAt > snapshot
+    }
+
     func hasTracked(_ id: String) -> Bool {
         entries[id] != nil || unpairedStops[id] != nil
     }

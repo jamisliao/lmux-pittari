@@ -15,6 +15,7 @@
 #   App/scripts/apptest.sh --sidebar-tabs   only the sidebar tab tree suite (--sidebar-tabs, --sidebar-tabs-restore)
 #   App/scripts/apptest.sh --agents         only the OSC 7501 agent status, wait and list suite
 #   App/scripts/apptest.sh --agy            only the Antigravity hooks and restore suite
+#   App/scripts/apptest.sh --agy-native     real Antigravity CLI with a local Gemini mock
 #   App/scripts/apptest.sh --codex          only the Codex hooks and restore suite
 #   App/scripts/apptest.sh --esc-idle       Esc / Ctrl+C interruption and subsequent idle cost
 #   App/scripts/apptest.sh --session-hooks  only the Claude session settings startup tests
@@ -33,6 +34,9 @@ if [ "${1:-}" = "--real-window" ] && [ "${GITHUB_ACTIONS:-}" != "true" ]; then
   exit 2
 fi
 APP_DIR="$(cd "$(dirname "$0")/.." && pwd)"
+if [ "${1:-}" = "--agy-native" ]; then
+  AGY_BIN="$(command -v agy)" || { echo "FAIL  [agy-native] agy is required"; exit 1; }
+fi
 export DEVELOPER_DIR="${DEVELOPER_DIR:-$(xcode-select -p)}"
 source "$APP_DIR/scripts/swift-sdk.sh"
 cd "$APP_DIR"
@@ -47,7 +51,32 @@ T="$(mktemp -d /tmp/lmux-apptest.XXXXXX)"
 # a failed cleanup, and the status the script really exits with. (Not under set +e, where a
 # non-zero wait is expected.)
 trap 'rc=$? ln=$LINENO cmd=$BASH_COMMAND; [[ $- == *e* ]] && echo "FAIL  [harness] apptest.sh line $ln: \"$cmd\" exited $rc"' ERR
-trap 'st=$?; rm -rf "$T" || echo "FAIL  [harness] cleanup: rm -rf $T exited $?"; [ "$st" = 0 ] || echo "INFO  [harness] apptest.sh exits $st"' EXIT
+cleanup_apptest() {
+  local st=$? pid
+  # Closing the PTY sends SIGHUP. The CLI can still be saving its profile.
+  if [ -s "$T/agy.pid" ]; then
+    pid="$(cat "$T/agy.pid")"
+    if [[ "$pid" =~ ^[1-9][0-9]*$ ]]; then
+      for _ in {1..100}; do
+        kill -0 "$pid" 2>/dev/null || break
+        sleep 0.1
+      done
+      if kill -0 "$pid" 2>/dev/null; then
+        echo "FAIL  [harness] agy $pid did not exit, preserved $T"
+        [ "$st" != 0 ] || st=1
+        exit "$st"
+      fi
+      echo "PASS  [harness] agy exited before profile cleanup"
+    fi
+  fi
+  rm -rf "$T" || {
+    echo "FAIL  [harness] cleanup: rm -rf $T exited $?"
+    [ "$st" != 0 ] || st=1
+  }
+  [ "$st" = 0 ] || echo "INFO  [harness] apptest.sh exits $st"
+  exit "$st"
+}
+trap cleanup_apptest EXIT
 mkdir -p "$T/bin" "$T/sink" "$T/state" "$T/tmp" "$T/home"
 # Child processes use a private home. Watch its default zsh history path for
 # fallbacks so concurrent interactive shells cannot contaminate this assertion.
@@ -241,6 +270,49 @@ run_agents_suite() {
 }
 if [ "${1:-}" = "--agents" ]; then
   run_agents_suite
+  leftovers || status=1
+  history_unchanged || status=1
+  windows_unseen || status=1
+  exit $status
+fi
+if [ "${1:-}" = "--agy-native" ]; then
+  mkdir -m 700 -p "$HOME/.gemini/antigravity-cli" "$T/agy-work"
+  AGY_WORK="$(cd "$T/agy-work" && pwd -P)"
+  python3 - "$HOME/.gemini/antigravity-cli/settings.json" <<'PY'
+import json, sys
+with open(sys.argv[1], "w") as settings:
+    json.dump({"modelProvider": "gemini",
+               "model": "gemini-3.1-pro-preview", "toolPermission": "request-review",
+               "permissions": {"ask": ["command(*)"]}}, settings)
+PY
+  (
+    python3 "$APP_DIR/scripts/agy-api-mock.py" "$T/agy-port" > "$T/agy-mock.log" 2>&1 &
+    agy_mock_pid=$!
+    trap 'kill "$agy_mock_pid" 2>/dev/null || true; wait "$agy_mock_pid" 2>/dev/null || true' EXIT
+    for _ in {1..50}; do [ -s "$T/agy-port" ] && break; sleep 0.1; done
+    [ -s "$T/agy-port" ] || exit 1
+    # Set the disposable profile in the launcher so shell startup files cannot replace it.
+    python3 - "$T/agy-launch" "$HOME" "$AGY_WORK" "$AGY_BIN" "$T/agy-port" <<'PY'
+import shlex, sys
+from pathlib import Path
+launch, home, cwd, agy, port_file = sys.argv[1:]
+url = "http://127.0.0.1:" + Path(port_file).read_text()
+args = ["/usr/bin/env", "-i", "HOME=" + home, "CFFIXED_USER_HOME=" + home,
+        "PATH=/usr/bin:/bin", "TMPDIR=" + str(Path(home).parent / "tmp"),
+        "TERM=xterm-256color", "GEMINI_API_KEY=lmux-agy-test",
+        "GOOGLE_GEMINI_BASE_URL=" + url, agy,
+        "--settings", home + "/.gemini/antigravity-cli/settings.json", "--mode", "accept-edits"]
+pid_file = shlex.quote(str(Path(launch).with_name("agy.pid")))
+Path(launch).write_text("#!/bin/sh\nset -e\ncd " + shlex.quote(cwd)
+                        + '\necho "$$" > ' + pid_file + "\nexec " + shlex.join(args) + "\n")
+Path(launch).chmod(0o700)
+PY
+    export LMUX_AGY_E2E_BIN="$T/agy-launch" LMUX_AGY_E2E_CWD="$AGY_WORK" LMUX_IGNORE_GHOSTTY_CONFIG=1
+    if ! "$BIN/lmux-apptest" --agy-native 2>/dev/null | filter; then
+      cat "$T/agy-mock.log"
+      exit 1
+    fi
+  ) || phase_failed $?
   leftovers || status=1
   history_unchanged || status=1
   windows_unseen || status=1

@@ -43,6 +43,7 @@
 // LMUX_PANE_COMMAND (sink script), LMUX_SINK_DIR, LMUX_BIN_DIR.
 
 import AppKit
+import ApplicationServices
 import GhosttyKit
 import LmuxHooks
 import LmuxTerminal
@@ -73,6 +74,14 @@ final class Delegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         Task { @MainActor in
             let args = CommandLine.arguments
+            let accessibilityModes: Set<String> = ["--statusline", "--liquid-glass-workbench", "--agy", "--session-command-dock"]
+            if !accessibilityModes.isDisjoint(with: args) {
+                // On macOS 27 SwiftUI can leave the offscreen hosting view's accessibility
+                // children empty until AppKit serves an accessibility query. Read our own
+                // app's windows so these checks can use real accessibility nodes headlessly.
+                var windows: CFTypeRef?
+                AXUIElementCopyAttributeValue(AXUIElementCreateApplication(getpid()), kAXWindowsAttribute as CFString, &windows)
+            }
             let code: Int32
             if args.contains("--real-window") {
                 code = await runRealWindow()
@@ -110,6 +119,8 @@ final class Delegate: NSObject, NSApplicationDelegate {
                 code = await runCodex()
             } else if args.contains("--agy-restore") {
                 code = await runAgyRestore()
+            } else if args.contains("--agy-native") {
+                code = await runNativeAntigravity()
             } else if args.contains("--agy") {
                 code = await runAgy()
             } else if args.contains("--e2e-bench") {
@@ -118,6 +129,8 @@ final class Delegate: NSObject, NSApplicationDelegate {
                 code = await runE2EHover()
             } else if args.contains("--e2e-running") {
                 code = await runE2ERunning()
+            } else if args.contains("--e2e-working-indicator") || args.contains("--e2e-native-working-indicator") {
+                code = await runE2ERunning(workingIndicator: args.contains("--e2e-native-working-indicator"))
             } else if args.contains("--command-dock-transport") {
                 code = await runCommandDockTransportE2E()
             } else if args.contains("--command-dock") {

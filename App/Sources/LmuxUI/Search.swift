@@ -114,8 +114,7 @@ extension LmuxController {
     }
 
     func searchEnded(_ pane: Pane) {
-        let ov = pane.view.overlay
-        guard let bar = ov.findBar else { return }
+        guard let ov = pane.existingView?.overlay, let bar = ov.findBar else { return }
         let frView = window.firstResponder as? NSView
         let barFocused = frView === bar || frView?.isDescendant(of: bar) == true
         let lostFocus = window.firstResponder == nil || window.firstResponder === window
@@ -127,7 +126,7 @@ extension LmuxController {
     }
 
     func searchCounts(_ pane: Pane, total: Int?, selected: Int?) {
-        guard let bar = pane.view.overlay.findBar else { return }
+        guard let bar = pane.existingView?.overlay.findBar else { return }
         if let total { bar.total = total }
         bar.selected = selected
     }

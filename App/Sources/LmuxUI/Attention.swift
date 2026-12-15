@@ -103,12 +103,14 @@ extension LmuxController {
     private func usageLimitPassed(_ p: Pane) {
         let focused = isPaneFocused(p)
         var a = p.agent
-        let t = a.usageLimitPassed(focused: focused, knownReset: p.usageLimitKnownReset)
+        let t = a.usageLimitPassed(focused: focused, knownReset: p.usageLimitKnownReset,
+                                   reportCompletion: p.nativeProgramTurn.pendingCompletion == nil)
         p.usageLimitDeadline = nil
         guard a != p.agent else { return }
         p.agent = a
         log("usage limit wait ended (reset time passed): pane=\(p.id.prefix(8))")
         apply(t, to: p, focused: focused)
+        releaseNativeCompletion(p)
     }
 
     /// Re-derive every row's unattended state, quiet hints and usage-limit waits, and arm the one

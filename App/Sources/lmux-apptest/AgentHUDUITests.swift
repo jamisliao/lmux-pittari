@@ -719,12 +719,19 @@ func checkTurnTimingContinuity(_ report: Report, controller c: LmuxController) a
                 "hook_event_name": "SessionStart", "source": "startup", "session_id": "codex-replacement-bind"
             ])
             replacement.agent = .codex
+            replacement.receivedAtNanos = clock_gettime_nsec_np(CLOCK_REALTIME)
+            // Deliver the matching hook after the correlation window to simulate queued handling.
+            await sleepMs(Int(LmuxController.codexBindWindow * 1_000) + 100)
             c.routeSharedCodex(replacement)
             let replacementBound = await waitFor(3) { cancelPane.claudeSessionID == "codex-replacement-bind" }
+            let sameActivity = replacementActivity != nil && cancelPane.openHUDActivityID == replacementActivity
+            let sameStart = cancelPane.hudActivityStartedAt == nextStart
+            let bindingLog = c.actionLog.filter { $0.contains("codex-replacement-bind") }.joined(separator: " | ")
             report.check("a verified Codex replacement session takes over the matching OSC turn",
-                         replacementBound && replacementActivity != nil
-                             && cancelPane.openHUDActivityID == replacementActivity
-                             && cancelPane.hudActivityStartedAt == nextStart)
+                         replacementBound && sameActivity && sameStart,
+                         "bound=\(replacementBound) session=\(cancelPane.claudeSessionID ?? "none") "
+                             + "sameActivity=\(sameActivity) sameStart=\(sameStart) "
+                             + "foreground=\(c.foregroundIsCodex(cancelPane)) pending=\(c.codexBinder.pending["codex-replacement-bind"] != nil) \(bindingLog)")
         } else {
             report.check("Codex cancelled-bind fixture pane available", false)
         }

@@ -362,4 +362,47 @@ import Testing
         #expect(t.map(\.to) == [.running, .running, .running, .done])
         #expect(t[3].notify == .done(lastMessage: nil))
     }
+
+    // @feature: claude-shell-mode-status.feature
+    // @scenario: 未聚焦的 tab 執行本地 shell 指令完成後顯示完成並發送通知
+    @Test func claudeShellCommandTransitionsDoneToRunningAndNotifiesOnFinish() throws {
+        var a = PaneAgent()
+        _ = try run([Payloads.prompt, Payloads.stop], agent: &a)
+        #expect(a.state == .done)
+
+        let started = a.claudeStartedWorking()
+        #expect(started)
+        #expect(a.state == .running)
+
+        let finish = a.claudeShellCommandFinished(focused: false)
+        #expect(finish?.from == .running)
+        #expect(finish?.to == .done)
+        #expect(finish?.alert == .done(lastMessage: nil))
+        #expect(finish?.notify == .done(lastMessage: nil))
+        #expect(a.state == .done)
+    }
+
+    // @feature: claude-shell-mode-status.feature
+    // @scenario: 聚焦中的 tab 執行本地 shell 指令完成後顯示完成但不重複跳通知
+    @Test func claudeShellCommandFinishSuppressesNotificationWhenFocused() {
+        var a = PaneAgent()
+        let started = a.claudeStartedWorking()
+        #expect(started)
+        let finish = a.claudeShellCommandFinished(focused: true)
+        #expect(finish?.to == .done)
+        #expect(finish?.alert == .done(lastMessage: nil))
+        #expect(finish?.notify == nil)
+    }
+
+    // @feature: claude-shell-mode-status.feature
+    // @scenario: 本地 shell 指令結束後重複收到結束訊號不會重複轉換狀態
+    @Test func claudeShellCommandDuplicateFinishIsNoOp() {
+        var a = PaneAgent()
+        _ = a.claudeStartedWorking()
+        _ = a.claudeShellCommandFinished(focused: false)
+        #expect(a.state == .done)
+        let second = a.claudeShellCommandFinished(focused: false)
+        #expect(second == nil)
+        #expect(a.state == .done)
+    }
 }

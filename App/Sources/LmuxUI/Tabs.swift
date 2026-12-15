@@ -237,8 +237,8 @@ extension LmuxController {
         if let z = ws.zoomedPane, ws.root.find(z) === leaf { ws.zoomedPane = nil }
         tab.surface?.focusDidChange(false)
         tab.surface?.setOcclusion(visible: false)
-        tab.view.tabStrip = nil
-        tab.view.removeFromSuperview()
+        tab.existingView?.tabStrip = nil
+        tab.existingView?.removeFromSuperview()
         tab.workspace = nil
         if leaf.hasTabs {
             leaf.tabs.remove(at: i)
@@ -561,7 +561,7 @@ public final class TabStripView: NSView {
         let shown = node.shownTab
         let new = tabs.map { p in
             // The pane's header text (`refreshHeaders`: split panes with the same title told apart).
-            let header = p.view.header.label.stringValue
+            let header = p.displayHeaderTitle ?? ""
             let title = !header.isEmpty ? header : p.headerTitle.isEmpty ? "Terminal" : p.headerTitle
             let w = ceil((title as NSString).size(withAttributes: [.font: Self.font]).width)
             let full = Self.padX + Self.iconSize + Self.spacing + w + Self.spacing + Self.slot + Self.padX

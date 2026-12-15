@@ -201,7 +201,15 @@ public final class GhosttyRuntime {
             default: kind = nil
             }
             let app = withUnsafeBytes(of: v.app) { String(decoding: $0.prefix { $0 != 0 }, as: UTF8.self) }
-            let status = SurfaceView.ProgramStatus(state: state, kind: kind, app: app, at: Date())
+            let observedAtNanos = v.observed_at_nanos
+            let observedAt = observedAtNanos == 0
+                ? Date()
+                : Date(timeIntervalSince1970: Double(observedAtNanos) / 1_000_000_000)
+            let status = SurfaceView.ProgramStatus(
+                state: state, kind: kind, app: app, at: observedAt,
+                foregroundGroup: pid_t(truncatingIfNeeded: v.foreground_group),
+                observedAtNanos: observedAtNanos == 0 ? nil : observedAtNanos
+            )
             DispatchQueue.main.async { view.onProgramStatus?(status) }
             return true
 

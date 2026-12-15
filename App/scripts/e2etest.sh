@@ -13,6 +13,8 @@
 #                                      --bench: rewind timings instead, see RewindBench.swift;
 #                                      --hover: hover band / pill / × per turn, see E2EHover.swift;
 #                                      --running: ✎ / × on the turn Claude is still on, see E2ERunning.swift;
+#                                      --working-indicator / --native-working-indicator:
+#                                          Claude shell and approval state with fallback / OSC enabled;
 #                                      --session-hooks: scoped settings, migrated hooks and sidebar state;
 #                                      LMUX_E2E_THEME=light: Claude's light theme;
 #                                      LMUX_E2E_CLAUDE=/path/to/claude picks the binary)
@@ -82,8 +84,9 @@ if mode == "--session-hooks":
     commands.append({"type": "command", "command": legacy})
 with open(path, "w") as out:
     settings = {"hooks": {"SessionStart": [{"hooks": commands}]}}
-    if mode == "--running":
+    if mode in ("--running", "--working-indicator", "--native-working-indicator"):
         settings["permissions"] = {"ask": ["Bash(sleep 4)"]}
+    if mode in ("--running", "--working-indicator"):
         settings["env"] = {"CLAUDE_CODE_DISABLE_TERMINAL_TITLE": "1"}
     json.dump(settings, out)
 PY
@@ -138,6 +141,8 @@ MODE=--e2e
 [ "${1:-}" = "--bench" ] && MODE=--e2e-bench
 [ "${1:-}" = "--hover" ] && MODE=--e2e-hover
 [ "${1:-}" = "--running" ] && MODE=--e2e-running
+[ "${1:-}" = "--working-indicator" ] && MODE=--e2e-working-indicator
+[ "${1:-}" = "--native-working-indicator" ] && MODE=--e2e-native-working-indicator
 [ "${1:-}" = "--command-dock-transport" ] && MODE=--command-dock-transport
 [ "${1:-}" = "--command-dock" ] && MODE=--command-dock
 if [ "$#" -gt 0 ] && [ "$1" = "--session-hooks" ]; then

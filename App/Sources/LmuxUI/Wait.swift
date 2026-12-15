@@ -118,6 +118,8 @@ extension LmuxController {
     /// the last Stop's, if it came after the last prompt.
     func reply(_ p: Pane) -> String? {
         if p.codexReport != nil { return p.codexTurnReply }
+        // An observed turn can start without a prompt timestamp.
+        if p.nativeProgramTurn.observedStart { return p.nativeProgramTurn.stop?.lastAssistantMessage }
         guard let at = p.lastReplyAt, at >= (p.promptAt ?? 0) else { return nil }
         return p.lastReply
     }

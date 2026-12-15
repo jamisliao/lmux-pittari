@@ -10,7 +10,7 @@ import LmuxTranscript
 // queued behind it (refused, and the note says why). The mock API (scripts/claude-api-mock.py)
 // holds ASKTOOL's turn at a Bash permission dialog and STREAM's reply half written.
 @MainActor
-func runE2ERunning() async -> Int32 {
+func runE2ERunning(workingIndicator: Bool? = nil) async -> Int32 {
     let r = Report()
     r.section = "e2e-running"
     guard let cwd = env["LMUX_E2E_CWD"], let claude = env["LMUX_E2E_CLAUDE_CMD"], env["LMUX_E2E_API_LOG"] != nil else {
@@ -28,6 +28,10 @@ func runE2ERunning() async -> Int32 {
     guard p.claudeSessionID != nil else { return finish(r, c) }
     await submit(c, p, "remember PINEAPPLE")
     guard await waitReply(r, c, p, turn: 1, "turn 1 answered", timeout: 60) else { return finish(r, c) }
+    if let workingIndicator {
+        await checkClaudeWorkingIndicator(c, r, p, native: workingIndicator)
+        return finish(r, c)
+    }
     func toast() -> String { p.view.overlay.toast?.text.string ?? "" }
 
     // 1) × through the pill while Claude asks to run a command for the turn just sent.
@@ -89,13 +93,30 @@ func runE2ERunning() async -> Int32 {
             !sent.isEmpty && sent.contains { $0.contains("PINEAPPLE") } && !sent.contains { $0.contains("ASKTOOL") || $0.contains("STREAM") },
             sent.joined(separator: " | "))
 
+    await checkClaudeWorkingIndicator(c, r, p, native: false)
+    for _ in 0..<3 { p.surface!.sendKey(keyCode: 0x08, codepoint: 0x63, control: true); await sleepMs(400) }
+    _ = await waitFor(5) { p.claudeSessionID == nil }
+    return finish(r, c)
+}
+
+// @feature: osc7501-agent-status.feature
+// @scenario: Claude 回報開始執行沒有開始 hook 的指令
+// @scenario: 停用終端機標題時仍能看到 Claude 執行指令
+@MainActor
+private func checkClaudeWorkingIndicator(_ c: LmuxController, _ r: Report, _ p: Pane, native: Bool) async {
+    r.section = native ? "e2e-claude native status" : "e2e-claude fallback status"
+    func working() -> Bool {
+        p.agent.state == .running && (native
+            ? p.programApp == "claude-code" && p.programReport == .working
+            : p.programApp == nil)
+    }
     // Shell mode does not send UserPromptSubmit or PreToolUse before starting its command.
     let beforeShell = p.lastReplyAt
     p.surface!.sendText("!sleep 4")
     await sleepMs(900)
     await type("\r", window: c.window)
     let shellRunning = await waitFor(8) { rows(p).contains { $0.contains("Running…") } }
-    let shellState = await waitFor(1) { p.agent.state == .running }
+    let shellState = await waitFor(1) { working() }
     r.check("a direct shell command shows running before it finishes",
             shellRunning && shellState, "\(p.agent.state)")
     r.check("a direct shell command shows done when its turn ends",
@@ -110,12 +131,8 @@ func runE2ERunning() async -> Int32 {
         await sleepMs(900)
         await type("\r", window: c.window)
         r.check("an approved Bash command goes back to running before PostToolUse",
-                await waitFor(2) { p.agent.state == .running }, "\(p.agent.state)")
+                await waitFor(2) { working() }, "\(p.agent.state)")
         r.check("an approved Bash command shows done when its turn ends",
                 await waitFor(12) { p.agent.state == .done && inputText(p) != nil })
     }
-
-    for _ in 0..<3 { p.surface!.sendKey(keyCode: 0x08, codepoint: 0x63, control: true); await sleepMs(400) }
-    _ = await waitFor(5) { p.claudeSessionID == nil }
-    return finish(r, c)
 }
