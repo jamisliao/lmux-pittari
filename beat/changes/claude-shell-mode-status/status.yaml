@@ -1,0 +1,9 @@
+name: claude-shell-mode-status
+created: 2026-12-15
+phase: implement
+preset: full
+pipeline:
+  proposal: { status: done }
+  gherkin: { status: done }
+  design: { status: done }
+  tasks: { status: done }

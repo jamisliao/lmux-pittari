@@ -95,6 +95,10 @@ _Avoid_: 版本號（指 `CFBundleShortVersionString`，那是上游的版本）
 Claude Code 把對話整理成摘要，手動（`/compact`）或自動觸發。
 _Avoid_: compacting、compaction、壓縮對話
 
+**本地 shell 指令**:
+使用者在 Claude Code 輸入框透過 `!` 前綴直接執行的本機 shell 指令，由 Claude Code 以獨立 process group 啟動 shell 子行程執行，不經過 LLM 回合也不送出 Hook 或 OSC 7501 狀態。
+_Avoid_: bang command、! 指令、shell mode
+
 **閒置提醒**:
 Claude Code 在使用者一段時間沒輸入時送出的提醒（Notification hook 的 `idle_prompt`）。
 _Avoid_: idle prompt、逾時通知
