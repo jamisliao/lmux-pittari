@@ -17,8 +17,6 @@ name: Bench
 # bundle/cmux-download overhead =~ 50-60 min total. timeout-minutes below is set to 90 for headroom.
 on:
   workflow_dispatch:
-  schedule:
-    - cron: '41 19 * * 0'   # Sundays 19:41 UTC (Monday 04:41 KST)
 
 permissions:
   contents: read
