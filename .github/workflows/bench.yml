@@ -35,7 +35,7 @@ jobs:
   bench:
     # Skipped on private copies, where macOS runners are billed; run scripts/test-local.sh there.
     if: ${{ !github.event.repository.private }}
-    runs-on: macos-26
+    runs-on: xcode-27
     timeout-minutes: 90
     env:
       OUT: ${{ github.workspace }}/bench-out
@@ -45,6 +45,8 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: ./.github/actions/setup-lmux
+        with:
+          xcode-path: /Applications/Xcode_27.1.app # ships the macOS 27.0 SDK
       - name: Bundle lmux.app
         run: App/scripts/bundle.sh
 

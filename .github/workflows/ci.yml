@@ -42,7 +42,7 @@ jobs:
     name: Core (swift test)
     # Skipped on private copies, where macOS runners are billed; run scripts/test-local.sh there.
     if: ${{ !github.event.repository.private }}
-    runs-on: macos-26
+    runs-on: xcode-27
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -72,11 +72,13 @@ jobs:
     name: App (apptest)
     # Skipped on private copies, where macOS runners are billed; run scripts/test-local.sh there.
     if: ${{ !github.event.repository.private }}
-    runs-on: macos-26
+    runs-on: xcode-27
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: ./.github/actions/setup-lmux
+        with:
+          xcode-path: /Applications/Xcode_27.1.app # ships the macOS 27.0 SDK
       - run: mkdir -p "$LOGS"
       - name: Runner display settings
         run: .github/scripts/runner-display.sh 2>&1 | tee "$LOGS/runner-display.log"
@@ -101,11 +103,13 @@ jobs:
     name: App (imetest, real IME)
     # Skipped on private copies, where macOS runners are billed; run scripts/test-local.sh there.
     if: ${{ !github.event.repository.private }}
-    runs-on: macos-26
+    runs-on: xcode-27
     timeout-minutes: 50
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: ./.github/actions/setup-lmux
+        with:
+          xcode-path: /Applications/Xcode_27.1.app # ships the macOS 27.0 SDK
       - run: mkdir -p "$LOGS"
       - name: Runner display settings
         run: .github/scripts/runner-display.sh 2>&1 | tee "$LOGS/runner-display.log"
@@ -139,11 +143,13 @@ jobs:
     name: App (bundle, idle and perf budgets)
     # Skipped on private copies, where macOS runners are billed; run scripts/test-local.sh there.
     if: ${{ !github.event.repository.private }}
-    runs-on: macos-26
+    runs-on: xcode-27
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: ./.github/actions/setup-lmux
+        with:
+          xcode-path: /Applications/Xcode_27.1.app # ships the macOS 27.0 SDK
       - run: mkdir -p "$LOGS"
       - name: Runner display settings
         run: .github/scripts/runner-display.sh 2>&1 | tee "$LOGS/runner-display.log"
@@ -180,11 +186,13 @@ jobs:
     name: "Real window (CGEvents: drag, traffic lights, titlebar buttons, clicks)"
     # Skipped on private copies, where macOS runners are billed; run scripts/test-local.sh there.
     if: ${{ !github.event.repository.private }}
-    runs-on: macos-26
+    runs-on: xcode-27
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: ./.github/actions/setup-lmux
+        with:
+          xcode-path: /Applications/Xcode_27.1.app # ships the macOS 27.0 SDK
       - run: mkdir -p "$LOGS/shots"
       - name: Runner display settings
         run: .github/scripts/runner-display.sh 2>&1 | tee "$LOGS/runner-display.log"
@@ -203,11 +211,13 @@ jobs:
   e2e:
     name: e2e (real Claude Code, mock API)
     if: ${{ inputs.e2e && !github.event.repository.private }}
-    runs-on: macos-26
+    runs-on: xcode-27
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: ./.github/actions/setup-lmux
+        with:
+          xcode-path: /Applications/Xcode_27.1.app # ships the macOS 27.0 SDK
       - name: Runner display settings
         run: mkdir -p "$LOGS" && .github/scripts/runner-display.sh 2>&1 | tee "$LOGS/runner-display.log"
       - name: Install Claude Code (official installer)
