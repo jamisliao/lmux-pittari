@@ -1,6 +1,6 @@
 name: claude-shell-mode-status
 created: 2026-12-15
-phase: implement
+phase: archive
 preset: full
 pipeline:
   proposal: { status: done }

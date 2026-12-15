@@ -139,6 +139,7 @@ Ghostty 以原查詢的結尾格式在同一 PTY 回覆能力查詢。Ghostty �
 | `scripts/ghostty.patch` 與 `App/Sources/LmuxTerminal/SurfaceView.swift` | 終端機 | 能力查詢、OSC 狀態解析與前景程序歸屬 |
 | `App/Sources/LmuxUI/Wait.swift`、`SessionCommandHandoffs.swift` | lmux 原始檔 | 按回合讀取回覆，確認完成後登記指令 |
 | `App/Sources/lmux-apptest/NativeProgram.test.swift` | lmux 測試 | 回報與 hook 順序、背景工作、程序更替與通知配對 |
+| `App/Sources/LmuxUI/MessageActions.swift`、`Agent.swift`、`Model.swift`、`Controller.swift`、`Core/Sources/LmuxHooks/AgentState.swift` | lmux 原始檔 | Claude Code **本地 shell 指令**（`!`）追蹤：於 `checkClaudeWorkingAfterInput` 先檢查 `screenWorking` 再以獨立 process group（`pgid != parentGroup`）過濾新建的 shell 子行程，透過 `DispatchSource(.exit)`（搭配 `setRegistrationHandler` + `ClaudeProcess.isLive(_:)`）監聽結束後轉為 `.done` 並發通知；收到正式 Claude 主回合 Hook、OSC 7501、中斷、`clearStatus`、重設或關閉 tab 時取消監聽 |
 
 ### 測試方式
 
@@ -160,3 +161,4 @@ Ghostty 以原查詢的結尾格式在同一 PTY 回覆能力查詢。Ghostty �
 ## History
 
 - 2026-12-14 osc7501-agent-status 導入原生 OSC 狀態，統一回合歸屬與通知配對。
+- 2026-12-15 claude-shell-mode-status: 新增 Claude Code 本地 shell 指令（`!`）的獨立 PGID 子行程偵測與 kqueue `NOTE_EXIT` 完成通知。

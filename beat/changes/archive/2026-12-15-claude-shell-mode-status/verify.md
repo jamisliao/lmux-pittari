@@ -11,7 +11,7 @@ findings:
   - { id: F3, severity: WARNING, dimension: 3, scenario: "", file: "App/Sources/LmuxUI/Agent.swift:760", fix: "核准權限路徑傳入 detectLocalShell: false、優先檢查 screenWorking 再探測 detachedShellChild，並於 PostToolUse / PostToolUseFailure / PermissionRequest 取消 shell 監聽。", status: fixed, reach: reachable }
   - { id: F4, severity: WARNING, dimension: 3, scenario: "", file: "App/Sources/LmuxUI/Agent.swift:1391", fix: "在 otherProgramStatus 的 OSC 7501 .clear 分支與 deferNativeCompletion 之前為 Claude 呼叫 clearClaudeShellWatch(pane)。", status: fixed, reach: reachable }
   - { id: F5, severity: WARNING, dimension: 4, scenario: "", file: "App/Sources/LmuxUI/Agent.swift:771", fix: "進入 checkClaudeWorkingAfterInput 時先快照既有 detachedShellChildren(of: pid)，避免重複掛載已背景化（ctrl+b）的舊本地 shell 子行程。", status: fixed, reach: reachable }
-  - { id: F6, severity: SUGGESTION, dimension: 5A, scenario: "", file: "beat/changes/claude-shell-mode-status/proposal.md:23", fix: "改用 GLOSSARY.md 標準術語「一般終端機 tab」。", status: fixed, reach: speculative }
+  - { id: F6, severity: SUGGESTION, dimension: 5A, scenario: "", file: "beat/changes/archive/2026-12-15-claude-shell-mode-status/proposal.md:23", fix: "改用 GLOSSARY.md 標準術語「一般終端機 tab」。", status: fixed, reach: speculative }
   - { id: F7, severity: SUGGESTION, dimension: 4, scenario: "", file: "App/Sources/LmuxUI/Controller.swift:896", fix: "於 Controller.discard(_:) 改呼叫 clearClaudeShellWatch(pane) 消除重複清理程式碼。", status: fixed, reach: reachable }
   - { id: F8, severity: SUGGESTION, dimension: 1B, scenario: "", file: "App/Sources/LmuxUI/MessageActions.swift:313", fix: "未來可補上 detachedShellChild 與 kqueue 取消生命週期的整合測試。", status: open, reach: reachable }
 ---
