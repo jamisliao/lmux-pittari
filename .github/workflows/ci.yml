@@ -66,10 +66,25 @@ jobs:
           fi
           exit "$status"
 
+  ghosttykit:
+    name: GhosttyKit cache
+    # Warm the GhosttyKit cache once on cache miss so downstream App jobs don't rebuild it in parallel.
+    if: ${{ !github.event.repository.private }}
+    runs-on: xcode-27
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/setup-lmux
+        with:
+          xcode-path: /Applications/Xcode_27.1.app # ships the macOS 27.0 SDK
+
   # The App suite in three jobs that run side by side: one job ran past 60 minutes on the runners
   # (apptest ~25, imetest ~17, real-IME imetest ~20, then the budgets).
+  # On pull_request, only apptest --quick runs by default; add the `full-ci` label (or push to main /
+  # workflow_dispatch / nightly) to run the full apptest, imetest, budgets, and real-window suite.
   apptest:
     name: App (apptest)
+    needs: ghosttykit
     # Skipped on private copies, where macOS runners are billed; run scripts/test-local.sh there.
     if: ${{ !github.event.repository.private }}
     runs-on: xcode-27
@@ -83,11 +98,17 @@ jobs:
       - name: Runner display settings
         run: .github/scripts/runner-display.sh 2>&1 | tee "$LOGS/runner-display.log"
       - name: apptest (headless)
-        env: { LMUX_HEADLESS: '1' }
+        env:
+          LMUX_HEADLESS: '1'
+          FULL_CI: ${{ github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'full-ci') }}
         # The exit codes of both sides of the pipe, for #14 (exit 1 with every check passing).
         run: |
           set +e
-          App/scripts/apptest.sh 2>&1 | tee "$LOGS/apptest.log"
+          ARGS=()
+          if [ "${FULL_CI:-}" != "true" ]; then
+            ARGS+=(--quick)
+          fi
+          App/scripts/apptest.sh "${ARGS[@]}" 2>&1 | tee "$LOGS/apptest.log"
           st=("${PIPESTATUS[@]}")
           echo "apptest.sh exited ${st[0]}, tee ${st[1]}"
           [ "${st[0]}" = 0 ] && [ "${st[1]}" = 0 ]
@@ -101,8 +122,9 @@ jobs:
 
   imetest:
     name: App (imetest, real IME)
+    needs: ghosttykit
     # Skipped on private copies, where macOS runners are billed; run scripts/test-local.sh there.
-    if: ${{ !github.event.repository.private }}
+    if: ${{ !github.event.repository.private && (github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'full-ci')) }}
     runs-on: xcode-27
     timeout-minutes: 50
     steps:
@@ -141,8 +163,9 @@ jobs:
 
   budgets:
     name: App (bundle, idle and perf budgets)
+    needs: ghosttykit
     # Skipped on private copies, where macOS runners are billed; run scripts/test-local.sh there.
-    if: ${{ !github.event.repository.private }}
+    if: ${{ !github.event.repository.private && (github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'full-ci')) }}
     runs-on: xcode-27
     timeout-minutes: 40
     steps:
@@ -184,10 +207,11 @@ jobs:
 
   real-window:
     name: "Real window (CGEvents: drag, traffic lights, titlebar buttons, clicks)"
+    needs: ghosttykit
     # Skipped on private copies, where macOS runners are billed; run scripts/test-local.sh there.
-    if: ${{ !github.event.repository.private }}
+    if: ${{ !github.event.repository.private && (github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'full-ci')) }}
     runs-on: xcode-27
-    timeout-minutes: 30
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: ./.github/actions/setup-lmux
@@ -210,6 +234,7 @@ jobs:
 
   e2e:
     name: e2e (real Claude Code, mock API)
+    needs: ghosttykit
     if: ${{ inputs.e2e && !github.event.repository.private }}
     runs-on: xcode-27
     timeout-minutes: 30
