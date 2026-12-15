@@ -402,6 +402,18 @@ public struct PaneAgent: Sendable, Equatable {
         return true
     }
 
+    /// A Claude Code local shell command (`! <cmd>`) finished: move to done with an alert.
+    @discardableResult
+    public mutating func claudeShellCommandFinished(focused: Bool) -> AgentTransition? {
+        guard state == .running else { return nil }
+        let from = state
+        stateBeforeCompaction = nil
+        blockingAgent = nil
+        state = .done
+        let alert = AgentAlert.done(lastMessage: nil)
+        return AgentTransition(from: from, to: state, alert: alert, notify: focused ? nil : alert)
+    }
+
     /// Claude Code's turn was stopped with Esc / Ctrl+C: it sends no hook then, the app sees the
     /// interrupt marker in the transcript instead. Same as Codex's Interrupt: idle, no alert.
     @discardableResult

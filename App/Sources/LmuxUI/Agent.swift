@@ -544,6 +544,10 @@ extension LmuxController {
         }
 
         let focused = isPaneFocused(pane)
+        if e.agent == .claude, !e.isSubagent,
+           [.userPromptSubmit, .preToolUse, .stop, .stopFailure, .sessionStart, .sessionEnd, .interrupt].contains(e.kind) {
+            clearClaudeShellWatch(pane)
+        }
         var agent = pane.agent
         let wasWaitingForUsageLimit = agent.usageLimitResets != nil
         // The restored agent resuming its own session: it still sits on the done turn it ended on.
@@ -716,6 +720,7 @@ extension LmuxController {
         resetTelemetryWork(for: pane)
         model.telemetryStore?.clear(paneID: pane.id)
         forgetCodexReport(pane)
+        clearClaudeShellWatch(pane)
         pane.claudeSessionID = nil
         pane.hookModel = nil
         if !preservingNativeResult { pane.lastReply = nil }
@@ -769,12 +774,56 @@ extension LmuxController {
                       pane.stateChangedAt == stateChanged, !self.hasNativeWait(pane) else { return }
                 let foreground = pane.foregroundPID
                 guard foreground > 0, getpgid(pid) == foreground else { return }
+                if pane.agentKind == .claude, let shellPID = ClaudeProcess.detachedShellChild(of: pid) {
+                    self.claudeStartedShellCommand(pane, childPID: shellPID)
+                    return
+                }
                 guard let screen = pane.surface?.activeText(),
                       Self.screenWorking(screen.components(separatedBy: "\n")) else { continue }
                 self.claudeStartedWorking(pane)
                 return
             }
         }
+    }
+
+    private func claudeStartedShellCommand(_ pane: Pane, childPID: pid_t) {
+        claudeStartedWorking(pane)
+        guard pane.agent.state == .running else { return }
+        watchClaudeShellChild(pane, pid: childPID)
+    }
+
+    private func watchClaudeShellChild(_ pane: Pane, pid: pid_t) {
+        clearClaudeShellWatch(pane)
+        pane.claudeShellPID = pid
+        let src = DispatchSource.makeProcessSource(identifier: pid, eventMask: .exit, queue: .main)
+        src.setEventHandler { [weak self, weak pane] in
+            MainActor.assumeIsolated { self?.claudeShellChildExited(pane, pid: pid) }
+        }
+        pane.claudeShellWatch = src
+        src.resume()
+        if !ClaudeProcess.alive(pid) {
+            claudeShellChildExited(pane, pid: pid)
+        }
+    }
+
+    private func claudeShellChildExited(_ pane: Pane?, pid: pid_t) {
+        guard let pane, self.pane(id: pane.id) === pane, pane.claudeShellPID == pid else { return }
+        clearClaudeShellWatch(pane)
+        guard pane.agentKind == .claude, pane.runsClaude, pane.agent.state == .running else { return }
+        pane.nativeProgramTurn = NativeProgramTurn()
+        let focused = isPaneFocused(pane)
+        var agent = pane.agent
+        guard let transition = agent.claudeShellCommandFinished(focused: focused) else { return }
+        pane.agent = agent
+        noteAgentActivity(pane)
+        apply(transition, to: pane, focused: focused)
+        scheduleSave()
+    }
+
+    func clearClaudeShellWatch(_ pane: Pane) {
+        pane.claudeShellWatch?.cancel()
+        pane.claudeShellWatch = nil
+        pane.claudeShellPID = nil
     }
 
     private func claudeStartedWorking(_ pane: Pane) {
@@ -857,6 +906,7 @@ extension LmuxController {
               pane.agent.usageLimitResets == nil, !pane.agent.awaitingBackgroundSubagents,
               activity != nil || pane.agent.state == .running || pane.needsInput else { return }
         let interruptedAt = Date()
+        clearClaudeShellWatch(pane)
         invalidateNativeEvents(pane, at: clock_gettime_nsec_np(CLOCK_REALTIME))
         pane.hudInterruptedAt = max(pane.hudInterruptedAt ?? .distantPast, interruptedAt)
         if pane.programApp.flatMap(Self.nativeProgramAgent) != nil {
@@ -1436,6 +1486,7 @@ extension LmuxController {
         case .clear: state = .clear
         }
         let focused = isPaneFocused(pane)
+        if nativeAgent == .claude { clearClaudeShellWatch(pane) }
         var agent = pane.agent
         if newAsk, case .needsInput = agent.state {
             // The last ask was answered: a state change of its own (`lmux wait` sees a new ask).

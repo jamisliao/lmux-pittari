@@ -336,6 +336,9 @@ public final class Pane: Identifiable {
     /// since the last look (`updateAttention`).
     @ObservationIgnored var lastActivityAt = Date()
     @ObservationIgnored var claudeWorkCheck: UUID?
+    /// Active detached shell child spawned by Claude Code's `!` local shell mode, and its kqueue exit watcher.
+    @ObservationIgnored var claudeShellPID: pid_t?
+    @ObservationIgnored var claudeShellWatch: DispatchSourceProcess?
     /// That last look at the screen: its `activeTextHash` and when.
     @ObservationIgnored var screenHash: Int?
     @ObservationIgnored var screenSampledAt = Date.distantPast

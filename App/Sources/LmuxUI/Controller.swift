@@ -893,6 +893,9 @@ public final class LmuxController: NSObject, NSWindowDelegate {
         interruptChecks[pane.id] = nil
         transcriptReads[pane.id] = nil
         pane.programExitWatch?.cancel()
+        pane.claudeShellWatch?.cancel()
+        pane.claudeShellWatch = nil
+        pane.claudeShellPID = nil
         pane.nativeForegroundWatch?.cancel()
         invalidateProgramArgv(pane)
         panesByID[pane.id] = nil

@@ -308,6 +308,29 @@ enum ClaudeProcess {
         return pids.prefix(max(0, Int(n) / MemoryLayout<pid_t>.size)).filter { $0 > 0 }
     }
 
+    /// Direct shell child of `parent` running in its own process group (Claude Code's `!` shell mode
+    /// spawns `/bin/zsh -c ...` detached, while MCP servers and `caffeinate` share `parent`'s group).
+    static func detachedShellChild(of parent: pid_t) -> pid_t? {
+        guard parent > 0 else { return nil }
+        let parentGroup = getpgid(parent)
+        guard parentGroup > 0 else { return nil }
+        var pids = [pid_t](repeating: 0, count: 128)
+        let bytes = proc_listpids(UInt32(PROC_PPID_ONLY), UInt32(parent), &pids, Int32(pids.count * MemoryLayout<pid_t>.size))
+        guard bytes > 0 else { return nil }
+        let count = Int(bytes) / MemoryLayout<pid_t>.size
+        for pid in pids.prefix(count) where pid > 0 {
+            var info = proc_bsdshortinfo()
+            let size = Int32(MemoryLayout.size(ofValue: info))
+            guard proc_pidinfo(pid, PROC_PIDT_SHORTBSDINFO, 0, &info, size) == size,
+                  info.pbsi_status != SZOMB else { continue }
+            let pgid = pid_t(info.pbsi_pgid)
+            guard pgid > 0, pgid != parentGroup else { continue }
+            guard let comm = name(pid), shells.contains(comm), comm != "login" else { continue }
+            return pid
+        }
+        return nil
+    }
+
     /// Signal zero also accepts zombies. A reporter watch needs a member that can still exit.
     static func isLiveMember(_ pid: pid_t, ofGroup pgid: pid_t) -> Bool {
         var info = proc_bsdshortinfo()
