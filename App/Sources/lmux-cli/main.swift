@@ -445,6 +445,9 @@ func inspector(_ args: ArraySlice<String>) -> Never {
                     i = tail.index(after: next)
                     continue
                 }
+                if arg.hasPrefix("-") {
+                    fail("unknown option: \(arg) (use -- before text starting with -)")
+                }
                 parsingFlags = false
             }
             textParts.append(arg)

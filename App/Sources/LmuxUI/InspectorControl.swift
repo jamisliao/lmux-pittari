@@ -18,6 +18,9 @@ extension LmuxController {
 
     private func resolveInspectorWorkspace(for req: [String: Any]) -> InspectorWorkspaceResolution {
         let token = req["token"] as? String
+        if let token, !token.isEmpty, pane(token: token) == nil {
+            return .error("invalid pane token")
+        }
         if let tokenPane = pane(token: token) {
             guard let workspace = tokenPane.workspace else {
                 return .error("calling pane has no workspace")
@@ -148,7 +151,7 @@ extension LmuxController {
             case "viewport":
                 rawText = terminal.readText(viewportOnly: true)
             case "all":
-                rawText = terminal.readText(viewportOnly: false)
+                rawText = terminal.screenText(rows: Self.maxInspectorReadLines)
             default:
                 let requested = req["lines"] as? Int ?? Self.defaultInspectorReadLines
                 let clamped = max(1, min(requested, Self.maxInspectorReadLines))

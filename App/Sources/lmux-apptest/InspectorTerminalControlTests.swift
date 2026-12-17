@@ -290,24 +290,26 @@ func runInspectorTerminalCLIControl() async -> Int32 {
         let cliStatus = await runProcess(cli, ["inspector", "status", "--json"], env: cliEnv)
         let cliStatusPlain = await runProcess(cli, ["inspector", "status"], env: cliEnv)
         let cliOpen = await runProcess(cli, ["inspector", "open"], env: cliEnv)
-        let cliSendFlag = await runProcess(cli, ["inspector", "send", "--", "echo --workspace literal-flag\\n"], env: cliEnv)
+        let cliSendPrefix = await runProcess(cli, ["inspector", "send", "echo "], env: cliEnv)
+        let cliSendFlag = await runProcess(cli, ["inspector", "send", "--", "--workspace", "literal-flag\\n"], env: cliEnv)
         let cliSendMultiPos = await runProcess(cli, ["inspector", "send", "echo", "--background", "pos-flag\\n"], env: cliEnv)
         let cliSendBadHex = await runProcess(cli, ["inspector", "send", "echo \\xzz\\n"], env: cliEnv)
         _ = await waitFor(4) {
             let text = right1.readText(viewportOnly: true)
-            return text.contains("literal-flag") && text.contains("--background pos-flag") && text.contains("xzz")
+            return text.contains("--workspace literal-flag") && text.contains("--background pos-flag") && text.contains("xzz")
         }
         let cliRead = await runProcess(cli, ["inspector", "read", "--lines", "30"], env: cliEnv)
         let cliStatusObj = (try? JSONSerialization.jsonObject(with: Data(cliStatus.out.utf8))) as? [String: Any]
         let cliOutputSeen = cliRead.status == 0
-            && cliRead.out.contains("literal-flag")
+            && cliRead.out.contains("--workspace literal-flag")
+            && !cliRead.out.contains("echo -- --workspace")
             && cliRead.out.contains("--background pos-flag")
             && cliRead.out.contains("xzz")
         report.check("lmux CLI binary executes inspector status/open/send/read over control socket",
                      cliStatus.status == 0 && cliStatusObj?["open"] as? Bool == true
                      && cliStatusPlain.status == 0 && cliStatusPlain.out.hasPrefix("open (visible, ")
                      && cliOpen.status == 0 && cliOpen.out.contains("inspector open \(ws1.id)")
-                     && cliSendFlag.status == 0 && cliSendMultiPos.status == 0 && cliSendBadHex.status == 0 && cliOutputSeen,
+                     && cliSendPrefix.status == 0 && cliSendFlag.status == 0 && cliSendMultiPos.status == 0 && cliSendBadHex.status == 0 && cliOutputSeen,
                      "status=\(cliStatus.status) plain=\(cliStatusPlain.status):\(cliStatusPlain.out) open=\(cliOpen.status):\(cliOpen.out) sendFlag=\(cliSendFlag.err) multiPos=\(cliSendMultiPos.err) sendBadHex=\(cliSendBadHex.err)")
 
         // Verify valid \xHH hex-escape decoding in lmux CLI (sending \x03 interrupts sleep).
@@ -333,6 +335,7 @@ func runInspectorTerminalCLIControl() async -> Int32 {
         let cliSendPlusHex = await runProcess(cli, ["inspector", "send", "echo \\x+3\\n"], env: cliEnv)
         let cliSendFlags = await runProcess(cli, ["inspector", "send", "--background", "--no-open", "--workspace", ws1.id, "echo cli-send-flags\\n"], env: cliEnv)
         let cliSendMissingWs = await runProcess(cli, ["inspector", "send", "--workspace"], env: cliEnv)
+        let cliSendUnknownFlag = await runProcess(cli, ["inspector", "send", "--noopen", "echo nope\\n"], env: cliEnv)
         let cliSendFlagsSeen = await waitFor(4) {
             let text = right1.readText(viewportOnly: true)
             return text.contains("x+3") && text.contains("cli-send-flags")
@@ -348,9 +351,11 @@ func runInspectorTerminalCLIControl() async -> Int32 {
             && cliSendFlagsSeen
             && cliSendMissingWs.status != 0
             && cliSendMissingWs.err.contains("--workspace needs a value")
+            && cliSendUnknownFlag.status != 0
+            && cliSendUnknownFlag.err.contains("unknown option: --noopen")
         report.check("lmux CLI binary validates read/send flags and keeps non-hex \\x+3 literal",
                      cliBoundaryOk,
-                     cliBoundaryOk ? "" : "zero=\(cliBadLines0.status):\(cliBadLines0.err) text=\(cliBadLinesText.status):\(cliBadLinesText.err) conflict=\(cliConflictModes.status):\(cliConflictModes.err) plusHex=\(cliSendPlusHex.status) flags=\(cliSendFlags.status):\(cliSendFlags.err) seen=\(cliSendFlagsSeen) missingWs=\(cliSendMissingWs.status):\(cliSendMissingWs.err)")
+                     cliBoundaryOk ? "" : "zero=\(cliBadLines0.status):\(cliBadLines0.err) text=\(cliBadLinesText.status):\(cliBadLinesText.err) conflict=\(cliConflictModes.status):\(cliConflictModes.err) plusHex=\(cliSendPlusHex.status) flags=\(cliSendFlags.status):\(cliSendFlags.err) seen=\(cliSendFlagsSeen) missingWs=\(cliSendMissingWs.status):\(cliSendMissingWs.err) unknown=\(cliSendUnknownFlag.status):\(cliSendUnknownFlag.err)")
     } else {
         report.check("lmux CLI binDir is configured", false, "paths.binDir is nil")
     }
@@ -419,6 +424,7 @@ func runInspectorTerminalCLIControl() async -> Int32 {
     let extDefault = controller.handleControl(["cmd": "inspector-status"])
     let extExplicit = controller.handleControl(["cmd": "inspector-status", "workspace": ws1.id])
     let extUnknown = controller.handleControl(["cmd": "inspector-status", "workspace": "no-such-ws"])
+    let badTokenResp = controller.handleControl(["cmd": "inspector-status", "token": "retired-or-invalid-token"])
     controller.allowExternalSendAtLaunch = savedAllowExternal
     let extRoutingOk = extDefault["ok"] as? Bool == true
         && extDefault["workspace"] as? String == ws2.id
@@ -427,9 +433,11 @@ func runInspectorTerminalCLIControl() async -> Int32 {
         && extExplicit["open"] as? Bool == true
         && extUnknown["ok"] as? Bool == false
         && (extUnknown["error"] as? String ?? "").contains("no such workspace")
-    report.check("external caller with allowExternalSend resolves default, explicit, and unknown workspaces",
+        && badTokenResp["ok"] as? Bool == false
+        && (badTokenResp["error"] as? String ?? "").contains("invalid pane token")
+    report.check("external caller with allowExternalSend resolves default, explicit, and unknown workspaces and rejects invalid token",
                  extRoutingOk,
-                 extRoutingOk ? "" : "default=\(extDefault) explicit=\(extExplicit) unknown=\(extUnknown)")
+                 extRoutingOk ? "" : "default=\(extDefault) explicit=\(extExplicit) unknown=\(extUnknown) badToken=\(badTokenResp)")
 
     // 7c. Manual Secure Keyboard Entry blocks inspector-send before auto-launching a closed workspace's Inspector.
     controller.secureKeyboardEntry = true
@@ -446,9 +454,31 @@ func runInspectorTerminalCLIControl() async -> Int32 {
                  manualSecOk,
                  manualSecOk ? "" : "resp=\(manualSecSend) open=\(ws2.inspectorTerminal != nil)")
 
-    // 8. --background mode launches Inspector terminal without revealing a collapsed drawer.
+    // 8. Cold-launch inspector-send and inspector-open with background=true do not reveal a collapsed drawer.
     if controller.model.inspectorVisible { controller.toggleInspector() }
     controller.root.layoutSubtreeIfNeeded()
+    let coldBgSendResp = controller.handleControl([
+        "cmd": "inspector-send",
+        "token": token2,
+        "text": "echo cold-bg-send-ok\n",
+        "background": true
+    ])
+    let coldBgSendOutput = await waitFor(4) {
+        let r = controller.handleControl(["cmd": "inspector-read", "token": token2, "mode": "lines", "lines": 20])
+        return r["ok"] as? Bool == true && (r["text"] as? String ?? "").contains("cold-bg-send-ok")
+    }
+    let coldBgSendOk = coldBgSendResp["ok"] as? Bool == true
+        && coldBgSendResp["open"] as? Bool == true
+        && coldBgSendResp["visible"] as? Bool == false
+        && !controller.model.inspectorVisible
+        && coldBgSendOutput
+    report.check("cold-launch inspector-send with background=true launches and delivers input without revealing",
+                 coldBgSendOk,
+                 coldBgSendOk ? "" : "resp=\(coldBgSendResp) visible=\(controller.model.inspectorVisible) output=\(coldBgSendOutput)")
+
+    if let existingWs2 = ws2.inspectorTerminal {
+        controller.closeInspectorTerminal(existingWs2, restoringFocus: false)
+    }
     let bgOpenResp = controller.handleControl([
         "cmd": "inspector-open",
         "token": token2,
@@ -519,6 +549,24 @@ func runInspectorTerminalCLIControl() async -> Int32 {
     report.check("inspector-send against an already-open collapsed Inspector reveals it without stealing focus",
                  revealOpenSendOk,
                  revealOpenSendOk ? "" : "resp=\(revealOpenSendResp) visible=\(controller.model.inspectorVisible) tab=\(controller.model.inspectorTab) output=\(revealOpenOutput)")
+
+    // 8d. Cold-launching inspector-open when drawer is already visible on .terminal (!needsReveal && launchedNew).
+    if let existingWs2 = ws2.inspectorTerminal {
+        controller.closeInspectorTerminal(existingWs2, restoringFocus: false)
+    }
+    controller.showInspectorTab(.terminal)
+    controller.root.layoutSubtreeIfNeeded()
+    controller.ensureFocus()
+    let coldVisibleOpenResp = controller.handleControl(["cmd": "inspector-open", "token": token2])
+    let coldVisibleOpenOk = coldVisibleOpenResp["ok"] as? Bool == true
+        && coldVisibleOpenResp["visible"] as? Bool == true
+        && controller.model.inspectorVisible
+        && controller.model.inspectorTab == .terminal
+        && window.firstResponder === pane2.surface
+        && ws2.inspectorTerminal != nil
+    report.check("inspector-open cold-launches and reports visible=true when drawer is already open on terminal tab",
+                 coldVisibleOpenOk,
+                 coldVisibleOpenOk ? "" : "resp=\(coldVisibleOpenResp) visible=\(controller.model.inspectorVisible) tab=\(controller.model.inspectorTab)")
 
     return finish(report, controller)
 }
