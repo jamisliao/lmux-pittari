@@ -306,15 +306,27 @@ func runInspectorTerminalCLIControl() async -> Int32 {
         let cliBadLines0 = await runProcess(cli, ["inspector", "read", "--lines", "0"], env: cliEnv)
         let cliBadLinesText = await runProcess(cli, ["inspector", "read", "--lines", "abc"], env: cliEnv)
         let cliConflictModes = await runProcess(cli, ["inspector", "read", "--lines", "10", "--viewport"], env: cliEnv)
+        let cliSendPlusHex = await runProcess(cli, ["inspector", "send", "echo \\x+3\\n"], env: cliEnv)
+        let cliSendFlags = await runProcess(cli, ["inspector", "send", "--background", "--no-open", "--workspace", ws1.id, "echo cli-send-flags\\n"], env: cliEnv)
+        let cliSendMissingWs = await runProcess(cli, ["inspector", "send", "--workspace"], env: cliEnv)
+        let cliSendFlagsSeen = await waitFor(4) {
+            let text = right1.readText(viewportOnly: true)
+            return text.contains("x+3") && text.contains("cli-send-flags")
+        }
         let cliBoundaryOk = cliBadLines0.status != 0
             && cliBadLines0.err.contains("invalid --lines")
             && cliBadLinesText.status != 0
             && cliBadLinesText.err.contains("invalid --lines")
             && cliConflictModes.status != 0
             && cliConflictModes.err.contains("at most one of --lines, --viewport, or --all")
-        report.check("lmux CLI binary rejects invalid --lines and conflicting read mode flags",
+            && cliSendPlusHex.status == 0
+            && cliSendFlags.status == 0
+            && cliSendFlagsSeen
+            && cliSendMissingWs.status != 0
+            && cliSendMissingWs.err.contains("--workspace needs a value")
+        report.check("lmux CLI binary validates read/send flags and keeps non-hex \\x+3 literal",
                      cliBoundaryOk,
-                     cliBoundaryOk ? "" : "zero=\(cliBadLines0.status):\(cliBadLines0.err) text=\(cliBadLinesText.status):\(cliBadLinesText.err) conflict=\(cliConflictModes.status):\(cliConflictModes.err)")
+                     cliBoundaryOk ? "" : "zero=\(cliBadLines0.status):\(cliBadLines0.err) text=\(cliBadLinesText.status):\(cliBadLinesText.err) conflict=\(cliConflictModes.status):\(cliConflictModes.err) plusHex=\(cliSendPlusHex.status) flags=\(cliSendFlags.status):\(cliSendFlags.err) seen=\(cliSendFlagsSeen) missingWs=\(cliSendMissingWs.status):\(cliSendMissingWs.err)")
     }
 
     // @scenario: 不同 workspace 的終端機互相隔離，背景 workspace 仍可讀取自己的輸出
@@ -442,6 +454,45 @@ func runInspectorTerminalCLIControl() async -> Int32 {
     report.check("inspector-send with background=true delivers input without revealing collapsed Inspector",
                  bgSendOk,
                  bgSendOk ? "" : "bgSendResp=\(bgSendResp) inspectorVisible=\(controller.model.inspectorVisible) output=\(bgSendOutput)")
+
+    // 8b. Background workspace (ws1) default inspector-send while ws2 is selected and collapsed does not reveal ws2's drawer.
+    let bgWsSendResp = controller.handleControl([
+        "cmd": "inspector-send",
+        "token": token1,
+        "text": "echo bg-ws1-send\n"
+    ])
+    let bgWsOutput = await waitFor(4) {
+        let r = controller.handleControl(["cmd": "inspector-read", "token": token1, "mode": "lines", "lines": 20])
+        return r["ok"] as? Bool == true && (r["text"] as? String ?? "").contains("bg-ws1-send")
+    }
+    let bgWsSendOk = bgWsSendResp["ok"] as? Bool == true
+        && bgWsSendResp["visible"] as? Bool == false
+        && !controller.model.inspectorVisible
+        && bgWsOutput
+    report.check("background workspace inspector-send delivers output without revealing selected workspace Inspector",
+                 bgWsSendOk,
+                 bgWsSendOk ? "" : "resp=\(bgWsSendResp) inspectorVisible=\(controller.model.inspectorVisible) output=\(bgWsOutput)")
+
+    // 8c. Non-background inspector-send against an already-open but collapsed Inspector reveals it without stealing focus.
+    controller.ensureFocus()
+    let revealOpenSendResp = controller.handleControl([
+        "cmd": "inspector-send",
+        "token": token2,
+        "text": "echo reveal-existing-send\n"
+    ])
+    let revealOpenOutput = await waitFor(4) {
+        let r = controller.handleControl(["cmd": "inspector-read", "token": token2, "mode": "lines", "lines": 20])
+        return r["ok"] as? Bool == true && (r["text"] as? String ?? "").contains("reveal-existing-send")
+    }
+    let revealOpenSendOk = revealOpenSendResp["ok"] as? Bool == true
+        && revealOpenSendResp["visible"] as? Bool == true
+        && controller.model.inspectorVisible
+        && controller.model.inspectorTab == .terminal
+        && window.firstResponder === pane2.surface
+        && revealOpenOutput
+    report.check("inspector-send against an already-open collapsed Inspector reveals it without stealing focus",
+                 revealOpenSendOk,
+                 revealOpenSendOk ? "" : "resp=\(revealOpenSendResp) visible=\(controller.model.inspectorVisible) tab=\(controller.model.inspectorTab) output=\(revealOpenOutput)")
 
     return finish(report, controller)
 }
