@@ -200,7 +200,7 @@ extension LmuxController {
                     return ["ok": false, "error": "inspector terminal is busy"]
                 }
                 if !background, workspace === model.selected,
-                   !model.inspectorVisible || model.inspectorTab != .terminal {
+                   !model.inspectorVisible || model.inspectorTab != .terminal || existing.window !== window {
                     _ = ensureInspectorTerminalForControl(in: workspace, reveal: true)
                 }
                 terminal = existing
