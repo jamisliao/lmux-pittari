@@ -140,6 +140,22 @@ func runInspectorTerminalCLIControl() async -> Int32 {
     report.check("inspector-read truncates tailLines, strips trailing blanks, and clamps lines 0 and Int.max",
                  tailOk, tailOk ? "" : "tail3=\(tail3Lines) tail0=\(tail0Lines) tailMaxOk=\(tailMaxResp["ok"] ?? "nil")")
 
+    // 3c. Unit checks for tailUTF8 byte cap, newline alignment, trailing-newline fallback, and UTF-8 boundaries.
+    let utf8Zero = LmuxController.tailUTF8("hello", maxBytes: 0)
+    let utf8Exact = LmuxController.tailUTF8("hello", maxBytes: 5)
+    let utf8Newline = LmuxController.tailUTF8("line1\nline2\nline3", maxBytes: 13)
+    let utf8TrailingNL = LmuxController.tailUTF8("abcdefgh\n", maxBytes: 4)
+    let utf8MidScalar = LmuxController.tailUTF8("a中b", maxBytes: 3)
+    let utf8Ok = utf8Zero == ""
+        && utf8Exact == "hello"
+        && utf8Newline == "line2\nline3"
+        && utf8TrailingNL == "fgh\n"
+        && utf8MidScalar == "b"
+        && !utf8MidScalar.contains("\u{FFFD}")
+    report.check("tailUTF8 enforces maxBytes, aligns on newline/UTF-8 scalar boundaries, and avoids U+FFFD",
+                 utf8Ok,
+                 utf8Ok ? "" : "zero=\(utf8Zero.debugDescription) exact=\(utf8Exact.debugDescription) nl=\(utf8Newline.debugDescription) trail=\(utf8TrailingNL.debugDescription) mid=\(utf8MidScalar.debugDescription)")
+
     // @scenario: 透過控制鍵中斷 Inspector 終端機執行中的前景程式
     // 4. Control key (\u{03} Ctrl-C) interrupts a running foreground job.
     _ = controller.handleControl(["cmd": "inspector-send", "token": token1, "text": "sleep 30\n"])
@@ -217,6 +233,20 @@ func runInspectorTerminalCLIControl() async -> Int32 {
     report.check("inspector-send dispatches Ctrl-D, Ctrl-Z, and Esc control keys",
                  otherControlKeysOk,
                  otherControlKeysOk ? "" : "cat=\(catRunning) eof=\(eofObserved) dd1=\(ddRunning1) ctrlZ=\(ctrlZObserved) dd2=\(ddRunning2) esc=\(escObserved)")
+
+    // 4c. Direct control-socket embedded NUL (\u{00}) does not truncate subsequent text in SurfaceView.sendText.
+    let rawNulSend = controller.handleControl([
+        "cmd": "inspector-send",
+        "token": token1,
+        "text": "printf 'nul-raw-%s-after\\n' \"a\u{00}b\"\n"
+    ])
+    let rawNulObserved = await waitFor(4) {
+        let r = controller.handleControl(["cmd": "inspector-read", "token": token1, "mode": "lines", "lines": 10])
+        return r["ok"] as? Bool == true && (r["text"] as? String ?? "").contains("nul-raw-ab-after")
+    }
+    report.check("direct control-socket inspector-send with embedded NUL does not truncate trailing text",
+                 rawNulSend["ok"] as? Bool == true && rawNulObserved,
+                 rawNulObserved ? "" : "resp=\(rawNulSend)")
 
     // @scenario: 密碼輸入期間拒絕讀取與送出到 Inspector 終端機
     // 5. Secure password input blocks both read and send without revealing a collapsed Inspector.

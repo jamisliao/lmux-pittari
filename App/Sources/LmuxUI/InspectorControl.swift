@@ -180,7 +180,7 @@ extension LmuxController {
         return lines.suffix(count).joined(separator: "\n")
     }
 
-    private static func tailUTF8(_ text: String, maxBytes: Int) -> String {
+    static func tailUTF8(_ text: String, maxBytes: Int) -> String {
         guard maxBytes > 0 else { return "" }
         let utf8 = text.utf8
         guard utf8.count > maxBytes else { return text }
