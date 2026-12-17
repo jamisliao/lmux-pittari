@@ -2,7 +2,7 @@ name: inspector-terminal-cli
 created: 2026-12-17
 phase: verify
 preset: standard
-verification: { status: passed, critical: 0, warning: 0, date: 2026-12-17, sha: 88ad10f, mode: incremental, round: 2 }
+verification: { status: passed, critical: 0, warning: 0, date: 2026-12-17, sha: 36d683d, mode: full, round: 3 }
 pipeline:
   proposal: { status: done }
   gherkin: { status: done }
