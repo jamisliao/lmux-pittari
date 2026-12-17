@@ -472,9 +472,31 @@ func runInspectorTerminalCLIControl() async -> Int32 {
             "LMUX_PANE_TOKEN": ""
         ]
         let cliClosedStatus = await runProcess(cli, ["inspector", "status"], env: cliEnv2)
-        report.check("lmux CLI plain status prints closed when Inspector is not open",
-                     cliClosedStatus.status == 0 && cliClosedStatus.out.trimmingCharacters(in: .whitespacesAndNewlines) == "closed",
-                     "status=\(cliClosedStatus.status) out=\(cliClosedStatus.out)")
+        if controller.model.inspectorVisible { controller.toggleInspector() }
+        controller.root.layoutSubtreeIfNeeded()
+        let cliNoOpenSend = await runProcess(cli, ["inspector", "send", "--no-open", "printf 'noopen-%s\\n' fail\\n"], env: cliEnv2)
+        let cliWs2OpenBg = await runProcess(cli, ["inspector", "open", "--background", "--json"], env: cliEnv2)
+        let cliWs2OpenBgObj = (try? JSONSerialization.jsonObject(with: Data(cliWs2OpenBg.out.utf8))) as? [String: Any]
+        let cliWs2SendBg = await runProcess(cli, ["inspector", "send", "--background", "printf 'cli-ws2-bg-%s\\n' ok\\n"], env: cliEnv2)
+        let cliWs2BgOutput = await waitFor(4) {
+            let r = controller.handleControl(["cmd": "inspector-read", "token": token2, "mode": "lines", "lines": 20])
+            return r["ok"] as? Bool == true && (r["text"] as? String ?? "").contains("cli-ws2-bg-ok")
+        }
+        let cliClosedOk = cliClosedStatus.status == 0
+            && cliClosedStatus.out.trimmingCharacters(in: .whitespacesAndNewlines) == "closed"
+            && cliNoOpenSend.status != 0
+            && cliNoOpenSend.err.contains("not open")
+            && cliWs2OpenBg.status == 0
+            && cliWs2OpenBgObj?["visible"] as? Bool == false
+            && cliWs2SendBg.status == 0
+            && cliWs2BgOutput
+            && !controller.model.inspectorVisible
+        report.check("lmux CLI handles closed status, --no-open rejection, and --background open/send without revealing",
+                     cliClosedOk,
+                     cliClosedOk ? "" : "status=\(cliClosedStatus.out) noOpen=\(cliNoOpenSend.status):\(cliNoOpenSend.err) openBg=\(cliWs2OpenBg.status):\(cliWs2OpenBg.out) sendBg=\(cliWs2SendBg.status) out=\(cliWs2BgOutput) visible=\(controller.model.inspectorVisible)")
+        if let existingWs2 = ws2.inspectorTerminal {
+            controller.closeInspectorTerminal(existingWs2, restoringFocus: false)
+        }
     }
 
     // 7. Tokenless in-app pane caller identified via _peerpid: respects allowExternalSend and workspace scoping.
