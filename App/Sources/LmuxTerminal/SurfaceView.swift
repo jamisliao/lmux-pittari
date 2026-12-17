@@ -406,6 +406,9 @@ open class SurfaceView: NSView, NSTextInputClient {
         }
         for ch in text {
             switch ch {
+            case "\u{00}":
+                // Avoid passing embedded NUL to committedTextAction's C-string API, which would truncate the rest of chunk.
+                flush()
             case "\n", "\r":
                 flush()
                 sendKey(keyCode: 0x24, codepoint: 0x0D, text: "\r")

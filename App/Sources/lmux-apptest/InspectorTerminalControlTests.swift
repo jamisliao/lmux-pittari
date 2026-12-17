@@ -352,6 +352,7 @@ func runInspectorTerminalCLIControl() async -> Int32 {
         let cliSendUnknownFlag = await runProcess(cli, ["inspector", "send", "--noopen", "echo nope\\n"], env: cliEnv)
         let cliSendNoText = await runProcess(cli, ["inspector", "send"], env: cliEnv)
         let cliSendTruncHex = await runProcess(cli, ["inspector", "send", "printf 'trunc-hex-%s\\n' '\\x0'\\n"], env: cliEnv)
+        let cliSendNulHex = await runProcess(cli, ["inspector", "send", "printf 'nul-hex-%s-after\\n' '\\x00'\\n"], env: cliEnv)
         let cliServerErr = await runProcess(cli, ["inspector", "status", "--workspace", "nonexistent-ws"], env: cliEnv)
         let cliOpenBgJson = await runProcess(cli, ["inspector", "open", "--background", "--json"], env: cliEnv)
         let cliOpenBgObj = (try? JSONSerialization.jsonObject(with: Data(cliOpenBgJson.out.utf8))) as? [String: Any]
@@ -361,7 +362,7 @@ func runInspectorTerminalCLIControl() async -> Int32 {
         let cliReadJsonObj = (try? JSONSerialization.jsonObject(with: Data(cliReadJson.out.utf8))) as? [String: Any]
         let cliSendFlagsSeen = await waitFor(4) {
             let text = right1.readText(viewportOnly: true)
-            return text.contains("x+3") && text.contains("cli-send-flags") && text.contains("trunc-hex-\\x0")
+            return text.contains("x+3") && text.contains("cli-send-flags") && text.contains("trunc-hex-\\x0") && text.contains("nul-hex-\\x00-after")
         }
         controller.setAutomaticSecureInput(true, for: right1)
         if controller.model.inspectorVisible { controller.toggleInspector() }
@@ -377,6 +378,7 @@ func runInspectorTerminalCLIControl() async -> Int32 {
             && cliSendPlusHex.status == 0
             && cliSendFlags.status == 0
             && cliSendTruncHex.status == 0
+            && cliSendNulHex.status == 0
             && cliSendFlagsSeen
             && cliSendMissingWs.status != 0
             && cliSendMissingWs.err.contains("--workspace needs a value")
@@ -627,6 +629,40 @@ func runInspectorTerminalCLIControl() async -> Int32 {
     report.check("inspector-open cold-launches and reports visible=true when drawer is already open on terminal tab",
                  coldVisibleOpenOk,
                  coldVisibleOpenOk ? "" : "resp=\(coldVisibleOpenResp) visible=\(controller.model.inspectorVisible) tab=\(controller.model.inspectorTab)")
+
+    // 8e. Existing unattached Inspector terminal (background-launched while drawer is already visible on .terminal)
+    //     is attached and reported visible=true on a subsequent non-background inspector-send without stealing focus.
+    if let existingWs2 = ws2.inspectorTerminal {
+        controller.closeInspectorTerminal(existingWs2, restoringFocus: false)
+    }
+    controller.showInspectorTab(.terminal)
+    controller.root.layoutSubtreeIfNeeded()
+    controller.ensureFocus()
+    let bgWhileVisible = controller.handleControl([
+        "cmd": "inspector-open",
+        "token": token2,
+        "background": true
+    ])
+    let wasUnattached = ws2.inspectorTerminal?.window == nil
+    let attachSendResp = controller.handleControl([
+        "cmd": "inspector-send",
+        "token": token2,
+        "text": "printf 'attach-%s\\n' ok\n"
+    ])
+    let attachSendOutput = await waitFor(4) {
+        let r = controller.handleControl(["cmd": "inspector-read", "token": token2, "mode": "lines", "lines": 20])
+        return r["ok"] as? Bool == true && (r["text"] as? String ?? "").contains("attach-ok")
+    }
+    let attachSendOk = bgWhileVisible["ok"] as? Bool == true
+        && wasUnattached
+        && attachSendResp["ok"] as? Bool == true
+        && attachSendResp["visible"] as? Bool == true
+        && ws2.inspectorTerminal?.window === window
+        && window.firstResponder === pane2.surface
+        && attachSendOutput
+    report.check("inspector-send attaches an existing unattached Inspector terminal and reports visible=true",
+                 attachSendOk,
+                 attachSendOk ? "" : "wasUnattached=\(wasUnattached) resp=\(attachSendResp) attached=\(ws2.inspectorTerminal?.window === window) output=\(attachSendOutput)")
 
     return finish(report, controller)
 }

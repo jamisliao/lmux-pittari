@@ -81,7 +81,7 @@ func unescape(_ s: String) -> String {
             var peek = it
             if let h1 = peek.next(), let h2 = peek.next(),
                h1.isHexDigit, h2.isHexDigit,
-               let byte = UInt8(String([h1, h2]), radix: 16) {
+               let byte = UInt8(String([h1, h2]), radix: 16), byte != 0 {
                 it = peek
                 out.append(Character(UnicodeScalar(byte)))
             } else {

@@ -10,6 +10,7 @@ extension LmuxController {
         "inspector terminal cannot control itself via lmux inspector"
     private static let defaultInspectorReadLines = 100
     private static let maxInspectorReadLines = 10_000
+    private static let maxInspectorReadBytes = 1 << 20
 
     private enum InspectorWorkspaceResolution {
         case ok(Workspace)
@@ -159,11 +160,12 @@ extension LmuxController {
                 let buffer = terminal.screenText(rows: clamped + max(viewportRows, 100))
                 rawText = Self.tailLines(buffer, count: clamped)
             }
+            let boundedText = Self.tailUTF8(rawText, maxBytes: Self.maxInspectorReadBytes)
             let running = inspectorTerminalRunningProcess(terminal) ?? ""
             return [
                 "ok": true,
                 "workspace": workspace.id,
-                "text": rawText,
+                "text": boundedText,
                 "running": running,
                 "visible": terminal === visibleInspectorTerminal
             ]
@@ -176,6 +178,22 @@ extension LmuxController {
             lines.removeLast()
         }
         return lines.suffix(count).joined(separator: "\n")
+    }
+
+    private static func tailUTF8(_ text: String, maxBytes: Int) -> String {
+        guard maxBytes > 0 else { return "" }
+        let utf8 = text.utf8
+        guard utf8.count > maxBytes else { return text }
+        var start = utf8.index(utf8.endIndex, offsetBy: -maxBytes)
+        if let newline = utf8[start...].firstIndex(of: UInt8(ascii: "\n")),
+           utf8.index(after: newline) < utf8.endIndex {
+            start = utf8.index(after: newline)
+        } else {
+            while start < utf8.endIndex, (utf8[start] & 0xC0) == 0x80 {
+                start = utf8.index(after: start)
+            }
+        }
+        return String(decoding: utf8[start...], as: UTF8.self)
     }
 
     func handleInspectorSend(_ req: [String: Any]) -> [String: Any] {
