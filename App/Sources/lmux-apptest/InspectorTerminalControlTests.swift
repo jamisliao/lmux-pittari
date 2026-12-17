@@ -253,6 +253,24 @@ func runInspectorTerminalCLIControl() async -> Int32 {
     report.check("inspector-open switches from another visible Inspector tab to terminal without stealing focus",
                  switchedTabOk,
                  switchedTabOk ? "" : "resp=\(switchTabOpen) tab=\(controller.model.inspectorTab)")
+
+    final class InspectorFocusProbe: NSView {
+        override var acceptsFirstResponder: Bool { true }
+    }
+    controller.showInspectorTab(.ask)
+    controller.root.layoutSubtreeIfNeeded()
+    let focusProbe = InspectorFocusProbe()
+    controller.root.rightInspectorHost.addSubview(focusProbe)
+    let probeFocused = window.makeFirstResponder(focusProbe)
+    let switchFromAsk = controller.handleControl(["cmd": "inspector-open", "token": token1])
+    focusProbe.removeFromSuperview()
+    let wasInsideInspectorOk = probeFocused
+        && switchFromAsk["ok"] as? Bool == true
+        && controller.model.inspectorTab == .terminal
+        && window.firstResponder !== focusProbe
+    report.check("inspector-open does not restore stale focus inside rightInspectorHost when switching from another tab",
+                 wasInsideInspectorOk,
+                 wasInsideInspectorOk ? "" : "probeFocused=\(probeFocused) resp=\(switchFromAsk) tab=\(controller.model.inspectorTab)")
     let selfCaller = controller.handleControl(["cmd": "inspector-status", "_peerpid": Int(right1.foregroundPID)])
     report.check("Inspector terminal self-caller without token is denied",
                  selfCaller["ok"] as? Bool == false
@@ -268,23 +286,27 @@ func runInspectorTerminalCLIControl() async -> Int32 {
             "LMUX_PANE_TOKEN": ""
         ]
         let cliStatus = await runProcess(cli, ["inspector", "status", "--json"], env: cliEnv)
+        let cliStatusPlain = await runProcess(cli, ["inspector", "status"], env: cliEnv)
         let cliOpen = await runProcess(cli, ["inspector", "open"], env: cliEnv)
         let cliSendFlag = await runProcess(cli, ["inspector", "send", "--", "echo --workspace literal-flag\\n"], env: cliEnv)
+        let cliSendMultiPos = await runProcess(cli, ["inspector", "send", "echo", "--background", "pos-flag\\n"], env: cliEnv)
         let cliSendBadHex = await runProcess(cli, ["inspector", "send", "echo \\xzz\\n"], env: cliEnv)
         _ = await waitFor(4) {
             let text = right1.readText(viewportOnly: true)
-            return text.contains("literal-flag") && text.contains("xzz")
+            return text.contains("literal-flag") && text.contains("--background pos-flag") && text.contains("xzz")
         }
         let cliRead = await runProcess(cli, ["inspector", "read", "--lines", "30"], env: cliEnv)
         let cliStatusObj = (try? JSONSerialization.jsonObject(with: Data(cliStatus.out.utf8))) as? [String: Any]
         let cliOutputSeen = cliRead.status == 0
             && cliRead.out.contains("literal-flag")
+            && cliRead.out.contains("--background pos-flag")
             && cliRead.out.contains("xzz")
         report.check("lmux CLI binary executes inspector status/open/send/read over control socket",
                      cliStatus.status == 0 && cliStatusObj?["open"] as? Bool == true
+                     && cliStatusPlain.status == 0 && cliStatusPlain.out.hasPrefix("open (visible, ")
                      && cliOpen.status == 0 && cliOpen.out.contains("inspector open \(ws1.id)")
-                     && cliSendFlag.status == 0 && cliSendBadHex.status == 0 && cliOutputSeen,
-                     "status=\(cliStatus.status) open=\(cliOpen.status):\(cliOpen.out) sendFlag=\(cliSendFlag.err) sendBadHex=\(cliSendBadHex.err)")
+                     && cliSendFlag.status == 0 && cliSendMultiPos.status == 0 && cliSendBadHex.status == 0 && cliOutputSeen,
+                     "status=\(cliStatus.status) plain=\(cliStatusPlain.status):\(cliStatusPlain.out) open=\(cliOpen.status):\(cliOpen.out) sendFlag=\(cliSendFlag.err) multiPos=\(cliSendMultiPos.err) sendBadHex=\(cliSendBadHex.err)")
 
         // Verify valid \xHH hex-escape decoding in lmux CLI (sending \x03 interrupts sleep).
         let cliStartSleep = await runProcess(cli, ["inspector", "send", "sleep 30\\n"], env: cliEnv)
@@ -327,6 +349,8 @@ func runInspectorTerminalCLIControl() async -> Int32 {
         report.check("lmux CLI binary validates read/send flags and keeps non-hex \\x+3 literal",
                      cliBoundaryOk,
                      cliBoundaryOk ? "" : "zero=\(cliBadLines0.status):\(cliBadLines0.err) text=\(cliBadLinesText.status):\(cliBadLinesText.err) conflict=\(cliConflictModes.status):\(cliConflictModes.err) plusHex=\(cliSendPlusHex.status) flags=\(cliSendFlags.status):\(cliSendFlags.err) seen=\(cliSendFlagsSeen) missingWs=\(cliSendMissingWs.status):\(cliSendMissingWs.err)")
+    } else {
+        report.check("lmux CLI binDir is configured", false, "paths.binDir is nil")
     }
 
     // @scenario: 不同 workspace 的終端機互相隔離，背景 workspace 仍可讀取自己的輸出
