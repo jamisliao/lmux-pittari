@@ -263,11 +263,13 @@ func runInspectorTerminalCLIControl() async -> Int32 {
     controller.root.rightInspectorHost.addSubview(focusProbe)
     let probeFocused = window.makeFirstResponder(focusProbe)
     let switchFromAsk = controller.handleControl(["cmd": "inspector-open", "token": token1])
+    let responderAfterSwitch = window.firstResponder
     focusProbe.removeFromSuperview()
     let wasInsideInspectorOk = probeFocused
         && switchFromAsk["ok"] as? Bool == true
         && controller.model.inspectorTab == .terminal
-        && window.firstResponder !== focusProbe
+        && responderAfterSwitch === central1
+        && responderAfterSwitch !== focusProbe
     report.check("inspector-open does not restore stale focus inside rightInspectorHost when switching from another tab",
                  wasInsideInspectorOk,
                  wasInsideInspectorOk ? "" : "probeFocused=\(probeFocused) resp=\(switchFromAsk) tab=\(controller.model.inspectorTab)")
