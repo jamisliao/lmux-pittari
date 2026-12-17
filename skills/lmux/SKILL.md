@@ -33,11 +33,11 @@ reference: https://github.com/jamisliao/lmux-pittari/blob/main/docs/agents.md
   same authorized pane after a timeout.
 - `lmux inspector status [--json]` checks your workspace's right Inspector terminal (`open`,
   `visible`, foreground `running` process, `passwordInput`).
-- `lmux inspector open [--background]` launches your workspace's right Inspector terminal and
+- `lmux inspector open [--background] [--json]` launches your workspace's right Inspector terminal and
   reveals it (unless `--background`) without stealing keyboard focus.
 - `lmux inspector read [--lines N | --viewport | --all] [--json]` reads clean plain-text output
-  from your workspace's right Inspector terminal (default: last 100 rows; blocked during password
-  prompts).
+  from your workspace's right Inspector terminal (default: last 100 rows; `--lines` and `--all` are
+  silently capped to the trailing 10,000 rows and 1 MiB UTF-8; blocked during password prompts).
 - `lmux inspector send [--background] [--no-open] TEXT` sends text or keys (`\n`, `\r`, `\x03` for
   Ctrl-C, `\x04` for Ctrl-D, `\x1a` for Ctrl-Z, `\x1b` for Esc) to your workspace's right Inspector
   terminal. Auto-opens and reveals it without stealing focus unless `--no-open` / `--background` is

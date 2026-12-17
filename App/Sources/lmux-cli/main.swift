@@ -8,13 +8,15 @@
 //   lmux list [--json]              workspaces and panes: ids, titles, cwd, agent state
 //   lmux wait ID [--until S] [--timeout SECS] [--json]
 //                                   block until a pane's (or workspace's) agent gets there, print it
-//   lmux inspector status [--json]  inspect this workspace's right Inspector terminal state
-//   lmux inspector open [--background]
+//   lmux inspector status [--json] [--workspace ID]
+//                                   inspect this workspace's right Inspector terminal state
+//   lmux inspector open [--background] [--json] [--workspace ID]
 //                                   launch/reveal this workspace's Inspector terminal without stealing focus
-//   lmux inspector read [--lines N | --viewport | --all] [--json]
-//                                   read plain-text output from this workspace's Inspector terminal
-//   lmux inspector send [--background] [--no-open] TEXT
+//   lmux inspector read [--lines N | --viewport | --all] [--json] [--workspace ID]
+//                                   read plain-text output (capped at trailing 10,000 rows / 1 MiB UTF-8)
+//   lmux inspector send [--background] [--no-open] [--workspace ID] [--] TEXT
 //                                   type text/keys ("\n", "\x03", ...) into this workspace's Inspector terminal
+//                                   (--workspace is only for external callers when allowExternalSend is enabled)
 //
 // Talks to $LMUX_CONTROL_SOCKET, else the control socket of $LMUX_STATE_DIR (the app's own
 // rule, see LmuxPaths.socketDir), else ~/Library/Application Support/lmux/control.sock.
@@ -32,10 +34,11 @@ func usage() -> Never {
            lmux list [--json]
            lmux wait PANE|WORKSPACE [--until idle|done|needs-you|any] [--timeout SECS] [--json]
            lmux ask (--spec PATH|- | --wait ID) [--timeout SECS] [--pane ID] [--lenient]
-           lmux inspector status [--json]
-           lmux inspector open [--background]
-           lmux inspector read [--lines N | --viewport | --all] [--json]
-           lmux inspector send [--background] [--no-open] TEXT
+           lmux inspector status [--json] [--workspace ID]
+           lmux inspector open [--background] [--json] [--workspace ID]
+           lmux inspector read [--lines N | --viewport | --all] [--json] [--workspace ID]
+           lmux inspector send [--background] [--no-open] [--workspace ID] [--] TEXT
+             (--workspace is for external callers when allowExternalSend is enabled; read caps at trailing 10,000 rows / 1 MiB)
 
     """.utf8))
     exit(2)
