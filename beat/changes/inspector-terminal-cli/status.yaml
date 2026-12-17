@@ -1,7 +1,8 @@
 name: inspector-terminal-cli
 created: 2026-12-17
-phase: implement
+phase: verify
 preset: standard
+verification: { status: issues-found, critical: 0, warning: 5, date: 2026-12-17, sha: 0f2158f, mode: full, round: 1 }
 pipeline:
   proposal: { status: done }
   gherkin: { status: done }

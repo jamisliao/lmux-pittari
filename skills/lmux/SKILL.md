@@ -1,6 +1,6 @@
 ---
 name: lmux
-description: Drive the lmux terminal from inside it - open a workspace running another agent (Codex, Claude Code, any CLI), wait for it to finish or need the user, and read its result. Use when running in an lmux pane ($LMUX_PANE_ID is set) and the user asks to hand work to another agent, run something in a new workspace, or wait for another pane.
+description: Drive the lmux terminal from inside it - open a workspace running another agent (Codex, Claude Code, any CLI), wait for it to finish or need the user, read/control this workspace's right Inspector terminal, and read its result. Use when running in an lmux pane ($LMUX_PANE_ID is set) and the user asks to hand work to another agent, run something in a new workspace, wait for another pane, or inspect/control the right Inspector terminal.
 ---
 
 # lmux
@@ -39,9 +39,9 @@ reference: https://github.com/jamisliao/lmux-pittari/blob/main/docs/agents.md
   from your workspace's right Inspector terminal (default: last 100 rows; blocked during password
   prompts).
 - `lmux inspector send [--background] [--no-open] TEXT` sends text or keys (`\n`, `\r`, `\x03` for
-  Ctrl-C, `\x04` for Ctrl-D, `\x1b` for Esc) to your workspace's right Inspector terminal. Auto-opens
-  and reveals it without stealing focus unless `--no-open` / `--background` is set. Scoped strictly
-  to your own workspace.
+  Ctrl-C, `\x04` for Ctrl-D, `\x1a` for Ctrl-Z, `\x1b` for Esc) to your workspace's right Inspector
+  terminal. Auto-opens and reveals it without stealing focus unless `--no-open` / `--background` is
+  set. Scoped strictly to your own workspace.
 
 ## Hand a task to another agent
 

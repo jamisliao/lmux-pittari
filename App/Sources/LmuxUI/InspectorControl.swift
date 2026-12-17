@@ -31,6 +31,18 @@ extension LmuxController {
         if isInspectorPeer(peerPID) {
             return .error(Self.inspectorSelfCallerError)
         }
+        if let caller = callerPane(token: nil, peerPID: peerPID) {
+            guard allowExternalSend else {
+                return .error(Self.externalSendOff)
+            }
+            guard let workspace = caller.workspace else {
+                return .error("calling pane has no workspace")
+            }
+            if let requested = req["workspace"] as? String, !requested.isEmpty, requested != workspace.id {
+                return .error("cross-workspace inspector access is denied")
+            }
+            return .ok(workspace)
+        }
         guard allowExternalSend else {
             return .error(Self.externalSendOff)
         }
@@ -50,10 +62,16 @@ extension LmuxController {
         if reveal, workspace === model.selected,
            !model.inspectorVisible || model.inspectorTab != .terminal {
             let previousResponder = window?.firstResponder
+            let wasInsideInspector: Bool = {
+                guard let view = previousResponder as? NSView, let host = root?.rightInspectorHost else { return false }
+                return view.isDescendant(of: host)
+            }()
             showInspectorTab(.terminal)
             pendingInspectorTerminalFocus = nil
             root?.layoutSubtreeIfNeeded()
-            if let previousResponder, window?.firstResponder !== previousResponder {
+            if !wasInsideInspector, let previousResponder,
+               (previousResponder as? NSView)?.window === window || !(previousResponder is NSView),
+               window?.firstResponder !== previousResponder {
                 window?.makeFirstResponder(previousResponder)
             }
         }
@@ -157,10 +175,19 @@ extension LmuxController {
         case .error(let msg):
             return ["ok": false, "error": msg]
         case .ok(let workspace):
+            if secureKeyboardEntry {
+                return ["ok": false, "error": Self.inspectorSecureInputError]
+            }
             let allowOpen = req["open"] as? Bool ?? true
             let background = req["background"] as? Bool == true
             let terminal: SurfaceView
             if let existing = workspace.inspectorTerminal, existing.surface != nil {
+                if existing.passwordInput {
+                    return ["ok": false, "error": Self.inspectorSecureInputError]
+                }
+                if existing.inputHeld {
+                    return ["ok": false, "error": "inspector terminal is busy"]
+                }
                 if !background, workspace === model.selected,
                    !model.inspectorVisible || model.inspectorTab != .terminal {
                     _ = ensureInspectorTerminalForControl(in: workspace, reveal: true)

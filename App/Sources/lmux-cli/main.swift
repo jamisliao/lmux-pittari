@@ -78,8 +78,10 @@ func unescape(_ s: String) -> String {
         case "t": out.append("\t")
         case "\\": out.append("\\")
         case "x":
-            if let h1 = it.next(), let h2 = it.next(),
+            var peek = it
+            if let h1 = peek.next(), let h2 = peek.next(),
                let byte = UInt8(String([h1, h2]), radix: 16) {
+                it = peek
                 out.append(Character(UnicodeScalar(byte)))
             } else {
                 out.append("\\x")
@@ -411,26 +413,41 @@ func inspector(_ args: ArraySlice<String>) -> Never {
         }
         if let ws = o["--workspace"], !ws.isEmpty { req["workspace"] = ws }
     case "send":
-        let (o, rest) = parse(tail, options: ["--workspace"])
         var background = false
         var open = true
+        var workspace: String? = nil
         var textParts: [String] = []
         var parsingFlags = true
-        for arg in rest {
-            if parsingFlags && arg == "--" {
+        var i = tail.startIndex
+        while i < tail.endIndex {
+            let arg = tail[i]
+            if parsingFlags {
+                if arg == "--" {
+                    parsingFlags = false
+                    i = tail.index(after: i)
+                    continue
+                }
+                if arg == "--background" {
+                    background = true
+                    i = tail.index(after: i)
+                    continue
+                }
+                if arg == "--no-open" {
+                    open = false
+                    i = tail.index(after: i)
+                    continue
+                }
+                if arg == "--workspace" {
+                    let next = tail.index(after: i)
+                    guard next < tail.endIndex else { fail("--workspace needs a value") }
+                    workspace = tail[next]
+                    i = tail.index(after: next)
+                    continue
+                }
                 parsingFlags = false
-                continue
             }
-            if parsingFlags && arg == "--background" {
-                background = true
-                continue
-            }
-            if parsingFlags && arg == "--no-open" {
-                open = false
-                continue
-            }
-            parsingFlags = false
             textParts.append(arg)
+            i = tail.index(after: i)
         }
         guard !textParts.isEmpty else { usage() }
         req = [
@@ -439,7 +456,7 @@ func inspector(_ args: ArraySlice<String>) -> Never {
             "background": background,
             "open": open
         ]
-        if let ws = o["--workspace"], !ws.isEmpty { req["workspace"] = ws }
+        if let ws = workspace, !ws.isEmpty { req["workspace"] = ws }
     default:
         usage()
     }

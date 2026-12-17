@@ -29,7 +29,8 @@ func runInspectorTerminalCLIControl() async -> Int32 {
     let deniedExternal = controller.handleControl(["cmd": "inspector-status"])
     controller.allowExternalSendAtLaunch = prevExternalAtLaunch
     report.check("unauthenticated external inspector-status is denied",
-                 deniedExternal["ok"] as? Bool == false)
+                 deniedExternal["ok"] as? Bool == false
+                 && (deniedExternal["error"] as? String ?? "").contains("allowExternalSend"))
 
     // 2. Closed state with valid workspace token.
     if controller.model.inspectorVisible { controller.toggleInspector() }
@@ -42,7 +43,8 @@ func runInspectorTerminalCLIControl() async -> Int32 {
                  && (closedStatus["running"] as? String ?? "") == "")
     let closedRead = controller.handleControl(["cmd": "inspector-read", "token": token1])
     report.check("inspector-read fails when Inspector terminal is not open",
-                 closedRead["ok"] as? Bool == false)
+                 closedRead["ok"] as? Bool == false
+                 && (closedRead["error"] as? String ?? "").contains("not open"))
     let noOpenSend = controller.handleControl([
         "cmd": "inspector-send",
         "token": token1,
@@ -50,7 +52,9 @@ func runInspectorTerminalCLIControl() async -> Int32 {
         "open": false
     ])
     report.check("inspector-send with open=false fails when closed",
-                 noOpenSend["ok"] as? Bool == false && ws1.inspectorTerminal == nil)
+                 noOpenSend["ok"] as? Bool == false
+                 && (noOpenSend["error"] as? String ?? "").contains("not open")
+                 && ws1.inspectorTerminal == nil)
 
     // @scenario: 從中央終端機送出指令時自動開啟 Inspector 終端機、不搶焦點並可讀取輸出
     // 3. inspector-send auto-launches and reveals Inspector without stealing focus from central pane.
@@ -125,16 +129,62 @@ func runInspectorTerminalCLIControl() async -> Int32 {
                  sleepStopped && resumedOutput ? "" : "sleepStopped=\(sleepStopped) resumedOutput=\(resumedOutput)")
 
     // @scenario: 密碼輸入期間拒絕讀取與送出到 Inspector 終端機
-    // 5. Secure password input blocks both read and send.
+    // 5. Secure password input blocks both read and send without revealing a collapsed Inspector.
     controller.setAutomaticSecureInput(true, for: right1)
+    if controller.model.inspectorVisible { controller.toggleInspector() }
+    controller.root.layoutSubtreeIfNeeded()
     let secStatus = controller.handleControl(["cmd": "inspector-status", "token": token1])
     let secRead = controller.handleControl(["cmd": "inspector-read", "token": token1])
     let secSend = controller.handleControl(["cmd": "inspector-send", "token": token1, "text": "echo secret\n"])
-    report.check("password input blocks inspector-read and inspector-send",
+    report.check("password input blocks inspector-read and inspector-send without revealing",
                  secStatus["passwordInput"] as? Bool == true
                  && secRead["ok"] as? Bool == false
-                 && secSend["ok"] as? Bool == false)
+                 && (secRead["error"] as? String ?? "").contains("secure password input")
+                 && secSend["ok"] as? Bool == false
+                 && (secSend["error"] as? String ?? "").contains("secure password input")
+                 && !controller.model.inspectorVisible)
     controller.setAutomaticSecureInput(false, for: right1)
+
+    // 5b. inspector-open reveals without stealing focus, and self-caller peer is denied even with allowExternalSend.
+    let openResp = controller.handleControl(["cmd": "inspector-open", "token": token1])
+    let openedAgain = await waitFor(2) {
+        openResp["ok"] as? Bool == true
+            && controller.model.inspectorVisible
+            && controller.model.inspectorTab == .terminal
+            && window.firstResponder === central1
+    }
+    report.check("inspector-open reveals Inspector terminal without stealing focus", openedAgain)
+    let selfCaller = controller.handleControl(["cmd": "inspector-status", "_peerpid": Int(right1.foregroundPID)])
+    report.check("Inspector terminal self-caller without token is denied",
+                 selfCaller["ok"] as? Bool == false
+                 && (selfCaller["error"] as? String ?? "").contains("cannot control itself"))
+
+    // 5c. End-to-end lmux CLI binary over control socket (status, send with -- and malformed \x, read).
+    if let binDir = paths.binDir {
+        let cli = binDir.appendingPathComponent("lmux").path
+        let cliEnv = [
+            "LMUX_CONTROL_SOCKET": paths.controlSocket,
+            "LMUX_PANE_ID": pane1.id,
+            "LMUX_PANE_NONCE": token1,
+            "LMUX_PANE_TOKEN": ""
+        ]
+        let cliStatus = await runProcess(cli, ["inspector", "status", "--json"], env: cliEnv)
+        let cliSendFlag = await runProcess(cli, ["inspector", "send", "--", "echo --workspace literal-flag\\n"], env: cliEnv)
+        let cliSendBadHex = await runProcess(cli, ["inspector", "send", "echo \\xzz\\n"], env: cliEnv)
+        _ = await waitFor(4) {
+            let text = right1.readText(viewportOnly: true)
+            return text.contains("literal-flag") && text.contains("xzz")
+        }
+        let cliRead = await runProcess(cli, ["inspector", "read", "--lines", "30"], env: cliEnv)
+        let cliStatusObj = (try? JSONSerialization.jsonObject(with: Data(cliStatus.out.utf8))) as? [String: Any]
+        let cliOutputSeen = cliRead.status == 0
+            && cliRead.out.contains("literal-flag")
+            && cliRead.out.contains("xzz")
+        report.check("lmux CLI binary executes inspector status/send/read over control socket",
+                     cliStatus.status == 0 && cliStatusObj?["open"] as? Bool == true
+                     && cliSendFlag.status == 0 && cliSendBadHex.status == 0 && cliOutputSeen,
+                     "status=\(cliStatus.status) statusOut=\(cliStatus.out) sendFlag=\(cliSendFlag.err) sendBadHex=\(cliSendBadHex.err)")
+    }
 
     // @scenario: 不同 workspace 的終端機互相隔離，背景 workspace 仍可讀取自己的輸出
     // 6. Cross-workspace isolation.
@@ -157,7 +207,9 @@ func runInspectorTerminalCLIControl() async -> Int32 {
     report.check("workspace 2 cannot read workspace 1's Inspector terminal",
                  ws2Status["ok"] as? Bool == true && ws2Status["open"] as? Bool == false
                  && ws2Read["ok"] as? Bool == false
-                 && crossWorkspace["ok"] as? Bool == false)
+                 && (ws2Read["error"] as? String ?? "").contains("not open")
+                 && crossWorkspace["ok"] as? Bool == false
+                 && (crossWorkspace["error"] as? String ?? "").contains("cross-workspace"))
     report.check("workspace 1 can still read its own Inspector terminal while in background",
                  ws1BgRead["ok"] as? Bool == true
                  && (ws1BgRead["text"] as? String ?? "").contains("inspector-cli-hello"))
