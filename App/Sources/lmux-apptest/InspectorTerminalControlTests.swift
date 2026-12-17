@@ -221,7 +221,16 @@ func runInspectorTerminalCLIControl() async -> Int32 {
                  && !controller.model.inspectorVisible)
     controller.setAutomaticSecureInput(false, for: right1)
 
-    // 5b. inspector-open reveals without stealing focus, and self-caller peer is denied even with allowExternalSend.
+    // 5b. inspector-open reveals without stealing focus (from collapsed AND from another visible tab),
+    //     inputHeld rejects busy send without revealing, and self-caller peer is denied even with allowExternalSend.
+    right1.inputHeld = true
+    let busySend = controller.handleControl(["cmd": "inspector-send", "token": token1, "text": "echo busy\n"])
+    right1.inputHeld = false
+    report.check("inputHeld blocks inspector-send without revealing collapsed Inspector",
+                 busySend["ok"] as? Bool == false
+                 && (busySend["error"] as? String ?? "").contains("busy")
+                 && !controller.model.inspectorVisible)
+
     let openResp = controller.handleControl(["cmd": "inspector-open", "token": token1])
     let openedAgain = await waitFor(2) {
         openResp["ok"] as? Bool == true
@@ -231,6 +240,19 @@ func runInspectorTerminalCLIControl() async -> Int32 {
             && window.firstResponder === central1
     }
     report.check("inspector-open reveals Inspector terminal without stealing focus", openedAgain)
+
+    controller.showInspectorTab(.documents)
+    controller.root.layoutSubtreeIfNeeded()
+    controller.ensureFocus()
+    let switchTabOpen = controller.handleControl(["cmd": "inspector-open", "token": token1])
+    let switchedTabOk = switchTabOpen["ok"] as? Bool == true
+        && switchTabOpen["visible"] as? Bool == true
+        && controller.model.inspectorVisible
+        && controller.model.inspectorTab == .terminal
+        && window.firstResponder === central1
+    report.check("inspector-open switches from another visible Inspector tab to terminal without stealing focus",
+                 switchedTabOk,
+                 switchedTabOk ? "" : "resp=\(switchTabOpen) tab=\(controller.model.inspectorTab)")
     let selfCaller = controller.handleControl(["cmd": "inspector-status", "_peerpid": Int(right1.foregroundPID)])
     report.check("Inspector terminal self-caller without token is denied",
                  selfCaller["ok"] as? Bool == false
@@ -246,6 +268,7 @@ func runInspectorTerminalCLIControl() async -> Int32 {
             "LMUX_PANE_TOKEN": ""
         ]
         let cliStatus = await runProcess(cli, ["inspector", "status", "--json"], env: cliEnv)
+        let cliOpen = await runProcess(cli, ["inspector", "open"], env: cliEnv)
         let cliSendFlag = await runProcess(cli, ["inspector", "send", "--", "echo --workspace literal-flag\\n"], env: cliEnv)
         let cliSendBadHex = await runProcess(cli, ["inspector", "send", "echo \\xzz\\n"], env: cliEnv)
         _ = await waitFor(4) {
@@ -257,10 +280,11 @@ func runInspectorTerminalCLIControl() async -> Int32 {
         let cliOutputSeen = cliRead.status == 0
             && cliRead.out.contains("literal-flag")
             && cliRead.out.contains("xzz")
-        report.check("lmux CLI binary executes inspector status/send/read over control socket",
+        report.check("lmux CLI binary executes inspector status/open/send/read over control socket",
                      cliStatus.status == 0 && cliStatusObj?["open"] as? Bool == true
+                     && cliOpen.status == 0 && cliOpen.out.contains("inspector open \(ws1.id)")
                      && cliSendFlag.status == 0 && cliSendBadHex.status == 0 && cliOutputSeen,
-                     "status=\(cliStatus.status) statusOut=\(cliStatus.out) sendFlag=\(cliSendFlag.err) sendBadHex=\(cliSendBadHex.err)")
+                     "status=\(cliStatus.status) open=\(cliOpen.status):\(cliOpen.out) sendFlag=\(cliSendFlag.err) sendBadHex=\(cliSendBadHex.err)")
 
         // Verify valid \xHH hex-escape decoding in lmux CLI (sending \x03 interrupts sleep).
         let cliStartSleep = await runProcess(cli, ["inspector", "send", "sleep 30\\n"], env: cliEnv)
@@ -400,6 +424,24 @@ func runInspectorTerminalCLIControl() async -> Int32 {
     report.check("inspector-open with background=true launches without revealing collapsed Inspector",
                  bgOpenOk,
                  bgOpenOk ? "" : "bgOpenResp=\(bgOpenResp) inspectorVisible=\(controller.model.inspectorVisible)")
+
+    let bgSendResp = controller.handleControl([
+        "cmd": "inspector-send",
+        "token": token2,
+        "text": "echo bg-send-ok\n",
+        "background": true
+    ])
+    let bgSendOutput = await waitFor(4) {
+        let r = controller.handleControl(["cmd": "inspector-read", "token": token2, "mode": "lines", "lines": 20])
+        return r["ok"] as? Bool == true && (r["text"] as? String ?? "").contains("bg-send-ok")
+    }
+    let bgSendOk = bgSendResp["ok"] as? Bool == true
+        && bgSendResp["visible"] as? Bool == false
+        && !controller.model.inspectorVisible
+        && bgSendOutput
+    report.check("inspector-send with background=true delivers input without revealing collapsed Inspector",
+                 bgSendOk,
+                 bgSendOk ? "" : "bgSendResp=\(bgSendResp) inspectorVisible=\(controller.model.inspectorVisible) output=\(bgSendOutput)")
 
     return finish(report, controller)
 }
