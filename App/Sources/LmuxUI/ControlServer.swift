@@ -436,6 +436,14 @@ extension LmuxController {
             return handleAskCreate(req)
         case "ask-ack":
             return handleAskAck(req)
+        case "inspector-status":
+            return handleInspectorStatus(req)
+        case "inspector-open":
+            return handleInspectorOpen(req)
+        case "inspector-read":
+            return handleInspectorRead(req)
+        case "inspector-send":
+            return handleInspectorSend(req)
         default:
             return ["ok": false, "error": "unknown command"]
         }

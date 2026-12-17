@@ -397,7 +397,7 @@ open class SurfaceView: NSView, NSTextInputClient {
     /// lmux: type `text` into the terminal as key input (not a paste);
     /// "\n" presses Return. Used by `lmux send`.
     public func sendText(_ text: String) {
-        guard let surface else { return }
+        guard surface != nil else { return }
         var chunk = ""
         func flush() {
             guard !chunk.isEmpty else { return }
@@ -405,23 +405,23 @@ open class SurfaceView: NSView, NSTextInputClient {
             chunk = ""
         }
         for ch in text {
-            if ch == "\n" || ch == "\r" {
+            switch ch {
+            case "\n", "\r":
                 flush()
-                var ev = ghostty_input_key_s()
-                ev.action = GHOSTTY_ACTION_PRESS
-                ev.keycode = 0x24  // kVK_Return
-                ev.mods = GHOSTTY_MODS_NONE
-                ev.consumed_mods = GHOSTTY_MODS_NONE
-                ev.composing = false
-                ev.unshifted_codepoint = 0x0D
-                _ = "\r".withCString { ptr in
-                    ev.text = ptr
-                    return ghostty_surface_key(surface, ev)
-                }
-                ev.action = GHOSTTY_ACTION_RELEASE
-                ev.text = nil
-                _ = ghostty_surface_key(surface, ev)
-            } else {
+                sendKey(keyCode: 0x24, codepoint: 0x0D, text: "\r")
+            case "\u{03}":
+                flush()
+                sendKey(keyCode: 0x08, codepoint: 0x63, control: true)
+            case "\u{04}":
+                flush()
+                sendKey(keyCode: 0x02, codepoint: 0x64, control: true)
+            case "\u{1A}":
+                flush()
+                sendKey(keyCode: 0x06, codepoint: 0x7A, control: true)
+            case "\u{1B}":
+                flush()
+                sendKey(keyCode: 0x35, codepoint: 0x1B)
+            default:
                 chunk.append(ch)
             }
         }
