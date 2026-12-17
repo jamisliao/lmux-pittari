@@ -66,13 +66,15 @@ func runInspectorTerminalCLIControl() async -> Int32 {
     let sentAndRevealed = await waitFor(4) {
         guard let right = ws1.inspectorTerminal else { return false }
         return sendResp["ok"] as? Bool == true
+            && sendResp["visible"] as? Bool == true
             && controller.model.inspectorVisible
             && controller.model.inspectorTab == .terminal
             && !controller.root.rightInspectorHost.isHidden
             && controller.visibleInspectorTerminal === right
             && right.foregroundPID > 0
     }
-    report.check("inspector-send auto-opens and reveals Inspector terminal", sentAndRevealed)
+    report.check("inspector-send auto-opens and reveals Inspector terminal", sentAndRevealed,
+                 sentAndRevealed ? "" : "sendResp=\(sendResp)")
     report.check("inspector-send does not steal keyboard focus from central pane",
                  window.firstResponder === central1)
 
@@ -98,6 +100,32 @@ func runInspectorTerminalCLIControl() async -> Int32 {
                  && (viewportResp["text"] as? String ?? "").contains("inspector-cli-hello")
                  && allResp["ok"] as? Bool == true
                  && (allResp["text"] as? String ?? "").contains("inspector-cli-hello"))
+
+    // 3b. inspector-read tailLines truncation, trailing-blank stripping, and lines <= 0 clamping.
+    _ = controller.handleControl([
+        "cmd": "inspector-send",
+        "token": token1,
+        "text": "for i in 1 2 3 4 5 6 7 8 9 10; do echo TAIL-$i; done\n"
+    ])
+    _ = await waitFor(4) {
+        let r = controller.handleControl(["cmd": "inspector-read", "token": token1, "mode": "lines", "lines": 20])
+        return (r["text"] as? String ?? "").contains("TAIL-10")
+    }
+    let tail3Resp = controller.handleControl(["cmd": "inspector-read", "token": token1, "mode": "lines", "lines": 3])
+    let tail3Text = tail3Resp["text"] as? String ?? ""
+    let tail3Lines = tail3Text.split(separator: "\n", omittingEmptySubsequences: false)
+    let tail0Resp = controller.handleControl(["cmd": "inspector-read", "token": token1, "mode": "lines", "lines": 0])
+    let tail0Text = tail0Resp["text"] as? String ?? ""
+    let tail0Lines = tail0Text.split(separator: "\n", omittingEmptySubsequences: false)
+    let tailOk = tail3Resp["ok"] as? Bool == true
+        && tail3Lines.count == 3
+        && !tail3Text.contains("TAIL-1\n")
+        && !(tail3Lines.last?.trimmingCharacters(in: .whitespaces).isEmpty ?? true)
+        && tail0Resp["ok"] as? Bool == true
+        && tail0Lines.count == 1
+        && !(tail0Lines.first?.trimmingCharacters(in: .whitespaces).isEmpty ?? true)
+    report.check("inspector-read truncates tailLines, strips trailing blanks, and clamps lines <= 0 to 1",
+                 tailOk, tailOk ? "" : "tail3=\(tail3Lines) tail0=\(tail0Lines)")
 
     // @scenario: 透過控制鍵中斷 Inspector 終端機執行中的前景程式
     // 4. Control key (\u{03} Ctrl-C) interrupts a running foreground job.
@@ -128,6 +156,54 @@ func runInspectorTerminalCLIControl() async -> Int32 {
                  sleepStopped && resumedOutput,
                  sleepStopped && resumedOutput ? "" : "sleepStopped=\(sleepStopped) resumedOutput=\(resumedOutput)")
 
+    // 4b. Other control keys: Ctrl-D (\u{04}), Ctrl-Z (\u{1A}), and Esc (\u{1B}).
+    _ = controller.handleControl(["cmd": "inspector-send", "token": token1, "text": "cat; echo eof-ctrl-d\n"])
+    let catRunning = await waitFor(4) {
+        let s = controller.handleControl(["cmd": "inspector-status", "token": token1])
+        return s["ok"] as? Bool == true && (s["running"] as? String) == "cat"
+    }
+    _ = controller.handleControl(["cmd": "inspector-send", "token": token1, "text": "\u{04}"])
+    let eofObserved = await waitFor(4) {
+        let r = controller.handleControl(["cmd": "inspector-read", "token": token1, "mode": "lines", "lines": 20])
+        return (r["text"] as? String ?? "").contains("eof-ctrl-d")
+    }
+    _ = controller.handleControl([
+        "cmd": "inspector-send",
+        "token": token1,
+        "text": "stty raw -echo; dd bs=1 count=1 2>/dev/null | od -An -tx1; stty sane; echo ctrl-byte-done\n"
+    ])
+    let ddRunning1 = await waitFor(4) {
+        let s = controller.handleControl(["cmd": "inspector-status", "token": token1])
+        let proc = s["running"] as? String ?? ""
+        return s["ok"] as? Bool == true && (proc == "dd" || proc == "od")
+    }
+    _ = controller.handleControl(["cmd": "inspector-send", "token": token1, "text": "\u{1A}"])
+    let ctrlZObserved = await waitFor(4) {
+        let r = controller.handleControl(["cmd": "inspector-read", "token": token1, "mode": "lines", "lines": 10])
+        let text = r["text"] as? String ?? ""
+        return text.contains("1a") && text.contains("ctrl-byte-done")
+    }
+    _ = controller.handleControl([
+        "cmd": "inspector-send",
+        "token": token1,
+        "text": "stty raw -echo; dd bs=1 count=1 2>/dev/null | od -An -tx1; stty sane; echo esc-byte-done\n"
+    ])
+    let ddRunning2 = await waitFor(4) {
+        let s = controller.handleControl(["cmd": "inspector-status", "token": token1])
+        let proc = s["running"] as? String ?? ""
+        return s["ok"] as? Bool == true && (proc == "dd" || proc == "od")
+    }
+    _ = controller.handleControl(["cmd": "inspector-send", "token": token1, "text": "\u{1B}"])
+    let escObserved = await waitFor(4) {
+        let r = controller.handleControl(["cmd": "inspector-read", "token": token1, "mode": "lines", "lines": 10])
+        let text = r["text"] as? String ?? ""
+        return text.contains("1b") && text.contains("esc-byte-done")
+    }
+    let otherControlKeysOk = catRunning && eofObserved && ddRunning1 && ctrlZObserved && ddRunning2 && escObserved
+    report.check("inspector-send dispatches Ctrl-D, Ctrl-Z, and Esc control keys",
+                 otherControlKeysOk,
+                 otherControlKeysOk ? "" : "cat=\(catRunning) eof=\(eofObserved) dd1=\(ddRunning1) ctrlZ=\(ctrlZObserved) dd2=\(ddRunning2) esc=\(escObserved)")
+
     // @scenario: 密碼輸入期間拒絕讀取與送出到 Inspector 終端機
     // 5. Secure password input blocks both read and send without revealing a collapsed Inspector.
     controller.setAutomaticSecureInput(true, for: right1)
@@ -149,6 +225,7 @@ func runInspectorTerminalCLIControl() async -> Int32 {
     let openResp = controller.handleControl(["cmd": "inspector-open", "token": token1])
     let openedAgain = await waitFor(2) {
         openResp["ok"] as? Bool == true
+            && openResp["visible"] as? Bool == true
             && controller.model.inspectorVisible
             && controller.model.inspectorTab == .terminal
             && window.firstResponder === central1
@@ -184,6 +261,22 @@ func runInspectorTerminalCLIControl() async -> Int32 {
                      cliStatus.status == 0 && cliStatusObj?["open"] as? Bool == true
                      && cliSendFlag.status == 0 && cliSendBadHex.status == 0 && cliOutputSeen,
                      "status=\(cliStatus.status) statusOut=\(cliStatus.out) sendFlag=\(cliSendFlag.err) sendBadHex=\(cliSendBadHex.err)")
+
+        // Verify valid \xHH hex-escape decoding in lmux CLI (sending \x03 interrupts sleep).
+        let cliStartSleep = await runProcess(cli, ["inspector", "send", "sleep 30\\n"], env: cliEnv)
+        let cliSleepRunning = await waitFor(4) {
+            let s = controller.handleControl(["cmd": "inspector-status", "token": token1])
+            return s["ok"] as? Bool == true && (s["running"] as? String) == "sleep"
+        }
+        let cliSendCtrlC = await runProcess(cli, ["inspector", "send", "\\x03"], env: cliEnv)
+        let cliSleepStopped = await waitFor(4) {
+            let s = controller.handleControl(["cmd": "inspector-status", "token": token1])
+            return s["ok"] as? Bool == true && (s["running"] as? String) != "sleep"
+        }
+        let cliHexOk = cliStartSleep.status == 0 && cliSleepRunning && cliSendCtrlC.status == 0 && cliSleepStopped
+        report.check("lmux CLI binary decodes valid \\x03 hex escape to interrupt foreground job",
+                     cliHexOk,
+                     cliHexOk ? "" : "start=\(cliStartSleep.err) running=\(cliSleepRunning) send=\(cliSendCtrlC.err) stopped=\(cliSleepStopped)")
     }
 
     // @scenario: 不同 workspace 的終端機互相隔離，背景 workspace 仍可讀取自己的輸出
@@ -213,6 +306,54 @@ func runInspectorTerminalCLIControl() async -> Int32 {
     report.check("workspace 1 can still read its own Inspector terminal while in background",
                  ws1BgRead["ok"] as? Bool == true
                  && (ws1BgRead["text"] as? String ?? "").contains("inspector-cli-hello"))
+
+    // 7. Tokenless in-app pane caller identified via _peerpid: respects allowExternalSend and workspace scoping.
+    var pane2PeerPID: Int?
+    let pane2ReadyPID = await waitFor(4) {
+        let group = pane2.foregroundPID
+        guard group > 0, let rep = ClaudeProcess.representative(ofGroup: group) else { return false }
+        pane2PeerPID = Int(rep)
+        return true
+    }
+    let pane2PID = pane2PeerPID ?? 0
+    let savedAllowExternal = controller.allowExternalSendAtLaunch
+    controller.allowExternalSendAtLaunch = false
+    let pidDeniedNoExt = controller.handleControl(["cmd": "inspector-read", "_peerpid": pane2PID])
+    controller.allowExternalSendAtLaunch = true
+    let pidCrossDenied = controller.handleControl([
+        "cmd": "inspector-read",
+        "_peerpid": pane2PID,
+        "workspace": ws1.id
+    ])
+    let pidOwnAllowed = controller.handleControl(["cmd": "inspector-status", "_peerpid": pane2PID])
+    controller.allowExternalSendAtLaunch = savedAllowExternal
+    let pidScopingOk = pane2ReadyPID
+        && pidDeniedNoExt["ok"] as? Bool == false
+        && (pidDeniedNoExt["error"] as? String ?? "").contains("allowExternalSend")
+        && pidCrossDenied["ok"] as? Bool == false
+        && (pidCrossDenied["error"] as? String ?? "").contains("cross-workspace")
+        && pidOwnAllowed["ok"] as? Bool == true
+        && pidOwnAllowed["workspace"] as? String == ws2.id
+    report.check("tokenless _peerpid pane caller enforces allowExternalSend and workspace isolation",
+                 pidScopingOk,
+                 pidScopingOk ? "" : "pid=\(pane2PID) noExt=\(pidDeniedNoExt) cross=\(pidCrossDenied) own=\(pidOwnAllowed)")
+
+    // 8. --background mode launches Inspector terminal without revealing a collapsed drawer.
+    if controller.model.inspectorVisible { controller.toggleInspector() }
+    controller.root.layoutSubtreeIfNeeded()
+    let bgOpenResp = controller.handleControl([
+        "cmd": "inspector-open",
+        "token": token2,
+        "background": true
+    ])
+    let bgOpenOk = bgOpenResp["ok"] as? Bool == true
+        && bgOpenResp["open"] as? Bool == true
+        && bgOpenResp["visible"] as? Bool == false
+        && !controller.model.inspectorVisible
+        && ws2.inspectorTerminal != nil
+    report.check("inspector-open with background=true launches without revealing collapsed Inspector",
+                 bgOpenOk,
+                 bgOpenOk ? "" : "bgOpenResp=\(bgOpenResp) inspectorVisible=\(controller.model.inspectorVisible)")
 
     return finish(report, controller)
 }

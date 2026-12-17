@@ -59,27 +59,35 @@ extension LmuxController {
     }
 
     private func ensureInspectorTerminalForControl(in workspace: Workspace, reveal: Bool) -> SurfaceView? {
-        if reveal, workspace === model.selected,
-           !model.inspectorVisible || model.inspectorTab != .terminal {
-            let previousResponder = window?.firstResponder
-            let wasInsideInspector: Bool = {
-                guard let view = previousResponder as? NSView, let host = root?.rightInspectorHost else { return false }
-                return view.isDescendant(of: host)
-            }()
-            showInspectorTab(.terminal)
-            pendingInspectorTerminalFocus = nil
-            root?.layoutSubtreeIfNeeded()
-            if !wasInsideInspector, let previousResponder,
-               (previousResponder as? NSView)?.window === window || !(previousResponder is NSView),
-               window?.firstResponder !== previousResponder {
-                window?.makeFirstResponder(previousResponder)
-            }
-        }
-        if workspace.inspectorTerminal == nil {
+        let launchedNew = workspace.inspectorTerminal == nil
+        if launchedNew {
             openInspectorTerminal(in: workspace, focus: false)
         }
+        guard let terminal = workspace.inspectorTerminal else { return nil }
+        if reveal, workspace === model.selected {
+            let needsReveal = !model.inspectorVisible || model.inspectorTab != .terminal
+            if needsReveal || launchedNew || terminal.window !== window {
+                let previousResponder = window?.firstResponder
+                let wasInsideInspector: Bool = {
+                    guard let view = previousResponder as? NSView, let host = root?.rightInspectorHost else { return false }
+                    return view.isDescendant(of: host)
+                }()
+                if needsReveal {
+                    showInspectorTab(.terminal)
+                    pendingInspectorTerminalFocus = nil
+                } else {
+                    root?.needsLayout = true
+                }
+                root?.layoutSubtreeIfNeeded()
+                if !wasInsideInspector, let previousResponder,
+                   (previousResponder as? NSView)?.window === window || !(previousResponder is NSView),
+                   window?.firstResponder !== previousResponder {
+                    window?.makeFirstResponder(previousResponder)
+                }
+            }
+        }
         updateInspectorTerminalVisibility()
-        return workspace.inspectorTerminal
+        return terminal
     }
 
     func handleInspectorStatus(_ req: [String: Any]) -> [String: Any] {
