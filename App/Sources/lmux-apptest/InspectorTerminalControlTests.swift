@@ -277,6 +277,20 @@ func runInspectorTerminalCLIControl() async -> Int32 {
         report.check("lmux CLI binary decodes valid \\x03 hex escape to interrupt foreground job",
                      cliHexOk,
                      cliHexOk ? "" : "start=\(cliStartSleep.err) running=\(cliSleepRunning) send=\(cliSendCtrlC.err) stopped=\(cliSleepStopped)")
+
+        // Verify CLI boundary rejections for --lines 0, non-integer --lines, and mutually exclusive read modes.
+        let cliBadLines0 = await runProcess(cli, ["inspector", "read", "--lines", "0"], env: cliEnv)
+        let cliBadLinesText = await runProcess(cli, ["inspector", "read", "--lines", "abc"], env: cliEnv)
+        let cliConflictModes = await runProcess(cli, ["inspector", "read", "--lines", "10", "--viewport"], env: cliEnv)
+        let cliBoundaryOk = cliBadLines0.status != 0
+            && cliBadLines0.err.contains("invalid --lines")
+            && cliBadLinesText.status != 0
+            && cliBadLinesText.err.contains("invalid --lines")
+            && cliConflictModes.status != 0
+            && cliConflictModes.err.contains("at most one of --lines, --viewport, or --all")
+        report.check("lmux CLI binary rejects invalid --lines and conflicting read mode flags",
+                     cliBoundaryOk,
+                     cliBoundaryOk ? "" : "zero=\(cliBadLines0.status):\(cliBadLines0.err) text=\(cliBadLinesText.status):\(cliBadLinesText.err) conflict=\(cliConflictModes.status):\(cliConflictModes.err)")
     }
 
     // @scenario: 不同 workspace 的終端機互相隔離，背景 workspace 仍可讀取自己的輸出
@@ -337,6 +351,38 @@ func runInspectorTerminalCLIControl() async -> Int32 {
     report.check("tokenless _peerpid pane caller enforces allowExternalSend and workspace isolation",
                  pidScopingOk,
                  pidScopingOk ? "" : "pid=\(pane2PID) noExt=\(pidDeniedNoExt) cross=\(pidCrossDenied) own=\(pidOwnAllowed)")
+
+    // 7b. External caller (no token, no _peerpid) with allowExternalSend: default selected, explicit workspace, unknown workspace.
+    controller.allowExternalSendAtLaunch = true
+    let extDefault = controller.handleControl(["cmd": "inspector-status"])
+    let extExplicit = controller.handleControl(["cmd": "inspector-status", "workspace": ws1.id])
+    let extUnknown = controller.handleControl(["cmd": "inspector-status", "workspace": "no-such-ws"])
+    controller.allowExternalSendAtLaunch = savedAllowExternal
+    let extRoutingOk = extDefault["ok"] as? Bool == true
+        && extDefault["workspace"] as? String == ws2.id
+        && extExplicit["ok"] as? Bool == true
+        && extExplicit["workspace"] as? String == ws1.id
+        && extExplicit["open"] as? Bool == true
+        && extUnknown["ok"] as? Bool == false
+        && (extUnknown["error"] as? String ?? "").contains("no such workspace")
+    report.check("external caller with allowExternalSend resolves default, explicit, and unknown workspaces",
+                 extRoutingOk,
+                 extRoutingOk ? "" : "default=\(extDefault) explicit=\(extExplicit) unknown=\(extUnknown)")
+
+    // 7c. Manual Secure Keyboard Entry blocks inspector-send before auto-launching a closed workspace's Inspector.
+    controller.secureKeyboardEntry = true
+    let manualSecSend = controller.handleControl([
+        "cmd": "inspector-send",
+        "token": token2,
+        "text": "echo should-not-launch\n"
+    ])
+    controller.secureKeyboardEntry = false
+    let manualSecOk = manualSecSend["ok"] as? Bool == false
+        && (manualSecSend["error"] as? String ?? "").contains("secure password input")
+        && ws2.inspectorTerminal == nil
+    report.check("manual secureKeyboardEntry blocks inspector-send without auto-launching Inspector",
+                 manualSecOk,
+                 manualSecOk ? "" : "resp=\(manualSecSend) open=\(ws2.inspectorTerminal != nil)")
 
     // 8. --background mode launches Inspector terminal without revealing a collapsed drawer.
     if controller.model.inspectorVisible { controller.toggleInspector() }
