@@ -74,12 +74,12 @@ func runInspectorTerminalCollapse() async -> Int32 {
                  completedWhileCollapsed && controller.root.rightInspectorHost.isHidden)
     await cmd("b", option: true, window: window)
     let reopened = await waitFor {
-        controller.model.inspectorTab == .terminal && controller.visibleInspectorTerminal === right && collapse.hasOutput(in: right)
+        controller.model.inspectorTab == .terminal && controller.visibleInspectorTerminal === right
+            && window.firstResponder === right && collapse.hasOutput(in: right)
     }
-    report.check("second ⌥⌘B restores the Terminal tab and shows both output markers", reopened)
+    report.check("second ⌥⌘B restores the Terminal tab, focuses it, and shows both output markers", reopened)
 
     // Resize the actual window with the right terminal focused and a second command awaiting release.
-    await click(right, at: NSPoint(x: right.bounds.midX, y: right.bounds.midY))
     report.check("right terminal owns focus before resizing", window.firstResponder === right)
     let narrow = InspectorOutputHandshake(directory: fixture, label: "narrow")
     let beforeNarrow = await narrow.start(in: right)
@@ -240,6 +240,85 @@ func runInspectorTerminalLaunchFocus() async -> Int32 {
                      handled == true && controller.model.selected === workspace && workspace.inspectorTerminal === right &&
                      pane.view.overlay.card == nil)
     }
+    return finish(report, controller)
+}
+
+@MainActor
+func runInspectorTerminalShortcutToggle() async -> Int32 {
+    let report = Report()
+    report.section = "inspector-terminal/shortcut-toggle"
+    let controller = makeController()
+    let window = controller.window!
+    guard let workspace = controller.model.selected,
+          let pane = workspace.focusedPane,
+          let central = pane.surface else {
+        report.check("initial workspace and central pane exist", false)
+        return finish(report, controller)
+    }
+    let ready = await sinks.waitReady(pane.id)
+    report.check("central PTY is ready", ready)
+
+    // Start with Inspector closed on a non-terminal tab and no Inspector terminal launched.
+    controller.showInspectorTab(.preview)
+    controller.toggleInspector()
+    controller.root.layoutSubtreeIfNeeded()
+    report.check("Inspector starts closed on .preview without a terminal",
+                 !controller.model.inspectorVisible && controller.model.inspectorTab == .preview
+                 && workspace.inspectorTerminal == nil && window.firstResponder === central)
+
+    // 1. Pressing ⌥⌘B while closed opens Inspector, launches the terminal, and focuses it.
+    await cmd("b", option: true, window: window)
+    let launched = await waitFor {
+        guard let right = workspace.inspectorTerminal else { return false }
+        return controller.model.inspectorVisible
+            && controller.model.inspectorTab == .terminal
+            && !controller.root.rightInspectorHost.isHidden
+            && controller.visibleInspectorTerminal === right
+            && window.firstResponder === right
+            && right.foregroundPID > 0
+    }
+    guard let right = workspace.inspectorTerminal else {
+        report.check("⌥⌘B opens Inspector, launches terminal, and focuses it", false)
+        return finish(report, controller)
+    }
+    report.check("⌥⌘B opens Inspector, launches terminal, and focuses it", launched)
+
+    await type("echo shortcutopen\r", window: window)
+    let typedIntoRight = await waitFor { right.viewportRows().rows.contains { $0.text == "shortcutopen" } }
+    report.check("typing after ⌥⌘B reaches the Inspector terminal, not the central pane",
+                 typedIntoRight && !sinks.text(pane.id).contains("shortcutopen"))
+
+    // 2. Pressing ⌥⌘B while open on a non-terminal tab directly collapses Inspector and returns focus to central.
+    controller.showInspectorTab(.preview)
+    controller.root.layoutSubtreeIfNeeded()
+    await cmd("b", option: true, window: window)
+    let collapsedFromPreview = await waitFor {
+        !controller.model.inspectorVisible && controller.root.rightInspectorHost.isHidden
+            && window.firstResponder === central
+    }
+    report.check("⌥⌘B while open on .preview collapses Inspector and restores central focus", collapsedFromPreview)
+
+    // 3. Pressing ⌥⌘B again reopens Inspector on .terminal, reuses the existing shell, and focuses it.
+    await cmd("b", option: true, window: window)
+    let reopened = await waitFor {
+        controller.model.inspectorVisible
+            && controller.model.inspectorTab == .terminal
+            && workspace.inspectorTerminal === right
+            && controller.visibleInspectorTerminal === right
+            && window.firstResponder === right
+    }
+    report.check("reopening via ⌥⌘B reuses the existing Inspector terminal and focuses it", reopened)
+
+    // 4. Direct toggleInspector() (e.g. Titlebar/Footer button) still preserves non-terminal tab.
+    controller.showInspectorTab(.preview)
+    controller.toggleInspector()
+    controller.root.layoutSubtreeIfNeeded()
+    controller.toggleInspector()
+    controller.root.layoutSubtreeIfNeeded()
+    report.check("direct toggleInspector() preserves .preview tab without forcing .terminal",
+                 controller.model.inspectorVisible && controller.model.inspectorTab == .preview
+                 && window.firstResponder === central)
+
     return finish(report, controller)
 }
 

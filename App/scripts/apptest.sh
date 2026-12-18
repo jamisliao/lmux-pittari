@@ -563,7 +563,7 @@ run_workspace_digest_suite() {
 }
 run_inspector_terminal_suite() {
   local case_name state pane_command
-  if [ "$#" -eq 0 ]; then set -- reflow ownership directory launch workspace lifecycle collapse launch-focus cli-control preview last-tab window close-confirmation cmux; fi
+  if [ "$#" -eq 0 ]; then set -- reflow ownership directory launch workspace lifecycle collapse launch-focus shortcut-toggle cli-control preview last-tab window close-confirmation cmux; fi
   for case_name in "$@"; do
     state="$(mktemp -d "$T/inspector-terminal.XXXXXX")"
     # Give the central fallback a predictable shell. The headless Inspector selects its shell independently.

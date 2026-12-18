@@ -274,7 +274,16 @@ extension LmuxController {
     @objc func menuCloseWorkspace(_ s: Any?) { requestCloseWorkspaces(model.selectedWorkspaces) }
     @objc func menuRename(_ s: Any?) { if let w = model.selected { promptRename(w) } }
     @objc func menuToggleSidebar(_ s: Any?) { toggleSidebar() }
-    @objc func menuToggleInspector(_ s: Any?) { toggleInspector() }
+    @objc func menuToggleInspector(_ s: Any?) { toggleInspectorFromShortcut() }
+    public func toggleInspectorFromShortcut() {
+        if model.inspectorVisible {
+            toggleInspector()
+        } else if model.selected != nil {
+            revealAndLaunchInspectorTerminal()
+        } else {
+            toggleInspector()
+        }
+    }
     func revealAndLaunchInspectorTerminal() {
         guard let workspace = model.selected else { return }
         showInspectorTab(.terminal)
