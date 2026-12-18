@@ -2056,7 +2056,7 @@ public final class LmuxWindow: NSWindow {
         }
         if flags == [.command, .option] && (chars == "b" || asciiChars == "b"),
            controller?.settings.shortcuts["toggleInspector"] == nil {
-            controller?.toggleInspector()
+            controller?.toggleInspectorFromShortcut()
             return true
         }
         return false
