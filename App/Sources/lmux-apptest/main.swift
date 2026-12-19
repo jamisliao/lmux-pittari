@@ -217,6 +217,8 @@ final class Delegate: NSObject, NSApplicationDelegate {
                 code = await runSessionCommandDock(Array(args.dropFirst(index + 1)))
             } else if args.contains("--inspector-ask") {
                 code = await runInspectorAsk()
+            } else if args.contains("--inspector-redaction") {
+                code = await runInspectorRedaction()
             } else {
                 code = await runMain()
             }
