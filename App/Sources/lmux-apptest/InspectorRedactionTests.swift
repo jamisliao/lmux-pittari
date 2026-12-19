@@ -381,12 +381,55 @@ private func runTask3Layer2Checks(_ report: Report) async {
     try? await Task.sleep(for: .milliseconds(25))
     cancelTask.cancel()
     _ = try? await cancelTask.value
+    try? await Task.sleep(for: .milliseconds(25))
     let afterCancel = try? await gate.run(timeout: .seconds(1)) {
         [SemanticRedactionSpan(exactText: "王大明", placeholder: "[REDACTED_NAME]")]
     }
     report.check("RedactionInferenceGate releases slot cleanly after cancellation",
                  afterCancel?.count == 1,
                  "got \(String(describing: afterCancel))")
+
+    // Replay TLC 5-step counterexample: uncooperative worker still running after timeout must block a 2nd call.
+    let workerRelease = AsyncStream<Void>.makeStream()
+    var uncoopTimedOut = false
+    do {
+        _ = try await gate.run(timeout: .milliseconds(50)) {
+            // Uncooperative operation: waits on continuation without checking Task.isCancelled.
+            await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+                Task {
+                    var it = workerRelease.stream.makeAsyncIterator()
+                    _ = await it.next()
+                    cont.resume()
+                }
+            }
+            return [SemanticRedactionSpan(exactText: "stale", placeholder: "[REDACTED_NAME]")]
+        }
+    } catch InspectorSemanticRedactionError.timeout {
+        uncoopTimedOut = true
+    } catch {}
+    var blockedWhileWorkerAlive = false
+    do {
+        _ = try await gate.run(timeout: .seconds(1)) {
+            [SemanticRedactionSpan(exactText: "concurrent-bug", placeholder: "[REDACTED_NAME]")]
+        }
+    } catch InspectorSemanticRedactionError.failed {
+        blockedWhileWorkerAlive = true
+    } catch {}
+    workerRelease.continuation.yield()
+    workerRelease.continuation.finish()
+    var recoveredAfterExit = false
+    for _ in 0..<40 {
+        if let res = try? await gate.run(timeout: .seconds(1), {
+            [SemanticRedactionSpan(exactText: "王大明", placeholder: "[REDACTED_NAME]")]
+        }), res.count == 1 {
+            recoveredAfterExit = true
+            break
+        }
+        try? await Task.sleep(for: .milliseconds(25))
+    }
+    report.check("RedactionInferenceGate blocks concurrent call while timed-out uncooperative worker is still running",
+                 uncoopTimedOut && blockedWhileWorkerAlive && recoveredAfterExit,
+                 "timedOut=\(uncoopTimedOut) blocked=\(blockedWhileWorkerAlive) recovered=\(recoveredAfterExit)")
 
     // 5. Multi-chunk driver: deduplicates spans, enforces total deadline, and fails whole layer on partial failure.
     let dedupSpans = try? await runChunkedSemanticScan(

@@ -172,12 +172,11 @@ actor RedactionInferenceGate {
     }
 
     private func cancel(_ id: UUID, error: Error) {
-        guard let call = active, call.id == id else { return }
-        let reply = call.reply
-        active = nil
+        guard let call = active, call.id == id, let reply = call.reply else { return }
+        active?.reply = nil
         call.deadlineTask.cancel()
         call.workTask.cancel()
-        reply?.resume(throwing: error)
+        reply.resume(throwing: error)
     }
 }
 
