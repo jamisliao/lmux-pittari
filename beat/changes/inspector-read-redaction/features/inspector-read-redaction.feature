@@ -30,6 +30,7 @@
     而且 結構化回傳中繼資料應標示未執行脫敏
 
   @behavior @error-handling
+  # @covered-by: App/Sources/lmux-apptest/InspectorRedactionTests.swift
   場景: 本機 Apple 模型不可用或推論逾時時優雅降級為第一層脫敏
     假設 本機 Apple Intelligence 語意模型目前不可用或推論逾時
     而且 **Inspector 終端機** 輸出包含固定格式憑證與本機環境路徑
@@ -39,6 +40,7 @@
     而且 結構化回傳中繼資料應明確標示已降級為僅第一層脫敏並附帶降級原因
 
   @behavior @edge-case
+  # @covered-by: App/Sources/lmux-apptest/InspectorRedactionTests.swift
   場景: 第一層已遮蔽的內容不應被第二層重複擷取或破壞輸出結構
     假設 本機 Apple Intelligence 語意模型可用
     而且 **Inspector 終端機** 輸出在同一行混合了固定格式個資與自然語言個資

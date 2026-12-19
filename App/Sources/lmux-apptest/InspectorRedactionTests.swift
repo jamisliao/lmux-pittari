@@ -12,6 +12,7 @@ func runInspectorRedaction() async -> Int32 {
     runTask1CoreTypesChecks(report)
     runTask2Layer1Checks(report)
     await runTask3Layer2Checks(report)
+    await runTask4HybridChecks(report)
 
     print("\nRESULT: \(report.failed == 0 ? "PASS" : "FAIL") (\(report.passed)/\(report.passed + report.failed) checks passed)")
     return report.failed == 0 ? 0 : 1
@@ -427,4 +428,132 @@ private func runTask3Layer2Checks(_ report: Report) async {
         totalTimeoutThrown = true
     } catch {}
     report.check("runChunkedSemanticScan enforces total multi-chunk deadline", totalTimeoutThrown)
+}
+
+private final class MockSemanticRedactor: InspectorSemanticRedactor, @unchecked Sendable {
+    let isAvailable: Bool
+    private let handler: @Sendable (String) async throws -> [SemanticRedactionSpan]
+    private let lock = NSLock()
+    private var capturedInputs: [String] = []
+
+    init(isAvailable: Bool = true,
+         handler: @escaping @Sendable (String) async throws -> [SemanticRedactionSpan]) {
+        self.isAvailable = isAvailable
+        self.handler = handler
+    }
+
+    var lastInput: String? {
+        lock.lock()
+        defer { lock.unlock() }
+        return capturedInputs.last
+    }
+
+    func detectSensitiveSpans(in sanitizedText: String) async throws -> [SemanticRedactionSpan] {
+        record(sanitizedText)
+        return try await handler(sanitizedText)
+    }
+
+    private func record(_ input: String) {
+        lock.lock()
+        capturedInputs.append(input)
+        lock.unlock()
+    }
+}
+
+@MainActor
+private func runTask4HybridChecks(_ report: Report) async {
+    let env = LocalEnvironmentSnapshot(homePath: "/Users/alice", username: "alice", kubeContext: "prod-k8s")
+
+    // @scenario: 本機 Apple 模型不可用或推論逾時時優雅降級為第一層脫敏
+    let secretLine = "token=AKIAIOSFODNN7EXAMPLE path=/Users/alice/app error: timeout"
+    let unavailRedactor = InspectorOutputRedactor(
+        semanticRedactor: MockSemanticRedactor(isAvailable: false) { _ in [] },
+        envProvider: { env }
+    )
+    let unavailOut = await unavailRedactor.redact(secretLine)
+    report.check("InspectorOutputRedactor degrades to regex-only/unavailable when model is unavailable",
+                 unavailOut.metadata.mode == .regexOnly
+                 && unavailOut.metadata.fallbackReason == .unavailable
+                 && unavailOut.metadata.layer1Hits == 2
+                 && unavailOut.metadata.layer2Hits == 0
+                 && unavailOut.text.contains("[REDACTED_API_KEY]")
+                 && unavailOut.text.contains("[REDACTED_HOME]")
+                 && !unavailOut.text.contains("AKIAIOSFODNN7EXAMPLE"),
+                 "out=\(unavailOut)")
+
+    let timeoutRedactor = InspectorOutputRedactor(
+        semanticRedactor: MockSemanticRedactor { _ in throw InspectorSemanticRedactionError.timeout },
+        envProvider: { env }
+    )
+    let timeoutOut = await timeoutRedactor.redact(secretLine)
+    report.check("InspectorOutputRedactor degrades to regex-only/timeout on semantic timeout",
+                 timeoutOut.metadata.mode == .regexOnly
+                 && timeoutOut.metadata.fallbackReason == .timeout
+                 && timeoutOut.metadata.layer1Hits == 2
+                 && timeoutOut.metadata.layer2Hits == 0,
+                 "meta=\(timeoutOut.metadata)")
+
+    let errorRedactor = InspectorOutputRedactor(
+        semanticRedactor: MockSemanticRedactor { _ in throw InspectorSemanticRedactionError.failed("boom") },
+        envProvider: { env }
+    )
+    let errorOut = await errorRedactor.redact(secretLine)
+    report.check("InspectorOutputRedactor degrades to regex-only/error on semantic failure",
+                 errorOut.metadata.mode == .regexOnly
+                 && errorOut.metadata.fallbackReason == .error
+                 && errorOut.metadata.layer1Hits == 2
+                 && errorOut.metadata.layer2Hits == 0,
+                 "meta=\(errorOut.metadata)")
+
+    // @scenario: 第一層已遮蔽的內容不應被第二層重複擷取或破壞輸出結構
+    let mixedInput = [
+        "聯絡人 王大明 身分證 A123456789 手機 0912-345-678 地址 台北市信義區松仁路100號",
+        "AKIAIOSFODNN7EXAMPLE",
+        "code ident my_foo_bar and foo ok"
+    ].joined(separator: "\n")
+    let mockLayer2 = MockSemanticRedactor { _ in
+        [
+            SemanticRedactionSpan(exactText: "王大明", placeholder: "[REDACTED_NAME]"),
+            SemanticRedactionSpan(exactText: "台北市信義區松仁路100號", placeholder: "[REDACTED_ADDRESS]"),
+            SemanticRedactionSpan(exactText: "***", placeholder: "[REDACTED_NOISE]"),
+            SemanticRedactionSpan(exactText: "REDACTED_TW_ID", placeholder: "[REDACTED_BAD]"),
+            SemanticRedactionSpan(exactText: "REDACTED_NAME", placeholder: "[REDACTED_CHAIN]"),
+            SemanticRedactionSpan(exactText: "not-in-text-value", placeholder: "[REDACTED_MISSING]"),
+            SemanticRedactionSpan(exactText: "id", placeholder: "[REDACTED_SHORT]"),
+            SemanticRedactionSpan(exactText: "foo", placeholder: "[REDACTED_SUB]"),
+        ]
+    }
+    let hybridRedactor = InspectorOutputRedactor(semanticRedactor: mockLayer2, envProvider: { env })
+    let hybridOut = await hybridRedactor.redact(mixedInput)
+    let sentToL2 = mockLayer2.lastInput ?? ""
+    let lineCount = hybridOut.text.split(separator: "\n", omittingEmptySubsequences: false).count
+    report.check("InspectorOutputRedactor sends *** without [REDACTED_*] tags and omits pure-mask lines",
+                 sentToL2.contains("***")
+                 && !sentToL2.contains("[REDACTED_")
+                 && !sentToL2.contains("AKIAIOSFODNN7EXAMPLE")
+                 && sentToL2.split(separator: "\n", omittingEmptySubsequences: false).count == 2,
+                 "sentToL2=\(sentToL2.debugDescription)")
+    report.check("InspectorOutputRedactor protects Layer 1/2 placeholders, ignores short/bogus spans, preserves newlines & code tokens",
+                 hybridOut.metadata.mode == .hybrid
+                 && hybridOut.metadata.layer1Hits == 3
+                 && hybridOut.metadata.layer2Hits == 3
+                 && lineCount == 3
+                 && !hybridOut.text.contains("***")
+                 && hybridOut.text.contains("[REDACTED_NAME]")
+                 && hybridOut.text.contains("[REDACTED_ADDRESS]")
+                 && hybridOut.text.contains("[REDACTED_TW_ID]")
+                 && hybridOut.text.contains("[REDACTED_PHONE]")
+                 && hybridOut.text.contains("[REDACTED_API_KEY]")
+                 && hybridOut.text.contains("my_foo_bar")
+                 && hybridOut.text.contains("[REDACTED_SUB] ok"),
+                 "out=\(hybridOut.text.debugDescription) meta=\(hybridOut.metadata)")
+
+    // Synchronous Layer 1-only helper.
+    let syncOut = hybridRedactor.redactLayer1Only(secretLine, fallbackReason: .unavailable)
+    report.check("redactLayer1Only returns deterministic Layer 1 result with specified fallbackReason",
+                 syncOut.metadata.mode == .regexOnly
+                 && syncOut.metadata.fallbackReason == .unavailable
+                 && syncOut.metadata.layer1Hits == 2
+                 && syncOut.metadata.layer2Hits == 0,
+                 "syncOut=\(syncOut)")
 }
