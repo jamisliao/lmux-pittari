@@ -14,6 +14,7 @@ func runInspectorRedaction() async -> Int32 {
     await runTask3Layer2Checks(report)
     await runTask4HybridChecks(report)
     await runTask5ControlSocketChecks(report)
+    await runTask6CLISmokeChecks(report)
 
     print("\nRESULT: \(report.failed == 0 ? "PASS" : "FAIL") (\(report.passed)/\(report.passed + report.failed) checks passed)")
     return report.failed == 0 ? 0 : 1
@@ -723,4 +724,95 @@ private func sendControlSocketJSON(path: String, payload: [String: Any]) -> [Str
         if resp.last == 0x0A { break }
     }
     return (try? JSONSerialization.jsonObject(with: resp)) as? [String: Any]
+}
+
+@MainActor
+private func runTask6CLISmokeChecks(_ report: Report) async {
+    guard let binDir = paths.binDir else {
+        report.check("Task 6 lmux CLI binDir is configured", false, "paths.binDir is nil")
+        return
+    }
+    let cli = binDir.appendingPathComponent("lmux").path
+
+    let controller = makeController()
+    defer { controller.shutdown() }
+    guard let ws = controller.model.selected,
+          let central = ws.focusedPane,
+          let token = controller.token(for: central) else {
+        report.check("Task 6 workspace, central pane, and token exist", false)
+        return
+    }
+    _ = await sinks.waitReady(central.id)
+
+    let env = LocalEnvironmentSnapshot(homePath: "/Users/alice", username: "alice", kubeContext: "prod-ctx")
+    controller.inspectorRedactor = InspectorOutputRedactor(
+        semanticRedactor: UnavailableSemanticRedactor(),
+        envProvider: { env }
+    )
+    _ = controller.handleControl([
+        "cmd": "inspector-send",
+        "token": token,
+        "background": true,
+        "text": "printf 'SECRET=%s\\n' 'AKIAIOSFODNN7EXAMPLE'\n"
+    ])
+    let ready = await waitFor(5) {
+        let r = controller.handleControl(["cmd": "inspector-read", "token": token, "raw": true, "mode": "lines", "lines": 20])
+        return r["ok"] as? Bool == true && (r["text"] as? String ?? "").contains("AKIAIOSFODNN7EXAMPLE")
+    }
+    report.check("Task 6 inspector terminal output ready", ready)
+
+    let cliEnv = [
+        "LMUX_CONTROL_SOCKET": paths.controlSocket,
+        "LMUX_PANE_ID": central.id,
+        "LMUX_PANE_NONCE": token,
+        "LMUX_PANE_TOKEN": ""
+    ]
+
+    // 1. --raw --json sends raw: true and returns mode == "raw" with unmodified secret.
+    let rawJson = await runProcess(cli, ["inspector", "read", "--raw", "--lines", "20", "--json"], env: cliEnv)
+    let rawObj = (try? JSONSerialization.jsonObject(with: Data(rawJson.out.utf8))) as? [String: Any]
+    let rawMeta = rawObj?["redaction"] as? [String: Any]
+    report.check("CLI inspector read --raw --json returns unmodified output and mode raw",
+                 rawJson.status == 0
+                 && (rawObj?["text"] as? String ?? "").contains("AKIAIOSFODNN7EXAMPLE")
+                 && rawMeta?["mode"] as? String == "raw",
+                 "status=\(rawJson.status) err=\(rawJson.err) meta=\(String(describing: rawMeta))")
+
+    // 2. Degraded --json returns regex-only + fallbackReason and writes nothing to stderr.
+    let degJson = await runProcess(cli, ["inspector", "read", "--lines", "20", "--json"], env: cliEnv)
+    let degObj = (try? JSONSerialization.jsonObject(with: Data(degJson.out.utf8))) as? [String: Any]
+    let degMeta = degObj?["redaction"] as? [String: Any]
+    report.check("CLI inspector read --json in degraded mode includes fallbackReason and keeps stderr empty",
+                 degJson.status == 0
+                 && degJson.err.isEmpty
+                 && degMeta?["mode"] as? String == "regex-only"
+                 && degMeta?["fallbackReason"] as? String == "unavailable"
+                 && !(degObj?["text"] as? String ?? "").contains("AKIAIOSFODNN7EXAMPLE"),
+                 "status=\(degJson.status) err=\(degJson.err.debugDescription) meta=\(String(describing: degMeta))")
+
+    // 3. Degraded plain-text writes redacted output to stdout and degradation notice to stderr.
+    let degPlain = await runProcess(cli, ["inspector", "read", "--lines", "20"], env: cliEnv)
+    report.check("CLI inspector read plain-text in degraded mode prints warning to stderr without polluting stdout",
+                 degPlain.status == 0
+                 && degPlain.out.contains("[REDACTED_API_KEY]")
+                 && !degPlain.out.contains("AKIAIOSFODNN7EXAMPLE")
+                 && !degPlain.out.contains("degraded")
+                 && degPlain.err.contains("regex-only")
+                 && degPlain.err.contains("unavailable"),
+                 "status=\(degPlain.status) out=\(degPlain.out.debugDescription) err=\(degPlain.err.debugDescription)")
+
+    // 4. Shutdown {"ok": true, "gone": true} causes CLI to exit non-zero with clear termination error.
+    let fakeSock = "/tmp/lmux-gone-\(getpid())-\(UUID().uuidString.prefix(8)).sock"
+    defer { unlink(fakeSock) }
+    let fakeServer = ControlServer(path: fakeSock) { _ in
+        ["ok": true, "gone": true]
+    }
+    try? fakeServer.start()
+    defer { fakeServer.stop() }
+    var fakeEnv = cliEnv
+    fakeEnv["LMUX_CONTROL_SOCKET"] = fakeSock
+    let goneResp = await runProcess(cli, ["inspector", "read", "--lines", "5"], env: fakeEnv)
+    report.check("CLI inspector read exits non-zero when server replies gone=true",
+                 goneResp.status != 0 && goneResp.err.contains("terminated"),
+                 "status=\(goneResp.status) err=\(goneResp.err.debugDescription)")
 }
