@@ -14,6 +14,7 @@
     而且 同一個 **workspace** 的 **Inspector 終端機** 處於開啟且非密碼輸入保護狀態
 
   @e2e @happy-path
+  # @covered-by: App/Sources/lmux-apptest/InspectorTerminalControlTests.swift
   場景: 預設讀取時自動以雙層脫敏遮蔽固定格式憑證與語意型個資並保留開發脈絡
     假設 本機 Apple Intelligence 語意模型可用
     而且 **Inspector 終端機** 輸出同時包含固定格式憑證、本機環境路徑、自然語言個資、非結構化帳密與一般開發除錯資訊
@@ -23,6 +24,7 @@
     而且 結構化回傳中繼資料應標示已完成完整的 **雙層脫敏**
 
   @e2e @happy-path
+  # @covered-by: App/Sources/lmux-apptest/InspectorTerminalControlTests.swift
   場景: 指定 --raw 旗標時回傳未脫敏原文
     假設 **Inspector 終端機** 輸出包含可辨識的機敏測試字串與一般輸出
     當 中央 **終端機 tab** 透過 `lmux inspector read --raw` 讀取輸出
@@ -49,6 +51,7 @@
     而且 最終輸出不得殘留內部中繼遮罩符號或損壞原始換行結構
 
   @e2e @error-handling
+  # @covered-by: App/Sources/lmux-apptest/InspectorTerminalControlTests.swift
   場景: 密碼輸入保護期間不論是否指定 --raw 皆拒絕讀取
     假設 目前 **workspace** 的 **Inspector 終端機** 正處於密碼輸入保護狀態
     當 中央 **終端機 tab** 嘗試執行 `lmux inspector read` 與 `lmux inspector read --raw`

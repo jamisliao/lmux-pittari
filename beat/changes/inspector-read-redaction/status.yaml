@@ -1,6 +1,6 @@
 name: inspector-read-redaction
 created: 2026-12-19
-phase: implement
+phase: verify
 preset: full
 pipeline:
   proposal: { status: done }

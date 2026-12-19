@@ -716,5 +716,134 @@ func runInspectorTerminalCLIControl() async -> Int32 {
                  attachSendOk,
                  attachSendOk ? "" : "wasUnattached=\(wasUnattached) resp=\(attachSendResp) attached=\(ws2.inspectorTerminal?.window === window) output=\(attachSendOutput)")
 
+    // @feature: inspector-read-redaction.feature
+    // 9. E2E redaction checks via real Inspector PTY + real lmux CLI binary over control.sock.
+    if let binDir = paths.binDir {
+        let cli = binDir.appendingPathComponent("lmux").path
+        let cliEnv = [
+            "LMUX_CONTROL_SOCKET": paths.controlSocket,
+            "LMUX_PANE_ID": pane1.id,
+            "LMUX_PANE_NONCE": token1,
+            "LMUX_PANE_TOKEN": ""
+        ]
+        let savedRedactor = controller.inspectorRedactor
+        let fakeHome = "/Users/e2ealice"
+        let fakeEnv = LocalEnvironmentSnapshot(homePath: fakeHome, username: "e2ealice", kubeContext: "prod-k8s-ctx")
+
+        final class E2EMockSemanticRedactor: InspectorSemanticRedactor, @unchecked Sendable {
+            let isAvailable: Bool
+            let spans: [SemanticRedactionSpan]
+            init(isAvailable: Bool, spans: [SemanticRedactionSpan] = []) {
+                self.isAvailable = isAvailable
+                self.spans = spans
+            }
+            func detectSensitiveSpans(in sanitizedText: String) async throws -> [SemanticRedactionSpan] {
+                guard isAvailable else { throw InspectorSemanticRedactionError.unavailable }
+                return spans
+            }
+        }
+
+        controller.inspectorRedactor = InspectorOutputRedactor(
+            semanticRedactor: E2EMockSemanticRedactor(isAvailable: true, spans: [
+                SemanticRedactionSpan(exactText: "王大明", placeholder: "[REDACTED_NAME]"),
+                SemanticRedactionSpan(exactText: "台北市信義區松仁路100號", placeholder: "[REDACTED_ADDRESS]"),
+                SemanticRedactionSpan(exactText: "my-super-secret-pass", placeholder: "[REDACTED_CREDENTIAL]"),
+            ]),
+            envProvider: { fakeEnv }
+        )
+
+        let emitCmd = [
+            "printf 'aws=%s\\n' 'AKIAIOSFODNN7EXAMPLE'",
+            "printf 'home=%s/repo/App/Sources/LmuxUI/InspectorControl.swift\\n' '\(fakeHome)'",
+            "printf 'pii=%s addr=%s pwd=%s\\n' '王大明' '台北市信義區松仁路100號' 'my-super-secret-pass'",
+            "printf 'ctx=%s uuid=%s ver=%s err=%s\\n' '0123456789abcdef0123456789abcdef01234567' '550e8400-e29b-41d4-a716-446655440000' 'v2.14.3' 'connection refused'"
+        ].joined(separator: "; ") + "\n"
+        _ = controller.handleControl(["cmd": "inspector-send", "token": token1, "text": emitCmd])
+        let redactionReady = await waitFor(5) {
+            let r = controller.handleControl(["cmd": "inspector-read", "token": token1, "raw": true, "mode": "lines", "lines": 20])
+            return r["ok"] as? Bool == true && (r["text"] as? String ?? "").contains("connection refused")
+        }
+
+        // @scenario: 預設讀取時自動以雙層脫敏遮蔽固定格式憑證與語意型個資並保留開發脈絡
+        let defaultJson = await runProcess(cli, ["inspector", "read", "--lines", "12", "--json"], env: cliEnv)
+        let defaultObj = (try? JSONSerialization.jsonObject(with: Data(defaultJson.out.utf8))) as? [String: Any]
+        let defaultText = defaultObj?["text"] as? String ?? ""
+        let defaultMeta = defaultObj?["redaction"] as? [String: Any]
+        let hybridE2EOk = redactionReady
+            && defaultJson.status == 0
+            && defaultMeta?["mode"] as? String == "hybrid"
+            && defaultText.contains("[REDACTED_API_KEY]")
+            && defaultText.contains("[REDACTED_HOME]/repo/App/Sources/LmuxUI/InspectorControl.swift")
+            && defaultText.contains("[REDACTED_NAME]")
+            && defaultText.contains("[REDACTED_ADDRESS]")
+            && defaultText.contains("[REDACTED_CREDENTIAL]")
+            && !defaultText.contains("AKIAIOSFODNN7EXAMPLE")
+            && !defaultText.contains("王大明")
+            && !defaultText.contains("台北市信義區松仁路100號")
+            && !defaultText.contains("my-super-secret-pass")
+            && defaultText.contains("0123456789abcdef0123456789abcdef01234567")
+            && defaultText.contains("550e8400-e29b-41d4-a716-446655440000")
+            && defaultText.contains("v2.14.3")
+            && defaultText.contains("connection refused")
+        report.check("e2e default inspector read applies hybrid redaction and preserves developer context",
+                     hybridE2EOk,
+                     hybridE2EOk ? "" : "ready=\(redactionReady) status=\(defaultJson.status) meta=\(String(describing: defaultMeta)) text=\(defaultText.debugDescription)")
+
+        // @scenario: 指定 --raw 旗標時回傳未脫敏原文
+        let rawJson = await runProcess(cli, ["inspector", "read", "--raw", "--lines", "12", "--json"], env: cliEnv)
+        let rawObj = (try? JSONSerialization.jsonObject(with: Data(rawJson.out.utf8))) as? [String: Any]
+        let rawText = rawObj?["text"] as? String ?? ""
+        let rawMeta = rawObj?["redaction"] as? [String: Any]
+        let rawE2EOk = rawJson.status == 0
+            && rawMeta?["mode"] as? String == "raw"
+            && rawText.contains("AKIAIOSFODNN7EXAMPLE")
+            && rawText.contains("王大明")
+            && rawText.contains("my-super-secret-pass")
+        report.check("e2e inspector read --raw returns unredacted output with mode raw",
+                     rawE2EOk,
+                     rawE2EOk ? "" : "status=\(rawJson.status) meta=\(String(describing: rawMeta))")
+
+        // Degraded mode via real CLI binary (stderr notice in plain-text, clean stderr in --json).
+        controller.inspectorRedactor = InspectorOutputRedactor(
+            semanticRedactor: E2EMockSemanticRedactor(isAvailable: false),
+            envProvider: { fakeEnv }
+        )
+        let degPlain = await runProcess(cli, ["inspector", "read", "--lines", "12"], env: cliEnv)
+        let degJson = await runProcess(cli, ["inspector", "read", "--lines", "12", "--json"], env: cliEnv)
+        let degObj = (try? JSONSerialization.jsonObject(with: Data(degJson.out.utf8))) as? [String: Any]
+        let degMeta = degObj?["redaction"] as? [String: Any]
+        let degE2EOk = degPlain.status == 0
+            && degPlain.out.contains("[REDACTED_API_KEY]")
+            && !degPlain.out.contains("AKIAIOSFODNN7EXAMPLE")
+            && degPlain.err.contains("regex-only")
+            && degPlain.err.contains("unavailable")
+            && degJson.status == 0
+            && degJson.err.isEmpty
+            && degMeta?["mode"] as? String == "regex-only"
+            && degMeta?["fallbackReason"] as? String == "unavailable"
+        report.check("e2e degraded inspector read notifies stderr in plain-text and stays clean in --json",
+                     degE2EOk,
+                     degE2EOk ? "" : "plainErr=\(degPlain.err.debugDescription) jsonErr=\(degJson.err.debugDescription) meta=\(String(describing: degMeta))")
+
+        // @scenario: 密碼輸入保護期間不論是否指定 --raw 皆拒絕讀取
+        controller.setAutomaticSecureInput(true, for: right1)
+        let secCliDefault = await runProcess(cli, ["inspector", "read", "--lines", "5"], env: cliEnv)
+        let secCliRaw = await runProcess(cli, ["inspector", "read", "--raw", "--lines", "5"], env: cliEnv)
+        let secAsyncDefault = await controller.handleInspectorReadAsync(["token": token1])
+        let secAsyncRaw = await controller.handleInspectorReadAsync(["token": token1, "raw": true])
+        controller.setAutomaticSecureInput(false, for: right1)
+        let secE2EOk = secCliDefault.status != 0
+            && secCliDefault.err.contains("secure password input")
+            && secCliRaw.status != 0
+            && secCliRaw.err.contains("secure password input")
+            && secAsyncDefault["ok"] as? Bool == false
+            && secAsyncRaw["ok"] as? Bool == false
+        report.check("e2e password input mode rejects both default and --raw inspector read",
+                     secE2EOk,
+                     secE2EOk ? "" : "def=\(secCliDefault.status):\(secCliDefault.err) raw=\(secCliRaw.status):\(secCliRaw.err)")
+
+        controller.inspectorRedactor = savedRedactor
+    }
+
     return finish(report, controller)
 }
