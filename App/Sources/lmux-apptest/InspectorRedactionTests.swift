@@ -11,6 +11,7 @@ func runInspectorRedaction() async -> Int32 {
 
     runTask1CoreTypesChecks(report)
     runTask2Layer1Checks(report)
+    await runTask3Layer2Checks(report)
 
     print("\nRESULT: \(report.failed == 0 ? "PASS" : "FAIL") (\(report.passed)/\(report.passed + report.failed) checks passed)")
     return report.failed == 0 ? 0 : 1
@@ -265,4 +266,165 @@ private func runTask2Layer1Checks(_ report: Report) {
     report.check("Layer 1 completes 1 MiB pathological inputs without ReDoS (< 250ms total)",
                  totalMs < 250.0 && redos1.finalText.contains("[REDACTED_PRIVATE_KEY]") && !redos2.finalText.isEmpty,
                  "elapsedMs=\(String(format: "%.2f", totalMs))")
+}
+
+@MainActor
+private func runTask3Layer2Checks(_ report: Report) async {
+    // 1. Chunking splits on line boundaries within maxChars without losing content, and hard-splits overlong single lines.
+    let multiline = (1...6).map { "line-\($0)-abcdefghij" }.joined(separator: "\n")
+    let chunks = SemanticRedactionChunker.chunk(multiline, maxChars: 36)
+    let reconstructed = chunks.joined(separator: "\n")
+    let longLine = String(repeating: "漢", count: 50)
+    let longChunks = SemanticRedactionChunker.chunk(longLine, maxChars: 20)
+    report.check("SemanticRedactionChunker splits on line boundaries and hard-splits overlong lines",
+                 chunks.count >= 2
+                 && chunks.allSatisfy { $0.count <= 36 }
+                 && reconstructed == multiline
+                 && longChunks.count == 3
+                 && longChunks.joined() == longLine
+                 && longChunks.allSatisfy { $0.count <= 20 },
+                 "chunks=\(chunks.map(\.count)) long=\(longChunks.map(\.count))")
+
+    // 2. Span parser normalizes placeholders and rejects empty, punctuation-only, ***, and trivially short spans.
+    let rawModelJSON = """
+        [
+          {"exactText": "王大明", "placeholder": "name"},
+          {"exactText": "db-prod-internal.local", "placeholder": "[REDACTED_internal_host]"},
+          {"exactText": "", "placeholder": "EMPTY"},
+          {"exactText": "   ", "placeholder": "SPACE"},
+          {"exactText": "---", "placeholder": "PUNCT"},
+          {"exactText": "foo *** bar", "placeholder": "MASK"},
+          {"exactText": "王", "placeholder": "SHORT_CJK"},
+          {"exactText": "id", "placeholder": "SHORT_ASCII"},
+          {"exactText": "台北市信義區松仁路100號", "placeholder": "ADDRESS"}
+        ]
+        """
+    let parsed = SemanticRedactionParser.parseSpans(from: rawModelJSON)
+    let expected = [
+        SemanticRedactionSpan(exactText: "王大明", placeholder: "[REDACTED_NAME]"),
+        SemanticRedactionSpan(exactText: "db-prod-internal.local", placeholder: "[REDACTED_INTERNAL_HOST]"),
+        SemanticRedactionSpan(exactText: "台北市信義區松仁路100號", placeholder: "[REDACTED_ADDRESS]"),
+    ]
+    report.check("SemanticRedactionParser normalizes placeholders and filters invalid/short/mask spans",
+                 parsed == expected,
+                 "got \(parsed)")
+
+    // 3. UnavailableSemanticRedactor reports unavailable and throws .unavailable.
+    let unavail = UnavailableSemanticRedactor()
+    var threwUnavailable = false
+    do {
+        _ = try await unavail.detectSensitiveSpans(in: "hello")
+    } catch InspectorSemanticRedactionError.unavailable {
+        threwUnavailable = true
+    } catch {
+        threwUnavailable = false
+    }
+    report.check("UnavailableSemanticRedactor reports isAvailable=false and throws .unavailable",
+                 !unavail.isAvailable && threwUnavailable)
+
+    // 4. RedactionInferenceGate: timeout, fail-fast on concurrent call, cancellation cleanup.
+    let gate = RedactionInferenceGate()
+    var timedOut = false
+    do {
+        _ = try await gate.run(timeout: .milliseconds(60)) {
+            try await Task.sleep(for: .seconds(5))
+            return [SemanticRedactionSpan]()
+        }
+    } catch InspectorSemanticRedactionError.timeout {
+        timedOut = true
+    } catch {}
+    report.check("RedactionInferenceGate enforces per-call timeout", timedOut)
+
+    let firstTask = Task {
+        try await gate.run(timeout: .seconds(2)) {
+            try await Task.sleep(for: .milliseconds(150))
+            return [SemanticRedactionSpan(exactText: "ok-span", placeholder: "[REDACTED_NAME]")]
+        }
+    }
+    try? await Task.sleep(for: .milliseconds(25))
+    var busyRejected = false
+    do {
+        _ = try await gate.run(timeout: .seconds(2)) { return [] }
+    } catch InspectorSemanticRedactionError.failed {
+        busyRejected = true
+    } catch {}
+    let firstResult = try? await firstTask.value
+    report.check("RedactionInferenceGate rejects concurrent calls immediately without stalling",
+                 busyRejected && firstResult?.count == 1,
+                 "busyRejected=\(busyRejected) firstCount=\(String(describing: firstResult?.count))")
+
+    let cancelTask = Task {
+        try await gate.run(timeout: .seconds(5)) {
+            try await Task.sleep(for: .seconds(5))
+            return []
+        }
+    }
+    try? await Task.sleep(for: .milliseconds(25))
+    cancelTask.cancel()
+    _ = try? await cancelTask.value
+    let afterCancel = try? await gate.run(timeout: .seconds(1)) {
+        [SemanticRedactionSpan(exactText: "王大明", placeholder: "[REDACTED_NAME]")]
+    }
+    report.check("RedactionInferenceGate releases slot cleanly after cancellation",
+                 afterCancel?.count == 1,
+                 "got \(String(describing: afterCancel))")
+
+    // 5. Multi-chunk driver: deduplicates spans, enforces total deadline, and fails whole layer on partial failure.
+    let dedupSpans = try? await runChunkedSemanticScan(
+        text: "alpha secret-one\nbeta secret-two",
+        maxChars: 18,
+        perChunkTimeout: .seconds(2),
+        totalTimeout: .seconds(2)
+    ) { chunk, _ in
+        if chunk.contains("alpha") {
+            return [SemanticRedactionSpan(exactText: "王大明", placeholder: "[REDACTED_NAME]")]
+        }
+        return [
+            SemanticRedactionSpan(exactText: "王大明", placeholder: "[REDACTED_NAME]"),
+            SemanticRedactionSpan(exactText: "台北市松仁路1號", placeholder: "[REDACTED_ADDRESS]"),
+        ]
+    }
+    report.check("runChunkedSemanticScan merges and deduplicates spans across chunks",
+                 dedupSpans?.count == 2,
+                 "got \(String(describing: dedupSpans))")
+
+    actor CallCounter {
+        var n = 0
+        func next() -> Int { n += 1; return n }
+    }
+    let counter = CallCounter()
+    var partialErrorThrown = false
+    do {
+        _ = try await runChunkedSemanticScan(
+            text: "chunk-one-line-12345\nchunk-two-line-12345",
+            maxChars: 22,
+            perChunkTimeout: .seconds(2),
+            totalTimeout: .seconds(2)
+        ) { _, _ in
+            if await counter.next() == 1 {
+                return [SemanticRedactionSpan(exactText: "王大明", placeholder: "[REDACTED_NAME]")]
+            }
+            throw InspectorSemanticRedactionError.failed("boom")
+        }
+    } catch InspectorSemanticRedactionError.failed {
+        partialErrorThrown = true
+    } catch {}
+    report.check("runChunkedSemanticScan fails whole layer when a later chunk errors", partialErrorThrown)
+
+    var totalTimeoutThrown = false
+    do {
+        _ = try await runChunkedSemanticScan(
+            text: "chunk-one-line-12345\nchunk-two-line-12345\nchunk-three-line-123",
+            maxChars: 22,
+            perChunkTimeout: .seconds(2),
+            totalTimeout: .milliseconds(90)
+        ) { _, budget in
+            let sleepFor = min(budget, .milliseconds(120))
+            try await Task.sleep(for: sleepFor)
+            return [SemanticRedactionSpan(exactText: "王大明", placeholder: "[REDACTED_NAME]")]
+        }
+    } catch InspectorSemanticRedactionError.timeout {
+        totalTimeoutThrown = true
+    } catch {}
+    report.check("runChunkedSemanticScan enforces total multi-chunk deadline", totalTimeoutThrown)
 }
