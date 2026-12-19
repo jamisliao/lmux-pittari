@@ -151,6 +151,14 @@ _Avoid_: top pill, header chip, center pill
 透過 `git worktree add` 建立的獨立工作目錄（其 `.git` 為指向主倉庫 `.git/worktrees/<name>` 的檔案，與一般主倉庫及 submodule 區隔）。
 _Avoid_: worktree folder, git checkout dir
 
+**Inspector 終端機**:
+位於 **右側 Inspector**「終端機」分頁內、與目前 **workspace** 綁定的獨立終端機，可透過 `lmux inspector` 查詢狀態、開啟、讀取輸出與送出指令。
+_Avoid_: sidebar terminal, right terminal, helper pane
+
+**雙層脫敏**:
+`lmux` App 端在回傳 **Inspector 終端機** 輸出前於本機執行的兩階段機敏遮蔽流程：先以確定性規則與本機環境資訊遮蔽固定格式機敏值，再以本機 Apple Intelligence 語意掃描補抓非結構化個資與帳密；當本機模型不可用或逾時時，優雅降級回傳第一層結果並標示降級狀態。
+_Avoid_: AI redaction, PII filter, masking
+
 ## Relationships
 
 - 每個 **workspace** 擁有一棵分割樹，每個葉節點（分割格）上方有一個 **Pane Tab Strip**，管理一個以上的 **終端機 tab** 或 **預覽 tab**
