@@ -168,34 +168,50 @@ private func runTask2Layer1Checks(_ report: Report) {
                  "final=\(truncPemOut.finalText.debugDescription)")
 
     // Credentials: JWT, API keys, webhooks, inline case-insensitive HTTP headers.
+    let jwtValue = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.dozjgNryP4J3jVmNHl0w5N_XgL0n3I9PlFUP0THsR8U"
+    let openaiValue = "sk-proj-1234567890abcdefghijklmnopqrstuvwxyz1234"
+    let anthropicValue = "sk-ant-api03-1234567890abcdefghijklmnopqrstuvwxyz"
+    let awsValue = "AKIAIOSFODNN7EXAMPLE"
+    let ghValue = "ghp_1234567890abcdefghijklmnopqrstuvwxyz"
+    let ghp2Value = "github_pat_1234567890abcdefghijklmnopqrstuvwxyz"
+    let slackValue = "xoxb-123456789012-123456789012-abcdefghij"
+    let googleValue = "AIzaSyD1234567890abcdefghijklmnopqrstuv"
+    let slackHookValue = "https://hooks.slack.com/services/T00000000/B00000000/XXXXXXXXXXXXXXXXXXXXXXXX"
+    let discordHookValue = "https://discord.com/api/webhooks/1234567890/abcdefghijklmnopqrstuvwxyz"
+    let bearerValue = "supersecret-token-value-123"
+    let cookieValue = "session_id=abc123def456; theme=dark"
+    let setCookieValue = "auth=xyz789; HttpOnly"
     let creds = [
-        "jwt=eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.dozjgNryP4J3jVmNHl0w5N_XgL0n3I9PlFUP0THsR8U",
-        "openai=sk-proj-1234567890abcdefghijklmnopqrstuvwxyz1234",
-        "anthropic=sk-ant-api03-1234567890abcdefghijklmnopqrstuvwxyz",
-        "aws=AKIAIOSFODNN7EXAMPLE",
-        "gh=ghp_1234567890abcdefghijklmnopqrstuvwxyz",
-        "ghp2=github_pat_1234567890abcdefghijklmnopqrstuvwxyz",
-        "slack=xoxb-123456789012-123456789012-abcdefghij",
-        "google=AIzaSyD1234567890abcdefghijklmnopqrstuv",
-        "hook=https://hooks.slack.com/services/T00000000/B00000000/XXXXXXXXXXXXXXXXXXXXXXXX",
-        "discord=https://discord.com/api/webhooks/1234567890/abcdefghijklmnopqrstuvwxyz",
-        "curl -H \"authorization: Bearer supersecret-token-value-123\" https://api.example.com",
-        "Cookie: session_id=abc123def456; theme=dark",
-        "set-cookie: auth=xyz789; HttpOnly",
+        "jwt=\(jwtValue)",
+        "openai=\(openaiValue)",
+        "anthropic=\(anthropicValue)",
+        "aws=\(awsValue)",
+        "gh=\(ghValue)",
+        "ghp2=\(ghp2Value)",
+        "slack=\(slackValue)",
+        "google=\(googleValue)",
+        "hook=\(slackHookValue)",
+        "discord=\(discordHookValue)",
+        "curl -H \"authorization: Bearer \(bearerValue)\" https://api.example.com",
+        "Cookie: \(cookieValue)",
+        "set-cookie: \(setCookieValue)",
     ].joined(separator: "\n")
     let credsOut = Layer1RegexRedactor.redact(creds, env: env)
+    let rawSecrets = [
+        jwtValue, openaiValue, anthropicValue, awsValue, ghValue, ghp2Value,
+        slackValue, googleValue, slackHookValue, discordHookValue,
+        bearerValue, cookieValue, setCookieValue,
+    ]
+    let leakedSecrets = rawSecrets.filter { credsOut.finalText.contains($0) }
     report.check("Layer 1 redacts JWT, API keys, webhooks, and case-insensitive inline HTTP auth headers",
                  credsOut.finalText.contains("[REDACTED_JWT]")
                  && credsOut.finalText.contains("[REDACTED_API_KEY]")
                  && credsOut.finalText.contains("[REDACTED_WEBHOOK]")
                  && credsOut.finalText.contains("[REDACTED_AUTH_HEADER]")
                  && credsOut.finalText.contains("[REDACTED_COOKIE]")
-                 && !credsOut.finalText.contains("AKIAIOSFODNN7EXAMPLE")
-                 && !credsOut.finalText.contains("supersecret-token-value-123")
-                 && !credsOut.finalText.contains("session_id=abc123def456")
-                 && !credsOut.finalText.contains("auth=xyz789")
-                 && credsOut.hitCount >= 13,
-                 "hits=\(credsOut.hitCount) final=\(credsOut.finalText)")
+                 && leakedSecrets.isEmpty
+                 && credsOut.hitCount == 13,
+                 "hits=\(credsOut.hitCount) leaked=\(leakedSecrets) final=\(credsOut.finalText)")
 
     // PII: Email, IPv4, IPv6, Luhn-valid card, Taiwan ID, Taiwan phone.
     let pii = """
@@ -815,4 +831,38 @@ private func runTask6CLISmokeChecks(_ report: Report) async {
     report.check("CLI inspector read exits non-zero when server replies gone=true",
                  goneResp.status != 0 && goneResp.err.contains("terminated"),
                  "status=\(goneResp.status) err=\(goneResp.err.debugDescription)")
+
+    // 5. Missing redaction metadata without --raw emits stderr warning (version skew guard).
+    let missingMetaSock = "/tmp/lmux-nometa-\(getpid())-\(UUID().uuidString.prefix(8)).sock"
+    defer { unlink(missingMetaSock) }
+    let missingMetaServer = ControlServer(path: missingMetaSock) { _ in
+        ["ok": true, "workspace": "w1", "text": "sample"]
+    }
+    try? missingMetaServer.start()
+    defer { missingMetaServer.stop() }
+    var missingMetaEnv = cliEnv
+    missingMetaEnv["LMUX_CONTROL_SOCKET"] = missingMetaSock
+    let missingMetaResp = await runProcess(cli, ["inspector", "read", "--lines", "5"], env: missingMetaEnv)
+    report.check("CLI inspector read warns on stderr when redaction metadata is missing without --raw",
+                 missingMetaResp.status == 0
+                 && missingMetaResp.out == "sample\n"
+                 && missingMetaResp.err.contains("redaction metadata missing"),
+                 "status=\(missingMetaResp.status) out=\(missingMetaResp.out.debugDescription) err=\(missingMetaResp.err.debugDescription)")
+
+    // 6. Unexpected redaction mode without --raw emits stderr warning.
+    let badModeSock = "/tmp/lmux-badmode-\(getpid())-\(UUID().uuidString.prefix(8)).sock"
+    defer { unlink(badModeSock) }
+    let badModeServer = ControlServer(path: badModeSock) { _ in
+        ["ok": true, "workspace": "w1", "text": "sample", "redaction": ["mode": "unknown-mode", "layer1Hits": 0, "layer2Hits": 0]]
+    }
+    try? badModeServer.start()
+    defer { badModeServer.stop() }
+    var badModeEnv = cliEnv
+    badModeEnv["LMUX_CONTROL_SOCKET"] = badModeSock
+    let badModeResp = await runProcess(cli, ["inspector", "read", "--lines", "5"], env: badModeEnv)
+    report.check("CLI inspector read warns on stderr when redaction mode is unexpected without --raw",
+                 badModeResp.status == 0
+                 && badModeResp.out == "sample\n"
+                 && badModeResp.err.contains("unexpected redaction mode (unknown-mode)"),
+                 "status=\(badModeResp.status) out=\(badModeResp.out.debugDescription) err=\(badModeResp.err.debugDescription)")
 }
