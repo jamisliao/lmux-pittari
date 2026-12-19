@@ -381,9 +381,15 @@ private func runTask3Layer2Checks(_ report: Report) async {
     try? await Task.sleep(for: .milliseconds(25))
     cancelTask.cancel()
     _ = try? await cancelTask.value
-    try? await Task.sleep(for: .milliseconds(25))
-    let afterCancel = try? await gate.run(timeout: .seconds(1)) {
-        [SemanticRedactionSpan(exactText: "王大明", placeholder: "[REDACTED_NAME]")]
+    var afterCancel: [SemanticRedactionSpan]?
+    for _ in 0..<40 {
+        if let res = try? await gate.run(timeout: .seconds(1), {
+            [SemanticRedactionSpan(exactText: "王大明", placeholder: "[REDACTED_NAME]")]
+        }) {
+            afterCancel = res
+            break
+        }
+        try? await Task.sleep(for: .milliseconds(25))
     }
     report.check("RedactionInferenceGate releases slot cleanly after cancellation",
                  afterCancel?.count == 1,

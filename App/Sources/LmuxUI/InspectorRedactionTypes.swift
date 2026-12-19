@@ -142,12 +142,14 @@ public struct LocalEnvironmentSnapshot: Sendable, Equatable {
             return nil
         }
         let postAttrs = try? fm.attributesOfItem(atPath: configPath)
-        let postMtime = (postAttrs?[.modificationDate] as? Date) ?? mtime
-        let postSize = ((postAttrs?[.size] as? NSNumber)?.uint64Value) ?? size
+        let postMtime = postAttrs?[.modificationDate] as? Date
+        let postSize = (postAttrs?[.size] as? NSNumber)?.uint64Value
         let parsed = parseKubeCurrentContext(from: content)
-        cacheLock.lock()
-        kubeCache = KubeCacheEntry(path: configPath, mtime: postMtime, size: postSize, context: parsed)
-        cacheLock.unlock()
+        if postMtime == mtime && postSize == size {
+            cacheLock.lock()
+            kubeCache = KubeCacheEntry(path: configPath, mtime: mtime, size: size, context: parsed)
+            cacheLock.unlock()
+        }
         return parsed
     }
 
