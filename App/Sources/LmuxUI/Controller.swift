@@ -211,6 +211,7 @@ public final class LmuxController: NSObject, NSWindowDelegate {
     public private(set) var history: HistoryModel!
     var workspaceDigestRuntime: WorkspaceDigestRuntime?
     var askContextLoader: AskSessionContextLoader = .legacy
+    var inspectorRedactor: InspectorOutputRedactor
     var digestShutdownTask: Task<Void, Never>?
 
     public init(runtime: GhosttyRuntime, paths: LmuxPaths = LmuxPaths(), headless: Bool,
@@ -218,6 +219,7 @@ public final class LmuxController: NSObject, NSWindowDelegate {
         self.runtime = runtime
         self.paths = paths
         self.headless = headless
+        self.inspectorRedactor = InspectorOutputRedactor.default(headless: headless)
         if headless { GhosttyRuntime.headless = true }
         self.notifier = Notifier(postToSystem: !headless)
         super.init()

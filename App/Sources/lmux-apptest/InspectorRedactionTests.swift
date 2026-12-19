@@ -13,6 +13,7 @@ func runInspectorRedaction() async -> Int32 {
     runTask2Layer1Checks(report)
     await runTask3Layer2Checks(report)
     await runTask4HybridChecks(report)
+    await runTask5ControlSocketChecks(report)
 
     print("\nRESULT: \(report.failed == 0 ? "PASS" : "FAIL") (\(report.passed)/\(report.passed + report.failed) checks passed)")
     return report.failed == 0 ? 0 : 1
@@ -556,4 +557,170 @@ private func runTask4HybridChecks(_ report: Report) async {
                  && syncOut.metadata.layer1Hits == 2
                  && syncOut.metadata.layer2Hits == 0,
                  "syncOut=\(syncOut)")
+}
+
+@MainActor
+private func runTask5ControlSocketChecks(_ report: Report) async {
+    let controller = makeController()
+    defer { controller.shutdown() }
+
+    guard let ws = controller.model.selected,
+          let central = ws.focusedPane,
+          let token = controller.token(for: central) else {
+        report.check("Task 5 workspace, central pane, and token exist", false)
+        return
+    }
+    _ = await sinks.waitReady(central.id)
+
+    let env = LocalEnvironmentSnapshot(homePath: "/Users/alice", username: "alice", kubeContext: "prod-ctx")
+    controller.inspectorRedactor = InspectorOutputRedactor(
+        semanticRedactor: MockSemanticRedactor { _ in
+            [SemanticRedactionSpan(exactText: "王大明", placeholder: "[REDACTED_NAME]")]
+        },
+        envProvider: { env }
+    )
+
+    // Launch inspector terminal and print a mixed line.
+    _ = controller.handleControl([
+        "cmd": "inspector-send",
+        "token": token,
+        "background": true,
+        "text": "printf 'KEY=%s USER=%s\\n' 'AKIAIOSFODNN7EXAMPLE' '王大明'\n"
+    ])
+    guard let right = ws.inspectorTerminal else {
+        report.check("Task 5 inspector terminal launched", false)
+        return
+    }
+    let ready = await waitFor(5) {
+        let r = controller.handleControl(["cmd": "inspector-read", "token": token, "raw": true, "mode": "lines", "lines": 20])
+        return r["ok"] as? Bool == true && (r["text"] as? String ?? "").contains("AKIAIOSFODNN7EXAMPLE")
+    }
+    report.check("Task 5 inspector terminal output ready", ready)
+
+    // 1. raw == true returns unmodified text and redaction.mode == "raw".
+    let rawResp = await controller.handleInspectorReadAsync(["token": token, "raw": true, "mode": "lines", "lines": 20])
+    let rawMeta = rawResp["redaction"] as? [String: Any]
+    report.check("handleInspectorReadAsync with raw=true returns unmodified text and mode raw",
+                 rawResp["ok"] as? Bool == true
+                 && (rawResp["text"] as? String ?? "").contains("AKIAIOSFODNN7EXAMPLE")
+                 && (rawResp["text"] as? String ?? "").contains("王大明")
+                 && rawMeta?["mode"] as? String == "raw",
+                 "meta=\(String(describing: rawMeta))")
+
+    // 2. raw omitted, false, or non-boolean defaults to hybrid redaction.
+    let omittedResp = await controller.handleInspectorReadAsync(["token": token, "mode": "lines", "lines": 20])
+    let omittedText = omittedResp["text"] as? String ?? ""
+    let omittedMeta = omittedResp["redaction"] as? [String: Any]
+    let stringRawResp = await controller.handleInspectorReadAsync(["token": token, "raw": "true", "mode": "lines", "lines": 20])
+    let stringRawMeta = stringRawResp["redaction"] as? [String: Any]
+    let intRawResp = await controller.handleInspectorReadAsync(["token": token, "raw": 1, "mode": "lines", "lines": 20])
+    let intRawMeta = intRawResp["redaction"] as? [String: Any]
+    report.check("handleInspectorReadAsync defaults to hybrid redaction when raw is omitted or non-boolean",
+                 omittedResp["ok"] as? Bool == true
+                 && omittedText.contains("[REDACTED_API_KEY]")
+                 && omittedText.contains("[REDACTED_NAME]")
+                 && !omittedText.contains("AKIAIOSFODNN7EXAMPLE")
+                 && !omittedText.contains("王大明")
+                 && omittedMeta?["mode"] as? String == "hybrid"
+                 && stringRawMeta?["mode"] as? String == "hybrid"
+                 && intRawMeta?["mode"] as? String == "hybrid",
+                 "omittedMeta=\(String(describing: omittedMeta)) strMeta=\(String(describing: stringRawMeta)) intMeta=\(String(describing: intRawMeta))")
+
+    // 3. Password input blocks both default and raw=true.
+    controller.setAutomaticSecureInput(true, for: right)
+    let secDefault = await controller.handleInspectorReadAsync(["token": token])
+    let secRaw = await controller.handleInspectorReadAsync(["token": token, "raw": true])
+    controller.setAutomaticSecureInput(false, for: right)
+    report.check("handleInspectorReadAsync rejects both default and raw=true in password input mode",
+                 secDefault["ok"] as? Bool == false
+                 && (secDefault["error"] as? String ?? "").contains("secure password input")
+                 && secRaw["ok"] as? Bool == false
+                 && (secRaw["error"] as? String ?? "").contains("secure password input"))
+
+    // 4. Synchronous handleControl delegates to redactLayer1Only with fallbackReason: "unavailable".
+    let syncResp = controller.handleControl(["cmd": "inspector-read", "token": token, "mode": "lines", "lines": 20])
+    let syncMeta = syncResp["redaction"] as? [String: Any]
+    report.check("synchronous handleControl inspector-read returns regex-only with fallbackReason=unavailable",
+                 syncResp["ok"] as? Bool == true
+                 && !(syncResp["text"] as? String ?? "").contains("AKIAIOSFODNN7EXAMPLE")
+                 && syncMeta?["mode"] as? String == "regex-only"
+                 && syncMeta?["fallbackReason"] as? String == "unavailable",
+                 "meta=\(String(describing: syncMeta))")
+
+    // 5. Async ControlServer: non-blocking concurrency and client hangup cancellation.
+    let startedGate = AsyncStream<Void>.makeStream()
+    controller.inspectorRedactor = InspectorOutputRedactor(
+        semanticRedactor: MockSemanticRedactor { _ in
+            startedGate.continuation.yield()
+            try await Task.sleep(for: .milliseconds(300))
+            return [SemanticRedactionSpan(exactText: "王大明", placeholder: "[REDACTED_NAME]")]
+        },
+        envProvider: { env }
+    )
+
+    let sockPath = paths.controlSocket
+    let readResultBox = ResultBox()
+    let readThread = Thread {
+        readResultBox.set(sendControlSocketJSON(path: sockPath, payload: [
+            "cmd": "inspector-read", "token": token, "mode": "lines", "lines": 20
+        ]))
+    }
+    readThread.start()
+    var it = startedGate.stream.makeAsyncIterator()
+    _ = await it.next()
+    let concurrentStatus = controller.handleControl(["cmd": "inspector-status", "token": token])
+    let readFinished = await waitFor(4) { readResultBox.value != nil }
+    let socketResp = readResultBox.value
+    let socketMeta = socketResp?["redaction"] as? [String: Any]
+    report.check("ControlServer serves inspector-read asynchronously without blocking inspector-status",
+                 concurrentStatus["ok"] as? Bool == true
+                 && readFinished
+                 && socketResp?["ok"] as? Bool == true
+                 && socketMeta?["mode"] as? String == "hybrid",
+                 "status=\(concurrentStatus) socketMeta=\(String(describing: socketMeta))")
+
+    // Cancellation closure prevents stale reply.
+    let replyCount = ReplyCounter()
+    let cancelFn = controller.startInspectorRead(["token": token, "mode": "lines", "lines": 20]) { _ in
+        replyCount.increment()
+    }
+    cancelFn()
+    try? await Task.sleep(for: .milliseconds(400))
+    report.check("startInspectorRead cancel closure suppresses stale reply", replyCount.count == 0, "count=\(replyCount.count)")
+}
+
+private final class ResultBox: @unchecked Sendable {
+    private let lock = NSLock()
+    private var storage: [String: Any]?
+    var value: [String: Any]? { lock.withLock { storage } }
+    func set(_ v: [String: Any]?) { lock.withLock { storage = v } }
+}
+
+private final class ReplyCounter: @unchecked Sendable {
+    private let lock = NSLock()
+    private var n = 0
+    var count: Int { lock.withLock { n } }
+    func increment() { lock.withLock { n += 1 } }
+}
+
+private func sendControlSocketJSON(path: String, payload: [String: Any]) -> [String: Any]? {
+    guard let fd = ControlServer.connect(path) else { return nil }
+    defer { close(fd) }
+    var data = (try? JSONSerialization.data(withJSONObject: payload)) ?? Data()
+    data.append(0x0A)
+    _ = data.withUnsafeBytes { buf in
+        guard let base = buf.baseAddress else { return 0 }
+        return write(fd, base, buf.count)
+    }
+    var buf = [UInt8](repeating: 0, count: 4096)
+    var resp = Data()
+    while true {
+        var pfd = pollfd(fd: fd, events: Int16(POLLIN), revents: 0)
+        if poll(&pfd, 1, 4000) <= 0 { break }
+        let n = buf.withUnsafeMutableBytes { Darwin.read(fd, $0.baseAddress, $0.count) }
+        if n <= 0 { break }
+        resp.append(buf, count: n)
+        if resp.last == 0x0A { break }
+    }
+    return (try? JSONSerialization.jsonObject(with: resp)) as? [String: Any]
 }

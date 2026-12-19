@@ -135,16 +135,29 @@ extension LmuxController {
         }
     }
 
-    func handleInspectorRead(_ req: [String: Any]) -> [String: Any] {
+    private struct PreparedInspectorRead: Sendable {
+        let workspaceID: String
+        let boundedText: String
+        let running: String
+        let visible: Bool
+        let raw: Bool
+    }
+
+    private enum InspectorReadPrep {
+        case ok(PreparedInspectorRead)
+        case error(String)
+    }
+
+    private func prepareInspectorRead(_ req: [String: Any]) -> InspectorReadPrep {
         switch resolveInspectorWorkspace(for: req) {
         case .error(let msg):
-            return ["ok": false, "error": msg]
+            return .error(msg)
         case .ok(let workspace):
             guard let terminal = workspace.inspectorTerminal, terminal.surface != nil else {
-                return ["ok": false, "error": Self.inspectorNotOpenError]
+                return .error(Self.inspectorNotOpenError)
             }
             if terminal.passwordInput || secureKeyboardEntry {
-                return ["ok": false, "error": Self.inspectorSecureInputError]
+                return .error(Self.inspectorSecureInputError)
             }
             let mode = req["mode"] as? String ?? "lines"
             let rawText: String
@@ -162,13 +175,88 @@ extension LmuxController {
             }
             let boundedText = Self.tailUTF8(rawText, maxBytes: Self.maxInspectorReadBytes)
             let running = inspectorTerminalRunningProcess(terminal) ?? ""
-            return [
-                "ok": true,
-                "workspace": workspace.id,
-                "text": boundedText,
-                "running": running,
-                "visible": terminal === visibleInspectorTerminal
-            ]
+            let raw = (req["raw"] as? Bool) == true
+            return .ok(PreparedInspectorRead(
+                workspaceID: workspace.id,
+                boundedText: boundedText,
+                running: running,
+                visible: terminal === visibleInspectorTerminal,
+                raw: raw
+            ))
+        }
+    }
+
+    private static func inspectorReadResponse(_ prepared: PreparedInspectorRead,
+                                              result: InspectorRedactionResult) -> [String: Any] {
+        [
+            "ok": true,
+            "workspace": prepared.workspaceID,
+            "text": result.text,
+            "running": prepared.running,
+            "visible": prepared.visible,
+            "redaction": result.metadata.dictionary
+        ]
+    }
+
+    func handleInspectorRead(_ req: [String: Any]) -> [String: Any] {
+        switch prepareInspectorRead(req) {
+        case .error(let msg):
+            return ["ok": false, "error": msg]
+        case .ok(let prepared):
+            let result: InspectorRedactionResult
+            if prepared.raw {
+                result = InspectorRedactionResult(
+                    text: prepared.boundedText,
+                    metadata: InspectorRedactionMetadata(mode: .raw, fallbackReason: nil, layer1Hits: 0, layer2Hits: 0)
+                )
+            } else {
+                result = inspectorRedactor.redactLayer1Only(prepared.boundedText, fallbackReason: .unavailable)
+            }
+            return Self.inspectorReadResponse(prepared, result: result)
+        }
+    }
+
+    func handleInspectorReadAsync(_ req: [String: Any]) async -> [String: Any] {
+        switch prepareInspectorRead(req) {
+        case .error(let msg):
+            return ["ok": false, "error": msg]
+        case .ok(let prepared):
+            if prepared.raw {
+                let result = InspectorRedactionResult(
+                    text: prepared.boundedText,
+                    metadata: InspectorRedactionMetadata(mode: .raw, fallbackReason: nil, layer1Hits: 0, layer2Hits: 0)
+                )
+                return Self.inspectorReadResponse(prepared, result: result)
+            }
+            let redactor = inspectorRedactor
+            let result = await redactor.redact(prepared.boundedText)
+            return Self.inspectorReadResponse(prepared, result: result)
+        }
+    }
+
+    func startInspectorRead(_ req: [String: Any], reply: @escaping ([String: Any]) -> Void) -> () -> Void {
+        switch prepareInspectorRead(req) {
+        case .error(let msg):
+            reply(["ok": false, "error": msg])
+            return {}
+        case .ok(let prepared):
+            if prepared.raw {
+                let result = InspectorRedactionResult(
+                    text: prepared.boundedText,
+                    metadata: InspectorRedactionMetadata(mode: .raw, fallbackReason: nil, layer1Hits: 0, layer2Hits: 0)
+                )
+                reply(Self.inspectorReadResponse(prepared, result: result))
+                return {}
+            }
+            let redactor = inspectorRedactor
+            let task = Task {
+                let result = await redactor.redact(prepared.boundedText)
+                await MainActor.run {
+                    guard !Task.isCancelled else { return }
+                    reply(Self.inspectorReadResponse(prepared, result: result))
+                }
+            }
+            return { task.cancel() }
         }
     }
 

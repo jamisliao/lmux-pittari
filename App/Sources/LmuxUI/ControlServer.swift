@@ -26,6 +26,8 @@ public final class ControlServer {
     var handleWait: (([String: Any], @escaping ([String: Any]) -> Void) -> () -> Void)?
     /// `ask-wait`: waits until an ask session completes or is cancelled/lost.
     var handleAskWait: (([String: Any], @escaping ([String: Any]) -> Void) -> () -> Void)?
+    /// `inspector-read`: reads and redacts Inspector output off the main actor.
+    var handleInspectorRead: (([String: Any], @escaping ([String: Any]) -> Void) -> () -> Void)?
     private var listenFD: Int32 = -1
     private var listenSource: DispatchSourceRead?
     private var clients: [Int32: (DispatchSourceRead, Data)] = [:]
@@ -299,7 +301,9 @@ public final class ControlServer {
                 var len = socklen_t(MemoryLayout<pid_t>.size)
                 obj["_peerpid"] = getsockopt(fd, SOL_LOCAL, LOCAL_PEERPID, &pid, &len) == 0 ? Int(pid) : 0
                 if let cmd = obj["cmd"] as? String,
-                   (cmd == "wait" && handleWait != nil) || (cmd == "ask-wait" && handleAskWait != nil) {
+                   (cmd == "wait" && handleWait != nil)
+                   || (cmd == "ask-wait" && handleAskWait != nil)
+                   || (cmd == "inspector-read" && handleInspectorRead != nil) {
                     clients[fd] = nil
                     guard waiting.count < maxWaiting else {
                         return Self.respond(fd, ["ok": false, "error": "too many waits"]) { src.cancel() }
@@ -307,7 +311,12 @@ public final class ControlServer {
                     // Until answered, the connection is only read for the client hanging up.
                     waiting[fd] = (src, {})
                     src.setEventHandler { [weak self] in self?.readWaiting(fd) }
-                    let waitHandler = (cmd == "ask-wait") ? handleAskWait! : handleWait!
+                    let waitHandler: ([String: Any], @escaping ([String: Any]) -> Void) -> () -> Void
+                    switch cmd {
+                    case "ask-wait": waitHandler = handleAskWait!
+                    case "inspector-read": waitHandler = handleInspectorRead!
+                    default: waitHandler = handleWait!
+                    }
                     let cancel = waitHandler(obj) { [weak self] r in self?.answerWait(fd, r) }
                     if waiting[fd] != nil { waiting[fd]?.cancel = cancel }
                     return
@@ -344,6 +353,15 @@ extension LmuxController {
         }
         server.handleAskWait = { [weak self] req, reply in
             MainActor.assumeIsolated { self?.startAskWait(req, reply: reply) ?? {} }
+        }
+        server.handleInspectorRead = { [weak self] req, reply in
+            MainActor.assumeIsolated {
+                guard let self else {
+                    reply(["ok": false, "error": "app is gone"])
+                    return {}
+                }
+                return self.startInspectorRead(req, reply: reply)
+            }
         }
         do {
             try server.start()
