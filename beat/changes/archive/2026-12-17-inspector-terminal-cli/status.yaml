@@ -1,0 +1,10 @@
+name: inspector-terminal-cli
+created: 2026-12-17
+phase: archive
+preset: standard
+verification: { status: passed, critical: 0, warning: 0, date: 2026-12-17, sha: 14b3e4e, mode: incremental, round: 4 }
+pipeline:
+  proposal: { status: done }
+  gherkin: { status: done }
+  design: { status: skipped }
+  tasks: { status: done }

@@ -24,7 +24,7 @@ extension LmuxController {
         return terminal
     }
 
-    func openInspectorTerminal(in workspace: Workspace, command: String? = nil) {
+    func openInspectorTerminal(in workspace: Workspace, command: String? = nil, focus: Bool = true) {
         guard model.workspaces.contains(where: { $0 === workspace }),
               workspace.inspectorTerminal == nil, let app = runtime.app else { return }
         let centralDirectory = workspace.focusedPane?.reportedWorkingDirectory
@@ -51,7 +51,7 @@ extension LmuxController {
         terminal.focusDidChange(false)
         terminal.setOcclusion(visible: false)
         workspace.inspectorTerminal = terminal
-        if workspace === model.selected, model.inspectorTab == .terminal {
+        if focus, workspace === model.selected, model.inspectorTab == .terminal {
             pendingInspectorTerminalFocus = terminal
         }
     }

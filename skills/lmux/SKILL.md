@@ -1,6 +1,6 @@
 ---
 name: lmux
-description: Drive the lmux terminal from inside it - open a workspace running another agent (Codex, Claude Code, any CLI), wait for it to finish or need the user, and read its result. Use when running in an lmux pane ($LMUX_PANE_ID is set) and the user asks to hand work to another agent, run something in a new workspace, or wait for another pane.
+description: Drive the lmux terminal from inside it - open a workspace running another agent (Codex, Claude Code, any CLI), wait for it to finish or need the user, read/control this workspace's right Inspector terminal, and read its result. Use when running in an lmux pane ($LMUX_PANE_ID is set) and the user asks to hand work to another agent, run something in a new workspace, wait for another pane, or inspect/control the right Inspector terminal.
 ---
 
 # lmux
@@ -31,6 +31,17 @@ reference: https://github.com/jamisliao/lmux-pittari/blob/main/docs/agents.md
   as collapsible copyable code cards without overwriting the user's live preview).
 - `lmux ask --wait SESSION_ID [--timeout SECS]` resumes waiting on a `pending` ask session from the
   same authorized pane after a timeout.
+- `lmux inspector status [--json]` checks your workspace's right Inspector terminal (`open`,
+  `visible`, foreground `running` process, `passwordInput`).
+- `lmux inspector open [--background] [--json]` launches your workspace's right Inspector terminal and
+  reveals it (unless `--background`) without stealing keyboard focus.
+- `lmux inspector read [--lines N | --viewport | --all] [--json]` reads clean plain-text output
+  from your workspace's right Inspector terminal (default: last 100 rows; `--lines` and `--all` are
+  silently capped to the trailing 10,000 rows and 1 MiB UTF-8; blocked during password prompts).
+- `lmux inspector send [--background] [--no-open] TEXT` sends text or keys (`\n`, `\r`, `\x03` for
+  Ctrl-C, `\x04` for Ctrl-D, `\x1a` for Ctrl-Z, `\x1b` for Esc) to your workspace's right Inspector
+  terminal. Auto-opens and reveals it without stealing focus unless `--no-open` / `--background` is
+  set. Scoped strictly to your own workspace.
 
 ## Hand a task to another agent
 

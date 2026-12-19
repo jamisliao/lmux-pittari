@@ -8,6 +8,15 @@
 //   lmux list [--json]              workspaces and panes: ids, titles, cwd, agent state
 //   lmux wait ID [--until S] [--timeout SECS] [--json]
 //                                   block until a pane's (or workspace's) agent gets there, print it
+//   lmux inspector status [--json] [--workspace ID]
+//                                   inspect this workspace's right Inspector terminal state
+//   lmux inspector open [--background] [--json] [--workspace ID]
+//                                   launch/reveal this workspace's Inspector terminal without stealing focus
+//   lmux inspector read [--lines N | --viewport | --all] [--json] [--workspace ID]
+//                                   read plain-text output (capped at trailing 10,000 rows / 1 MiB UTF-8)
+//   lmux inspector send [--background] [--no-open] [--workspace ID] [--] TEXT
+//                                   type text/keys ("\n", "\x03", ...) into this workspace's Inspector terminal
+//                                   (--workspace is only for external callers when allowExternalSend is enabled)
 //
 // Talks to $LMUX_CONTROL_SOCKET, else the control socket of $LMUX_STATE_DIR (the app's own
 // rule, see LmuxPaths.socketDir), else ~/Library/Application Support/lmux/control.sock.
@@ -25,6 +34,11 @@ func usage() -> Never {
            lmux list [--json]
            lmux wait PANE|WORKSPACE [--until idle|done|needs-you|any] [--timeout SECS] [--json]
            lmux ask (--spec PATH|- | --wait ID) [--timeout SECS] [--pane ID] [--lenient]
+           lmux inspector status [--json] [--workspace ID]
+           lmux inspector open [--background] [--json] [--workspace ID]
+           lmux inspector read [--lines N | --viewport | --all] [--json] [--workspace ID]
+           lmux inspector send [--background] [--no-open] [--workspace ID] [--] TEXT
+             (--workspace is for external callers when allowExternalSend is enabled; read caps at trailing 10,000 rows / 1 MiB)
 
     """.utf8))
     exit(2)
@@ -56,7 +70,7 @@ func parse(_ args: ArraySlice<String>, options: Set<String>) -> ([String: String
     return (opts, rest)
 }
 
-/// `\n`, `\t`, `\\` escapes so `lmux send "ls\n"` works from any shell.
+/// `\n`, `\r`, `\t`, `\\`, `\xHH` escapes so `lmux send "ls\n"` and `lmux inspector send "\x03"` work from any shell.
 func unescape(_ s: String) -> String {
     var out = "", it = s.makeIterator()
     while let c = it.next() {
@@ -66,6 +80,16 @@ func unescape(_ s: String) -> String {
         case "r": out.append("\r")
         case "t": out.append("\t")
         case "\\": out.append("\\")
+        case "x":
+            var peek = it
+            if let h1 = peek.next(), let h2 = peek.next(),
+               h1.isHexDigit, h2.isHexDigit,
+               let byte = UInt8(String([h1, h2]), radix: 16), byte != 0 {
+                it = peek
+                out.append(Character(UnicodeScalar(byte)))
+            } else {
+                out.append("\\x")
+            }
         case let other?: out.append("\\"); out.append(other)
         case nil: out.append("\\")
         }
@@ -352,6 +376,137 @@ func ask(_ args: ArraySlice<String>) -> Never {
     exit(0)
 }
 
+func inspector(_ args: ArraySlice<String>) -> Never {
+    guard let sub = args.first else { usage() }
+    let tail = args.dropFirst()
+    var req: [String: Any]
+    var jsonOutput = false
+    switch sub {
+    case "status":
+        let (o, rest) = parse(tail, options: ["--workspace"])
+        guard rest.allSatisfy({ $0 == "--json" }) else { usage() }
+        jsonOutput = rest.contains("--json")
+        req = ["cmd": "inspector-status"]
+        if let ws = o["--workspace"], !ws.isEmpty { req["workspace"] = ws }
+    case "open":
+        let (o, rest) = parse(tail, options: ["--workspace"])
+        guard rest.allSatisfy({ $0 == "--background" || $0 == "--json" }) else { usage() }
+        jsonOutput = rest.contains("--json")
+        req = ["cmd": "inspector-open", "background": rest.contains("--background")]
+        if let ws = o["--workspace"], !ws.isEmpty { req["workspace"] = ws }
+    case "read":
+        let (o, rest) = parse(tail, options: ["--lines", "--workspace"])
+        guard rest.allSatisfy({ $0 == "--viewport" || $0 == "--all" || $0 == "--json" }) else { usage() }
+        jsonOutput = rest.contains("--json")
+        let viewport = rest.contains("--viewport")
+        let all = rest.contains("--all")
+        if (viewport ? 1 : 0) + (all ? 1 : 0) + (o["--lines"] != nil ? 1 : 0) > 1 {
+            fail("inspector read accepts at most one of --lines, --viewport, or --all")
+        }
+        req = ["cmd": "inspector-read"]
+        if viewport {
+            req["mode"] = "viewport"
+        } else if all {
+            req["mode"] = "all"
+        } else {
+            req["mode"] = "lines"
+            if let raw = o["--lines"] {
+                guard let n = Int(raw), n > 0 else { fail("invalid --lines: \(raw)") }
+                req["lines"] = n
+            }
+        }
+        if let ws = o["--workspace"], !ws.isEmpty { req["workspace"] = ws }
+    case "send":
+        var background = false
+        var open = true
+        var workspace: String? = nil
+        var textParts: [String] = []
+        var parsingFlags = true
+        var i = tail.startIndex
+        while i < tail.endIndex {
+            let arg = tail[i]
+            if parsingFlags {
+                if arg == "--" {
+                    parsingFlags = false
+                    i = tail.index(after: i)
+                    continue
+                }
+                if arg == "--background" {
+                    background = true
+                    i = tail.index(after: i)
+                    continue
+                }
+                if arg == "--no-open" {
+                    open = false
+                    i = tail.index(after: i)
+                    continue
+                }
+                if arg == "--workspace" {
+                    let next = tail.index(after: i)
+                    guard next < tail.endIndex else { fail("--workspace needs a value") }
+                    workspace = tail[next]
+                    i = tail.index(after: next)
+                    continue
+                }
+                if arg.hasPrefix("-") {
+                    fail("unknown option: \(arg) (use -- before text starting with -)")
+                }
+                parsingFlags = false
+            }
+            textParts.append(arg)
+            i = tail.index(after: i)
+        }
+        guard !textParts.isEmpty else { usage() }
+        req = [
+            "cmd": "inspector-send",
+            "text": unescape(textParts.joined(separator: " ")),
+            "background": background,
+            "open": open
+        ]
+        if let ws = workspace, !ws.isEmpty { req["workspace"] = ws }
+    default:
+        usage()
+    }
+    if let token = currentPaneToken() { req["token"] = token }
+    let r = request(req)
+    guard r["ok"] as? Bool == true else { fail(r["error"] as? String ?? "inspector \(sub) failed") }
+    if jsonOutput {
+        var out = r
+        out.removeValue(forKey: "ok")
+        printJSON(out)
+        exit(0)
+    }
+    switch sub {
+    case "status":
+        let open = r["open"] as? Bool == true
+        if !open {
+            print("closed")
+        } else {
+            let vis = (r["visible"] as? Bool == true) ? "visible" : "hidden"
+            let running = clean(r["running"])
+            let proc = running.isEmpty ? "idle" : "running: \(running)"
+            let sec = (r["passwordInput"] as? Bool == true) ? ", password-input" : ""
+            print("open (\(vis), \(proc)\(sec))")
+        }
+    case "open":
+        print("inspector open \(clean(r["workspace"]))")
+    case "read":
+        let text = clean(r["text"], keepNewlines: true)
+        if !text.isEmpty {
+            if text.hasSuffix("\n") {
+                print(text, terminator: "")
+            } else {
+                print(text)
+            }
+        }
+    case "send":
+        break
+    default:
+        break
+    }
+    exit(0)
+}
+
 // Titles, cwds and replies come from programs in the panes: no control characters reach this terminal.
 // Fast check (a pane's cwd can be megabytes): strcspn for C0, DEL and 0xC2 (C1 is 0xC2 0x80-0x9F).
 let rejectAll: [CChar] = ((1...0x1F).map { $0 } + [0x7F, 0xC2]).map { CChar(bitPattern: UInt8($0)) } + [0]
@@ -400,6 +555,8 @@ case "wait":
     wait(args.dropFirst())
 case "ask":
     ask(args.dropFirst())
+case "inspector":
+    inspector(args.dropFirst())
 case "-h", "--help", "help":
     usage()
 default:

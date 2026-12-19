@@ -10,6 +10,7 @@
 | [session-scoped-hooks](session-scoped-hooks/README.md) | [Claude Code hook](session-scoped-hooks/session-scoped-hooks.feature)的 tab 啟動、安裝與全域 hook 遷移 |
 | [sidebar-tab-tree](sidebar-tab-tree/README.md) | 在 sidebar 展開 workspace 的 tab：顯示每個 tab 的類型、標題與 agent 狀態，點一下切換或關閉 |
 | [inspector-ask](inspector-ask/README.md) | 右側 Inspector 原生 SwiftUI 待確認面板、零 Token Session 上下文補充與 `lmux ask` CLI |
+| [inspector-terminal](inspector-terminal/README.md) | 右側 Inspector 終端機的 workspace 範圍 `lmux inspector` CLI（查詢、不搶焦點開啟、讀取、送出指令與控制鍵） |
 | [session-command-dock](session-command-dock/README.md) | 中央終端機底部三圖示玻璃膠囊：Claude Code 指令交接、Beat Handoff 複製、Inspector 終端機與 Session 文件捷徑 |
 | [titlebar-chip-and-worktree-tabs](titlebar-chip-and-worktree-tabs/README.md) | 標題列資訊膠囊依內容展開與 linked worktree 終端機 tab 自動以 worktree 名稱命名 |
 
@@ -22,3 +23,4 @@
 - [Liquid Glass UI 原型](liquid-glass/liquid-glass-redesign-mockup.feature)
 - [OSC 7501 狀態回報](agent-state/osc7501-agent-status.feature)
 - [Claude Code 本地 shell 指令狀態](agent-state/claude-shell-mode-status.feature)
+- [Inspector 終端機 CLI 與 agent 控制](inspector-terminal/inspector-terminal-cli.feature)
