@@ -35,6 +35,7 @@ func runInspectorRedaction() async -> Int32 {
     runMappedIdentifiersChecks(report)
     await runIdentifierReplayChecks(report)
     await runScanDeadlineChecks(report)
+    await runTask45OracleAndBoundsChecks(report)
 
     print("\nRESULT: \(report.failed == 0 ? "PASS" : "FAIL") (\(report.passed)/\(report.passed + report.failed) checks passed)")
     return report.failed == 0 ? 0 : 1
@@ -2297,6 +2298,7 @@ private final class LockFlag: @unchecked Sendable {
     private var flag = false
     var isSet: Bool { lock.withLock { flag } }
     func set() { lock.withLock { flag = true } }
+    func reset() { lock.withLock { flag = false } }
 }
 
 // @feature: inspector-read-redaction.feature
@@ -2941,4 +2943,227 @@ private func runScanDeadlineChecks(_ report: Report) async {
     report.check("scanDeadline direct Layer1RegexRedactor.redactBounded honors shouldStop",
                  directRejected,
                  "directRejected=\(directRejected)")
+}
+
+@MainActor
+private func runTask45OracleAndBoundsChecks(_ report: Report) async {
+    let emptyEnv = LocalEnvironmentSnapshot(homePath: nil, username: nil, kubeContext: nil)
+
+    // 1. Seeded per-position coverage oracle: Aho-Corasick credential copies vs brute-force UTF-16 scan.
+    let alphabet = ["a", "b", "c", "é", "e\u{0301}"]
+    var rng: UInt64 = 0xD1B5_4A32_D192_ED03
+    func nextInt(_ upper: Int) -> Int {
+        rng = rng &* 6364136223846793005 &+ 1442695040888963407
+        return Int((rng >> 33) % UInt64(upper))
+    }
+
+    var acOracleOk = true
+    var acDetail = ""
+    for trial in 0..<30 {
+        let textLen = 8 + nextInt(16)
+        let text = (0..<textLen).map { _ in alphabet[nextInt(alphabet.count)] }.joined()
+        let textUnits = Array(text.utf16)
+        let patCount = 1 + nextInt(5)
+        var credRanges: [NSRange] = []
+        var patterns: [[UInt16]] = []
+        for _ in 0..<patCount {
+            let pStart = nextInt(textUnits.count)
+            let pMax = min(5, textUnits.count - pStart)
+            let pLen = 1 + nextInt(pMax)
+            credRanges.append(NSRange(location: pStart, length: pLen))
+            patterns.append(Array(textUnits[pStart..<(pStart + pLen)]))
+        }
+        guard let acMatches = Layer1RegexRedactor.findCredentialCopies(
+            in: text,
+            credentials: credRanges,
+            remainingBudget: 500
+        ) else {
+            acOracleOk = false
+            acDetail = "trial=\(trial) unexpected nil"
+            break
+        }
+        var acCovered = [Bool](repeating: false, count: textUnits.count)
+        for m in acMatches {
+            for pos in max(0, m.start)..<min(textUnits.count, m.end) { acCovered[pos] = true }
+        }
+        var bruteCovered = [Bool](repeating: false, count: textUnits.count)
+        for p in patterns where !p.isEmpty && p.count <= textUnits.count {
+            for start in 0...(textUnits.count - p.count) {
+                var eq = true
+                for k in 0..<p.count where textUnits[start + k] != p[k] { eq = false; break }
+                if eq {
+                    for k in 0..<p.count { bruteCovered[start + k] = true }
+                }
+            }
+        }
+        if acCovered != bruteCovered {
+            acOracleOk = false
+            acDetail = "trial=\(trial) coverage mismatch"
+            break
+        }
+    }
+    report.check("Task 45 seeded oracle confirms Aho-Corasick matches brute-force UTF-16 coverage",
+                 acOracleOk,
+                 acDetail)
+
+    // 2. Seeded per-position coverage oracle: SemanticSpanApplier subtraction vs naive boolean mask.
+    var subOracleOk = true
+    var subDetail = ""
+    let subAlpha = ["a", "b", "c", "d"]
+    for trial in 0..<30 {
+        let len = 12 + nextInt(12)
+        let source = (0..<len).map { _ in subAlpha[nextInt(subAlpha.count)] }.joined()
+        let srcUnits = Array(source.utf16)
+        var preserved: [NSRange] = []
+        var isPreserved = [Bool](repeating: false, count: len)
+        for _ in 0..<(1 + nextInt(3)) {
+            let s = nextInt(len)
+            let l = 1 + nextInt(min(4, len - s))
+            preserved.append(NSRange(location: s, length: l))
+            for p in s..<(s + l) { isPreserved[p] = true }
+        }
+        var spans: [SemanticRedactionSpan] = []
+        var expectedMasked = [Bool](repeating: false, count: len)
+        for _ in 0..<(1 + nextInt(3)) {
+            let s = nextInt(len)
+            let l = 2 + nextInt(min(4, len - s))
+            guard s + l <= len else { continue }
+            let needle = String(decoding: srcUnits[s..<(s + l)], as: UTF16.self)
+            spans.append(SemanticRedactionSpan(exactText: needle, placeholder: "NAME"))
+            let nUnits = Array(needle.utf16)
+            for pos in 0...(srcUnits.count - nUnits.count) {
+                var eq = true
+                for k in 0..<nUnits.count where srcUnits[pos + k] != nUnits[k] { eq = false; break }
+                if eq {
+                    if nUnits.count <= 4 {
+                        let leftOK = pos == 0 || !((srcUnits[pos - 1] >= 48 && srcUnits[pos - 1] <= 57) || (srcUnits[pos - 1] >= 65 && srcUnits[pos - 1] <= 90) || (srcUnits[pos - 1] >= 97 && srcUnits[pos - 1] <= 122) || srcUnits[pos - 1] == 95)
+                        let endPos = pos + nUnits.count
+                        let rightOK = endPos >= srcUnits.count || !((srcUnits[endPos] >= 48 && srcUnits[endPos] <= 57) || (srcUnits[endPos] >= 65 && srcUnits[endPos] <= 90) || (srcUnits[endPos] >= 97 && srcUnits[endPos] <= 122) || srcUnits[endPos] == 95)
+                        guard leftOK && rightOK else { continue }
+                    }
+                    for k in 0..<nUnits.count where !isPreserved[pos + k] {
+                        expectedMasked[pos + k] = true
+                    }
+                }
+            }
+        }
+        let now = ContinuousClock.now
+        let applied = SemanticSpanApplier.apply(
+            spans,
+            to: source,
+            initialProtectedRanges: [],
+            preservedUTF16: preserved,
+            budgets: .default,
+            deadline: now.advanced(by: .seconds(5)),
+            clock: { now }
+        )
+        var expectedOut = ""
+        var i = 0
+        while i < len {
+            if expectedMasked[i] {
+                expectedOut.append("[REDACTED_NAME]")
+                while i < len && expectedMasked[i] { i += 1 }
+            } else {
+                expectedOut.append(Character(UnicodeScalar(srcUnits[i])!))
+                i += 1
+            }
+        }
+        switch applied {
+        case .success(let (actual, _)):
+            var collapsed = actual
+            while collapsed.contains("[REDACTED_NAME][REDACTED_NAME]") {
+                collapsed = collapsed.replacingOccurrences(of: "[REDACTED_NAME][REDACTED_NAME]", with: "[REDACTED_NAME]")
+            }
+            if collapsed != expectedOut {
+                subOracleOk = false
+                subDetail = "trial=\(trial) actual=\(actual) expected=\(expectedOut)"
+            }
+        case .failure:
+            subOracleOk = false
+            subDetail = "trial=\(trial) unexpected failure"
+        }
+        if !subOracleOk { break }
+    }
+    report.check("Task 45 seeded oracle confirms preserved-range subtraction matches per-position mask",
+                 subOracleOk,
+                 subDetail)
+
+    // 3. Exact vs overflow-by-1 matrix across host, field, trie, unit, copy-hit, output-byte, and semantic-split limits.
+    let twoHosts = "a.internal b.internal"
+    let hostExact = Layer1RegexRedactor.findInternalHosts(in: twoHosts, remainingBudget: 2)
+    let hostOver = Layer1RegexRedactor.findInternalHosts(in: twoHosts, remainingBudget: 1)
+
+    let twoFields = "api_token=abc\nrequest_id=550e8400-e29b-41d4-a716-446655440000"
+    let fieldExact = Layer1RegexRedactor.scanFields(in: twoFields, limit: 2)
+    let fieldOver = Layer1RegexRedactor.scanFields(in: twoFields, limit: 1)
+
+    let copyText = "abcd abcd"
+    let copyRange = [NSRange(location: 0, length: 4)]
+    // Pattern "abcd" needs 5 trie nodes (root + a + b + c + d), 4 pattern units, 2 matches.
+    let trieExact = Layer1RegexRedactor.findCredentialCopies(in: copyText, credentials: copyRange, remainingBudget: 2, maxPatternUTF16Units: 4, maxTrieNodes: 5)
+    let trieNodeOver = Layer1RegexRedactor.findCredentialCopies(in: copyText, credentials: copyRange, remainingBudget: 2, maxPatternUTF16Units: 4, maxTrieNodes: 4)
+    let trieUnitOver = Layer1RegexRedactor.findCredentialCopies(in: copyText, credentials: copyRange, remainingBudget: 2, maxPatternUTF16Units: 3, maxTrieNodes: 5)
+    let trieHitOver = Layer1RegexRedactor.findCredentialCopies(in: copyText, credentials: copyRange, remainingBudget: 1, maxPatternUTF16Units: 4, maxTrieNodes: 5)
+
+    let l2Called = LockFlag()
+    let byteSample = "ok"
+    let l1ByteExact = await InspectorOutputRedactor(
+        semanticRedactor: MockSemanticRedactor { _ in l2Called.set(); return [] },
+        envProvider: { emptyEnv }, logSink: { _ in },
+        budgets: InspectorRedactionBudgets(maxLayer1OutputBytes: 2)
+    ).redactBounded(byteSample)
+    l2Called.reset()
+    let l1ByteOver = await InspectorOutputRedactor(
+        semanticRedactor: MockSemanticRedactor { _ in l2Called.set(); return [] },
+        envProvider: { emptyEnv }, logSink: { _ in },
+        budgets: InspectorRedactionBudgets(maxLayer1OutputBytes: 1)
+    ).redactBounded(byteSample)
+    var byteExactOk = false
+    var byteOverOk = false
+    if case .success = l1ByteExact { byteExactOk = true }
+    if case .failure(.budgetExceeded) = l1ByteOver { byteOverOk = !l2Called.isSet }
+
+    let splitInput = "request_id=550e8400-e29b-41d4-a716-446655440000,B"
+    let splitSpan = [SemanticRedactionSpan(exactText: "=550e8400-e29b-41d4-a716-446655440000,", placeholder: "NAME")]
+    let splitExact = await InspectorOutputRedactor(
+        semanticRedactor: MockSemanticRedactor { _ in splitSpan },
+        envProvider: { emptyEnv }, logSink: { _ in },
+        budgets: InspectorRedactionBudgets(maxSemanticIntervals: 2)
+    ).redact(splitInput)
+    let splitOver = await InspectorOutputRedactor(
+        semanticRedactor: MockSemanticRedactor { _ in splitSpan },
+        envProvider: { emptyEnv }, logSink: { _ in },
+        budgets: InspectorRedactionBudgets(maxSemanticIntervals: 1)
+    ).redact(splitInput)
+    let matrixOk = hostExact?.count == 2 && hostOver == nil
+        && fieldExact != nil && fieldOver == nil
+        && trieExact?.count == 2 && trieNodeOver == nil && trieUnitOver == nil && trieHitOver == nil
+        && byteExactOk && byteOverOk
+        && splitExact.metadata.mode == .hybrid && splitExact.metadata.layer2Hits == 2
+        && splitOver.metadata.mode == .regexOnly && splitOver.metadata.fallbackReason == .error
+        && splitOver.metadata.layer2Hits == 0 && splitOver.text == splitInput
+    report.check("Task 45 exact-vs-overflow budget matrix holds across host, field, trie, unit, hit, output-byte, and split limits",
+                 matrixOk,
+                 "host=\(hostExact?.count ?? -1)/\(hostOver == nil) field=\(fieldExact != nil)/\(fieldOver == nil) trie=\(trieExact?.count ?? -1)/\(trieNodeOver == nil)/\(trieUnitOver == nil)/\(trieHitOver == nil) byte=\(byteExactOk)/\(byteOverOk) split=\(splitExact.metadata.layer2Hits)/\(splitOver.metadata.mode)")
+
+    // 4. Combined internal host + credential copy replayed under busy, timeout, and invalid-json.
+    let combined = "https://db.corp.internal:8443/api\nrequest_id=a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d api_token=a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d\n姓名: 王大明"
+    let expectedL1 = Layer1RegexRedactor.redact(combined, env: emptyEnv).finalText
+    let replays: [(String, InspectorSemanticRedactor, InspectorRedactionFallbackReason)] = [
+        ("busy", MockSemanticRedactor { _ in throw InspectorSemanticRedactionError.failed("busy") }, .error),
+        ("timeout", MockSemanticRedactor { _ in throw InspectorSemanticRedactionError.timeout }, .timeout),
+        ("invalid-json", MockSemanticRedactor { _ in try SemanticRedactionParser.parseSpansStrict(from: "{bad") }, .error),
+    ]
+    var replayOk = true
+    for (_, mock, expectedReason) in replays {
+        let out = await InspectorOutputRedactor(semanticRedactor: mock, envProvider: { emptyEnv }, logSink: { _ in }).redact(combined)
+        if out.text != expectedL1
+            || out.metadata.mode != .regexOnly
+            || out.metadata.fallbackReason != expectedReason
+            || out.metadata.layer2Hits != 0 {
+            replayOk = false
+        }
+    }
+    report.check("Task 45 combined host and credential-copy sample falls back identically to Layer 1 under busy, timeout, and invalid-json",
+                 replayOk)
 }
