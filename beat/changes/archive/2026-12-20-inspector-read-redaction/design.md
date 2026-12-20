@@ -66,7 +66,7 @@ lmux inspector read [--raw] [--lines N | --viewport | --all] [--json]
 
 ## Key Decisions
 
-> See [docs/adr/0007-inspector-read-hybrid-redaction.md](../../../docs/adr/0007-inspector-read-hybrid-redaction.md).
+> See [docs/adr/0007-inspector-read-hybrid-redaction.md](../../../../docs/adr/0007-inspector-read-hybrid-redaction.md).
 
 1. **在 `lmux` App 端執行雙層脫敏，而非 `lmux-cli` 端**
    - 預設只傳出完成脫敏處理的文字。仍可能有未識別的機敏值。
