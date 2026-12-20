@@ -905,6 +905,81 @@ func runInspectorTerminalCLIControl() async -> Int32 {
                      "boolTrueOk=\(boolTrueOk) nonRawFailures=\(nonRawFailures) authGuardsOk=\(authGuardsOk)")
 
         // @feature: inspector-read-redaction.feature
+        // @scenario: 預設讀取時自動以雙層脫敏遮蔽固定格式憑證與語意型個資並保留開發脈絡
+        // @scenario: 指定 --raw 旗標時回傳未脫敏原文
+        // @scenario: 讀取範圍從可辨識的私鑰中間開始
+        actor ViewportSpy: InspectorSemanticRedactor {
+            let isAvailable = true
+            private(set) var inputs: [String] = []
+            func detectSensitiveSpans(in sanitizedText: String) async throws -> [SemanticRedactionSpan] {
+                inputs.append(sanitizedText)
+                return []
+            }
+        }
+
+        // Workspace 1 is detached and does not receive scrollbar updates.
+        guard let terminal = ws2.inspectorTerminal, terminal.window === window else {
+            report.check("viewport slice requires an attached Inspector", false)
+            return finish(report, controller)
+        }
+        var viewportEnv = cliEnv
+        viewportEnv["LMUX_PANE_ID"] = pane2.id
+        viewportEnv["LMUX_PANE_NONCE"] = token2
+        let upperKey = "AKIAAAAAAAAAAAAAAAAA"
+        let lowerKey = "AKIABBBBBBBBBBBBBBBB"
+        let priorRedactor = controller.inspectorRedactor
+        let oldTotal = terminal.scrollbar?.total ?? 0
+        let height = max(3, terminal.viewportRows().rows.count)
+        let repeated = String(repeating: "same row\r\n", count: height - 2)
+        let wrote = terminal.printOutput("\r\nTOP\r\nkey=\(upperKey)\r\n" + repeated
+                                       + repeated + "key=\(lowerKey)\r\nBOTTOM")
+        func visibleLines() -> [String] { terminal.viewportRows().rows.map(\.text) }
+        let loaded = await waitFor {
+            (terminal.scrollbar?.total ?? 0) > oldTotal && terminal.isScrolledToBottom && visibleLines().last == "BOTTOM"
+        }
+        let bottom = Int(terminal.scrollbar?.offset ?? 0)
+        for up in [true, false] {
+            let target = up ? bottom - height : bottom
+            let action = up ? "scroll_to_row:\(target)" : "scroll_to_bottom"
+            let moved = target >= 0 && terminal.performBindingAction(action)
+            var previous: [String] = []
+            let key = up ? upperKey : lowerKey
+            let stable = await waitFor {
+                let rows = visibleLines()
+                defer { previous = rows }
+                return terminal.scrollbar?.offset == UInt64(exactly: target)
+                    && rows == previous && rows.contains(up ? "TOP" : "BOTTOM")
+                    && rows.contains("key=\(key)") && !rows.contains(up ? "BOTTOM" : "TOP")
+                    && !rows.contains("key=\(up ? lowerKey : upperKey)")
+            }
+            if !stable {
+                print("viewport slice height=\(height) target=\(target) actual=\(terminal.scrollbar?.offset ?? 0) top=\(previous.firstIndex(of: "TOP") ?? -1)")
+            }
+            let expected = previous.joined(separator: "\n")
+            let spy = ViewportSpy()
+            controller.inspectorRedactor = InspectorOutputRedactor(semanticRedactor: spy, envProvider: { fakeEnv })
+            for raw in [true, false] {
+                let args = ["inspector", "read", "--viewport"] + (raw ? ["--raw"] : []) + ["--json"]
+                let result = await runProcess(cli, args, env: viewportEnv)
+                let obj = (try? JSONSerialization.jsonObject(with: Data(result.out.utf8))) as? [String: Any]
+                let meta = obj?["redaction"] as? [String: Any]
+                let text = raw ? expected : expected.replacingOccurrences(of: key, with: "[REDACTED_API_KEY]")
+                let inputs = await spy.inputs
+                let inputOK = inputs == (raw ? [] : [expected.replacingOccurrences(of: key, with: "***")])
+                let match = obj?["text"] as? String == text
+                let ok = wrote && loaded && moved && stable && visibleLines() == previous
+                    && result.status == 0 && match && inputOK
+                    && meta?["mode"] as? String == (raw ? "raw" : "hybrid")
+                    && meta?["layer1Hits"] as? Int == (raw ? 0 : 1)
+                    && meta?["layer2Hits"] as? Int == 0
+                report.check("e2e viewport slice up=\(up) raw=\(raw)", ok,
+                             "loaded=\(loaded) moved=\(moved) stable=\(stable) match=\(match) inputOK=\(inputOK) "
+                                + readFailureDetail(result, meta))
+            }
+        }
+        controller.inspectorRedactor = priorRedactor
+
+        // @feature: inspector-read-redaction.feature
         // @scenario: 指定 --raw 旗標時回傳未脫敏原文
         // @scenario: 讀取範圍從可辨識的私鑰中間開始
         // Task 12: Bounded snapshot with requestedRange (lines starting mid-truncated-PEM with NO END, viewport, all, duplicate lines, UTF-8).
