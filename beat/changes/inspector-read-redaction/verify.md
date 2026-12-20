@@ -1,6 +1,76 @@
 # 驗證交接紀錄（inspector-read-redaction）
 
-> 本文件由 `/upbeat:apply` 彙整 Task 8–27 與 T35–36 的實測證據，交由 `/upbeat:verify` 獨立驗證。**未覆寫** `status.yaml` 的 `verification` 欄位。
+> 本文件由 `/upbeat:apply` 彙整 Task 8–27、T35–36 與 T47–50 的實測證據，交由 `/upbeat:verify` 獨立驗證。**未覆寫** `status.yaml` 的 `phase` 或 `verification` 欄位。
+
+## T47–50 候選回歸交接（2026-12-20）
+
+- **凍結候選 SHA（T46 結束）**：`22ff16853b757f32bd1e76b22ca69b7df2691f9b`（`22ff168`）
+- **隔離主線基準 SHA**：`1d6748d828e50a66132b8f47fb15c11d2de79400`（`/Users/jamisliao/projects/lmux`，`main`）
+- **測試機型 / 環境**：Apple M5 Max、64 GiB RAM（68,719,476,736 bytes）、macOS 27.0.1（Build `26A434`）、arm64；`F`、`D`、`telemetry` 全程 `display asleep: false, screen locked: false, screens: 2`。
+- **情境雙向追蹤**：`features/inspector-read-redaction.feature` 共 **23/23**（18 `@behavior` + 5 `@e2e`），`# @covered-by:` 與測試內 `// @scenario:` 雙向核對缺漏皆為 **0**。
+
+### PASS
+
+| 項目 | 候選結果 | exit | 備註 |
+|---|---:|---:|---|
+| B (`--inspector-redaction`) | 156/156 | 0 | 單跑 14 s；1 MiB：`pemMs=75.98`、`punctMs=62.01`、`denseMs=69.05`（RSS `43.7 MiB`） |
+| E (`--inspector-terminal cli-control`) | 54/54 | 0 | 含 `hostFallbackCLI` (S18) 與 `sameReplyFormats` |
+| C (`swift test --package-path Core`) | 78/78、72/72、223/223 | 0 | 另 XCTest：`LmuxTranscriptTests` 22/22、`LmuxHooksTests` 30/30 |
+| F 內紅線子套件 | `redaction` 156/156、`cli-control` 54/54、`scrollback` 16/16 | — | 1 MiB：`pemMs=72.91`、`punctMs=61.45`、`denseMs=68.45`（RSS `43.8 MiB`） |
+
+### T47 候選版獨立子行程量測（Debug `-Onone`）
+
+以暫存程式直連候選 `22ff168` 之 11 個 `App/Sources/LmuxUI/*.swift` 脫敏檔，**每個案例獨立子行程**量測真實個案峰值 RSS（`getrusage` `ru_maxrss`），未修改正式程式：
+
+| 案例 | 輸入 bytes | 命中 / 保留 | 結果 | 階段耗時（ms） | 個案峰值 RSS |
+|---|---:|---:|---|---|---:|
+| `creds-64` | 5,183 | 64 欄 / 128 副本 | ok | `scan=0.281` `copy=1.185` `l1=2.849` | 10,354,688 B |
+| `creds-128` | 10,367 | 128 欄 / 256 副本 | ok | `scan=0.470` `copy=2.391` `l1=4.315` | 10,911,744 B |
+| `creds-256` | 20,735 | 256 欄 / 512 副本 | ok | `scan=1.056` `copy=5.156` `l1=7.878` | 11,649,024 B |
+| `creds-512` | 41,471 | 512 欄 / 1,024 副本 | ok | `scan=1.844` `copy=8.691` `l1=13.780` | 12,763,136 B |
+| `common-prefix-256` | 40,703 | 512 命中 | ok | `l1=10.849` | 10,141,696 B |
+| `single-char-ok` | 20,011 | 10,001 命中 | ok | `l1=12.327` | 11,550,720 B |
+| `single-char-overflow` | 25,011 | 超限（>20,000） | reject | `l1=5.924` | 10,780,672 B |
+| `preserved-uuids-1000` | 48,000 | 1,000 保留 / `l2Hits=0` | ok + abortOk | `l1=8.134` `apply=0.908` | 9,633,792 B |
+
+- 64 → 512 憑證數倍增 8×，`copyMs` 1.185 → 8.691 ms（7.3×，線性成長）。
+- T25 兩個 1 MiB 案例在 `B` 與 `F` 均低於 100 ms（`pemMs=72.91–75.98`、`punctMs=61.45–62.01`）。
+
+### T48 真實模型分階段診斷（候選 `22ff168`，T46 合成樣本，無私人資料）
+
+以相同 `FoundationModels` `instructions`、`makeRedactionPrompt`、`SemanticRedactionParser.parseSpansStrict` 與 `SemanticSpanApplier.apply` 直連執行 5 輪，僅在記憶體比對，僅保存去識別統計：
+
+| 輪次 | parse | `l1Ms` | `l2Ms` | `applyMs` | `l1Masked` | proposed | parsed | verbatim | `l2Hits` | `modelFlagNeg` | `finalLeakPos` | `finalBrokenNeg` |
+|---:|---|---:|---:|---:|---:|---:|---:|---:|---:|---|---|---|
+| 1 | ok | 1.28 | 1,798.6 | 0.08 | 4/6 | 2 | 2 | 2 | 2 | `[]` | `[]` | `[]` |
+| 2 | ok | 0.25 | 1,425.5 | 0.06 | 4/6 | 4 | 2 | 2 | 2 | `[]` | `[]` | `[]` |
+| 3 | ok | 0.22 | 1,428.1 | 0.06 | 4/6 | 4 | 2 | 2 | 2 | `[]` | `[]` | `[]` |
+| 4 | ok | 0.22 | 1,421.6 | 0.10 | 4/6 | 4 | 2 | 2 | 2 | `[]` | `[]` | `[]` |
+| 5 | ok | 0.23 | 1,414.8 | 0.06 | 4/6 | 4 | 2 | 2 | 2 | `[]` | `[]` | `[]` |
+
+- 5/5 輪皆為 6/6 正例全遮（第一層遮 `HOME`/`API_KEY`/`INTERNAL_HOST`/`PASSWORD` 4 項，第二層補 `NAME`/`ADDRESS` 2 項）、5/5 負例逐字保留、0 解析錯誤；第 2–5 輪多出的 2 筆提議在 `parseSpansStrict` 階段被過濾且非負例識別碼。
+- 此為獨立診斷，**不能取代** T49 隔離 macOS 帳號下的實機 App 驗收。
+
+### FAIL（候選與隔離 `main` 完全一致，0 筆新增回歸）
+
+| 測試 | 通過（含 hygiene） | 失敗 | exit | 備註 |
+|---|---:|---:|---:|---|
+| 候選 D (`--workspace-digest`) | 125（+3 hygiene = 128） | 15 | 1 | 與 `main` 失敗名稱交集 15、候選新增 0、主線獨有 0 |
+| 主線 D (`1d6748d`) | 125（+3 hygiene = 128） | 15 | 1 | 同機、同未鎖屏狀態 |
+| 候選 `--liquid-glass-telemetry` | 105 | 1 | 1 | 唯一失敗同名 |
+| 主線 `--liquid-glass-telemetry` (`1d6748d`) | 105 | 1 | 1 | 同機、同未鎖屏狀態 |
+| 候選 F (`App/scripts/apptest.sh`) | 3,433（+3 hygiene = 3,436） | 16 | 1 | 20m51s；即 D 的 15 項 + telemetry 的 1 項，去重後 16 項 |
+
+完整失敗名稱與下方「歷史 T27 第 1、2 節」完全相同（15 項 `workspace-digest` / `workspace-digest history` + 1 項 `[liquid-glass-telemetry] the mounted Trace and Git footer clear when switching to a non-Git workspace without an agent`）。未修改 Digest 或 Telemetry，離屏 UI 初始化維持獨立追蹤。
+
+### NOT_RUN
+
+| 項目 | 原因與限制 |
+|---|---|
+| T49 隔離 macOS 測試帳號實機 App 驗收（S01、S03，各格式 10 次） | 本機僅列有 `ci_runner`、`jamis`、`jamisliao`；當前為 `jamisliao`，無可用之已登入隔離 macOS 測試帳號／GUI 工作階段。依 T49 規範禁止以暫存 `HOME` 或 headless 取代，故標 `NOT_RUN` 並維持 `phase: implement` |
+| 非 raw 完整 CLI（自擷取至回覆 < 30 s）實機量測 | E 的替身測試通過、T48 單塊 `l2Ms` 最高 1.80 s（遠低於單塊 8 s／整層 15 s），但正式 App 未注入替身之端到端 30 s 上限需隨 T49 一併量測 |
+
+> 本次僅更新文件 `verify.md` 與 `tasks.md`，與候選 `22ff16853b757f32bd1e76b22ca69b7df2691f9b` 之 `App/`、`Core/` 差異為零。
 
 ## T36 回歸交接（2026-12-20）
 
