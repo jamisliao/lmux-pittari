@@ -24,6 +24,10 @@ public enum Layer1RegexRedactor {
     private static let pemBeginPrefix = "-----BEGIN "
     private static let pemEndPrefix = "-----END "
     private static let pemPrivateSuffix = "PRIVATE KEY-----"
+    private static let headerPrefixRegex = try! NSRegularExpression(
+        pattern: #"\b(?:authorization|(?:set-)?cookie)[ \t]*:"#,
+        options: [.caseInsensitive]
+    )
 
     public static func redact(_ text: String, env: LocalEnvironmentSnapshot = .current()) -> Layer1Output {
         redact(text, requestedRange: text.startIndex..<text.endIndex, env: env)
@@ -64,8 +68,13 @@ public enum Layer1RegexRedactor {
             intervals.append(contentsOf: findPEMPrivateKeys(in: nsText))
         }
 
-        // 2. Deterministic regex rules.
+        // 2. Syntax-aware HTTP header value scanner (handles arbitrary length, quotes, escapes, CRLF).
         let fullRange = NSRange(location: 0, length: fullLength)
+        if flags.hasColon {
+            intervals.append(contentsOf: findHTTPHeaderValues(in: text, nsText: nsText, fullRange: fullRange))
+        }
+
+        // 3. Deterministic regex rules.
         for rule in rules {
             if let requires = rule.requires, !requires(flags) { continue }
             rule.regex.enumerateMatches(in: text, options: [], range: fullRange) { match, _, _ in
@@ -126,6 +135,67 @@ public enum Layer1RegexRedactor {
         let llmFiltered = filterPureMaskLines(llmRaw)
         return Layer1Output(finalText: finalText, llmText: llmFiltered,
                             hitCount: windowed.count, protectedRanges: protectedRanges)
+    }
+
+    private static func findHTTPHeaderValues(in text: String,
+                                             nsText: NSString,
+                                             fullRange: NSRange) -> [MatchInterval] {
+        var results: [MatchInterval] = []
+        headerPrefixRegex.enumerateMatches(in: text, options: [], range: fullRange) { match, _, _ in
+            guard let match else { return }
+            let mRange = match.range
+            let matchStart = mRange.location
+            let matchEnd = matchStart + mRange.length
+            let firstChar = nsText.character(at: matchStart)
+            let placeholder = (firstChar == 0x61 || firstChar == 0x41)
+                ? "[REDACTED_AUTH_HEADER]"
+                : "[REDACTED_COOKIE]"
+
+            let (contentEnd, _) = scanLineBounds(in: nsText, from: matchEnd)
+            var valueStart = matchEnd
+            while valueStart < contentEnd {
+                let u = nsText.character(at: valueStart)
+                if u == 0x20 || u == 0x09 { valueStart += 1 } else { break }
+            }
+            guard valueStart < contentEnd else { return }
+
+            // Check if the header name is immediately preceded by an outer shell quote (' or ").
+            var back = matchStart
+            while back > 0 {
+                let u = nsText.character(at: back - 1)
+                if u == 0x20 || u == 0x09 { back -= 1 } else { break }
+            }
+            let outerQuote: unichar? = {
+                guard back > 0 else { return nil }
+                let u = nsText.character(at: back - 1)
+                return (u == 0x22 || u == 0x27) ? u : nil
+            }()
+
+            var valueEnd = contentEnd
+            if let quote = outerQuote {
+                var i = valueStart
+                while i < contentEnd {
+                    let u = nsText.character(at: i)
+                    if quote == 0x22 && u == 0x5C && i + 1 < contentEnd {
+                        i += 2
+                        continue
+                    }
+                    if u == quote {
+                        valueEnd = i
+                        break
+                    }
+                    i += 1
+                }
+            } else {
+                while valueEnd > valueStart {
+                    let u = nsText.character(at: valueEnd - 1)
+                    if u == 0x20 || u == 0x09 { valueEnd -= 1 } else { break }
+                }
+            }
+            guard valueEnd > valueStart else { return }
+            results.append(MatchInterval(start: valueStart, end: valueEnd, placeholder: placeholder))
+        }
+        return results
     }
 
     private static func findPEMPrivateKeys(in nsText: NSString) -> [MatchInterval] {

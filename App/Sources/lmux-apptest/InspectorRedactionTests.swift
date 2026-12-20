@@ -17,6 +17,7 @@ func runInspectorRedaction() async -> Int32 {
     await runTask6CLISmokeChecks(report)
     runTask10PEMChecks(report)
     runTask11WindowSlicingChecks(report)
+    runTask13HeaderChecks(report)
 
     print("\nRESULT: \(report.failed == 0 ? "PASS" : "FAIL") (\(report.passed)/\(report.passed + report.failed) checks passed)")
     return report.failed == 0 ? 0 : 1
@@ -1142,4 +1143,72 @@ private func runTask11WindowSlicingChecks(_ report: Report) {
                  && disjointOut.hitCount == 0
                  && disjointOut.protectedRanges.isEmpty,
                  "out=\(disjointOut)")
+}
+
+@MainActor
+private func runTask13HeaderChecks(_ report: Report) {
+    let emptyEnv = LocalEnvironmentSnapshot(homePath: nil, username: nil, kubeContext: nil)
+
+    // @scenario: 超長標頭不殘留憑證尾端
+    let longTail = "ENDSECRET999"
+    let longAuthVal = "AUTHSTART_" + String(repeating: "a", count: 10_240) + "_" + longTail
+    let longCookieVal = "COOKSTART_" + String(repeating: "b", count: 10_240) + ";part=" + longTail
+    let longSetCookieVal = "SETSTART_" + String(repeating: "c", count: 10_240) + ";Secure;" + longTail
+    let longInput = [
+        "Authorization: \(longAuthVal)",
+        "Cookie: \(longCookieVal)",
+        "Set-Cookie: \(longSetCookieVal)",
+        "next safe line"
+    ].joined(separator: "\n")
+    let longOut = Layer1RegexRedactor.redact(longInput, env: emptyEnv)
+    report.check("Task 13 10 KiB headers redact head, middle, and tail while preserving next line",
+                 !longOut.finalText.contains("AUTHSTART")
+                 && !longOut.finalText.contains("COOKSTART")
+                 && !longOut.finalText.contains("SETSTART")
+                 && !longOut.finalText.contains("aaa")
+                 && !longOut.finalText.contains("bbb")
+                 && !longOut.finalText.contains("ccc")
+                 && !longOut.finalText.contains(longTail)
+                 && !longOut.llmText.contains(longTail)
+                 && longOut.finalText.hasSuffix("\nnext safe line")
+                 && longOut.hitCount == 3,
+                 "hits=\(longOut.hitCount) len=\(longOut.finalText.count) hasTail=\(longOut.finalText.contains(longTail))")
+
+    // Window starting mid-way through a 10 KiB header value.
+    let midIdx = longAuthVal.index(longAuthVal.startIndex, offsetBy: 5_000)
+    let midStart = longInput.range(of: String(longAuthVal[midIdx...]))!.lowerBound
+    let endOfAuthLine = longInput.firstIndex(of: "\n")!
+    let midOut = Layer1RegexRedactor.redact(longInput, requestedRange: midStart..<endOfAuthLine, env: emptyEnv)
+    report.check("Task 13 window starting mid-10KiB header redacts entire visible tail",
+                 midOut.finalText == "[REDACTED_AUTH_HEADER]"
+                 && !midOut.finalText.contains(longTail)
+                 && midOut.hitCount == 1,
+                 "final=\(midOut.finalText.prefix(80).debugDescription) hits=\(midOut.hitCount)")
+
+    // Single-char values, empty values (must NOT swallow next line), embedded quotes/semicolons, unclosed quotes, CRLF.
+    let edgeInput = [
+        "Authorization: x",
+        "Cookie: y",
+        "Set-Cookie: z",
+        "Authorization: ",
+        "SAFE_AFTER_EMPTY_AUTH",
+        "Cookie:",
+        "SAFE_AFTER_EMPTY_COOKIE",
+        "curl -H \"Authorization: Bearer q\\\"mid;tail\" -H 'Cookie: a=1; b=2' https://example.com",
+        "curl -H \"Authorization: Bearer unclosed_secret_tail",
+        "SAFE_AFTER_UNCLOSED"
+    ].joined(separator: "\r\n")
+    let edgeOut = Layer1RegexRedactor.redact(edgeInput, env: emptyEnv)
+    report.check("Task 13 single-char, empty, escaped-quote, unclosed-quote, and CRLF headers handled safely",
+                 edgeOut.finalText.contains("Authorization: [REDACTED_AUTH_HEADER]\r\n")
+                 && edgeOut.finalText.contains("Cookie: [REDACTED_COOKIE]\r\n")
+                 && edgeOut.finalText.contains("Set-Cookie: [REDACTED_COOKIE]\r\n")
+                 && edgeOut.finalText.contains("Authorization: \r\nSAFE_AFTER_EMPTY_AUTH\r\n")
+                 && edgeOut.finalText.contains("Cookie:\r\nSAFE_AFTER_EMPTY_COOKIE\r\n")
+                 && edgeOut.finalText.contains("curl -H \"Authorization: [REDACTED_AUTH_HEADER]\" -H 'Cookie: [REDACTED_COOKIE]' https://example.com")
+                 && !edgeOut.finalText.contains("mid;tail")
+                 && !edgeOut.finalText.contains("unclosed_secret_tail")
+                 && !edgeOut.llmText.contains("unclosed_secret_tail")
+                 && edgeOut.finalText.hasSuffix("\r\nSAFE_AFTER_UNCLOSED"),
+                 "final=\(edgeOut.finalText.debugDescription)")
 }

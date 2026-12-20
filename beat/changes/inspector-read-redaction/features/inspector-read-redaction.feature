@@ -68,6 +68,7 @@
     那麼 私鑰標頭與本文都應遮蔽，後續錯誤訊息應保持原樣
 
   @behavior @edge-case
+  # @covered-by: App/Sources/lmux-apptest/InspectorRedactionTests.swift
   場景: 超長標頭不殘留憑證尾端
     假設 輸出包含超長的 Authorization、Cookie 與 Set-Cookie 值
     當 預設讀取輸出

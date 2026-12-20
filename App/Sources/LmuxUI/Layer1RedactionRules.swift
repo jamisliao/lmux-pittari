@@ -62,14 +62,7 @@ extension Layer1RegexRedactor {
         // Cloud / SaaS API keys (no pre-filter: valid keys may be letter-only without digits or "--")
         Rule(#"\b(?:sk-ant-[A-Za-z0-9_\-]{16,200}|sk-(?:proj-|live-|test-)?[A-Za-z0-9_\-]{20,200}|AKIA[0-9A-Z]{16}|ASIA[0-9A-Z]{16}|gh[pousr]_[A-Za-z0-9]{20,200}|github_pat_[A-Za-z0-9_]{20,255}|xox[baprs]-[A-Za-z0-9\-]{10,200}|AIza[0-9A-Za-z_\-]{30,50})\b"#,
              placeholder: "[REDACTED_API_KEY]"),
-        // Case-insensitive HTTP Authorization header (line-start or inline e.g. curl -H "Authorization: Bearer ...")
-        Rule(#"\bauthorization\s*:\s*([^\r\n"'`]{6,512})"#,
-             placeholder: "[REDACTED_AUTH_HEADER]", options: [.caseInsensitive], captureGroup: 1,
-             requires: { $0.hasColon }),
-        // Case-insensitive Cookie / Set-Cookie header values
-        Rule(#"\b(?:set-)?cookie\s*:\s*([^\r\n"'`]{4,1024})"#,
-             placeholder: "[REDACTED_COOKIE]", options: [.caseInsensitive], captureGroup: 1,
-             requires: { $0.hasColon }),
+        // HTTP Authorization / Cookie / Set-Cookie values are scanned syntactically in Layer1RegexRedactor.findHTTPHeaderValues.
         // Email address
         Rule(#"\b[A-Za-z0-9._%+\-]{1,64}@[A-Za-z0-9\-]{1,63}(?:\.[A-Za-z0-9\-]{1,63}){1,6}\b"#,
              placeholder: "[REDACTED_EMAIL]",
