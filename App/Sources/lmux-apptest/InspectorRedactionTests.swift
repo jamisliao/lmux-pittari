@@ -15,6 +15,7 @@ func runInspectorRedaction() async -> Int32 {
     await runTask4HybridChecks(report)
     await runTask5ControlSocketChecks(report)
     await runTask6CLISmokeChecks(report)
+    runTask10PEMChecks(report)
 
     print("\nRESULT: \(report.failed == 0 ? "PASS" : "FAIL") (\(report.passed)/\(report.passed + report.failed) checks passed)")
     return report.failed == 0 ? 0 : 1
@@ -981,4 +982,100 @@ private func runTask6CLISmokeChecks(_ report: Report) async {
                  && badModeResp.out == "sample\n"
                  && badModeResp.err.contains("unexpected redaction mode (unknown-mode)"),
                  "status=\(badModeResp.status) out=\(badModeResp.out.debugDescription) err=\(badModeResp.err.debugDescription)")
+}
+
+@MainActor
+private func runTask10PEMChecks(_ report: Report) {
+    let emptyEnv = LocalEnvironmentSnapshot(homePath: nil, username: nil, kubeContext: nil)
+
+    // @scenario: 加密私鑰標頭後的空行不會中斷遮蔽
+    let encryptedLF = [
+        "before",
+        "-----BEGIN RSA PRIVATE KEY-----",
+        "Proc-Type: 4,ENCRYPTED",
+        "DEK-Info: AES-128-CBC,0123456789ABCDEF0123456789ABCDEF",
+        "",
+        "MIIEowIBAAKCAQEAtestBodyPartOne111111",
+        "MIIEowIBAAKCAQEAtestBodyPartTwo222222==",
+        "-----END RSA PRIVATE KEY-----",
+        "error: connection refused"
+    ].joined(separator: "\n")
+    let outLF = Layer1RegexRedactor.redact(encryptedLF, env: emptyEnv)
+    report.check("Task 10 encrypted PEM with blank line after header (LF) redacts full key and preserves trailing error",
+                 outLF.finalText == "before\n[REDACTED_PRIVATE_KEY]\nerror: connection refused"
+                 && outLF.llmText == "before\nerror: connection refused"
+                 && outLF.hitCount == 1,
+                 "final=\(outLF.finalText.debugDescription) llm=\(outLF.llmText.debugDescription)")
+
+    // CRLF variant with no END footer.
+    let encryptedCRLFNoEnd = [
+        "hdr",
+        "-----BEGIN EC PRIVATE KEY-----",
+        "Proc-Type: 4,ENCRYPTED",
+        "DEK-Info: DES-EDE3-CBC,AABBCCDDEEFF0011",
+        "",
+        "TruncatedECBodyAAA111",
+        "TruncatedECBodyBBB222==",
+        "",
+        "after error line"
+    ].joined(separator: "\r\n")
+    let outCRLF = Layer1RegexRedactor.redact(encryptedCRLFNoEnd, env: emptyEnv)
+    report.check("Task 10 encrypted truncated PEM (CRLF) redacts body without END and preserves trailing blank/error",
+                 !outCRLF.finalText.contains("TruncatedECBody")
+                 && !outCRLF.finalText.contains("DEK-Info")
+                 && !outCRLF.llmText.contains("TruncatedECBody")
+                 && !outCRLF.llmText.contains("DEK-Info")
+                 && outCRLF.finalText.contains("[REDACTED_PRIVATE_KEY]")
+                 && outCRLF.finalText.contains("after error line")
+                 && outCRLF.finalText.contains("\r\n\r\nafter error line"),
+                 "final=\(outCRLF.finalText.debugDescription) llm=\(outCRLF.llmText.debugDescription)")
+
+    // Orphan END block (truncated top).
+    let orphanEnd = [
+        "prefix log",
+        "OrphanKeyBodyLineOne1111",
+        "OrphanKeyBodyLineTwo2222==",
+        "-----END OPENSSH PRIVATE KEY-----",
+        "trailing status ok"
+    ].joined(separator: "\n")
+    let outOrphan = Layer1RegexRedactor.redact(orphanEnd, env: emptyEnv)
+    report.check("Task 10 orphan END private key redacts contiguous preceding base64 body",
+                 outOrphan.finalText == "prefix log\n[REDACTED_PRIVATE_KEY]\ntrailing status ok"
+                 && outOrphan.llmText == "prefix log\ntrailing status ok"
+                 && outOrphan.hitCount == 1,
+                 "final=\(outOrphan.finalText.debugDescription) llm=\(outOrphan.llmText.debugDescription)")
+
+    // Adjacent BEGIN blocks (first truncated, second complete).
+    let adjacent = [
+        "-----BEGIN PRIVATE KEY-----",
+        "FirstKeyBodyAAA",
+        "-----BEGIN RSA PRIVATE KEY-----",
+        "SecondKeyBodyBBB==",
+        "-----END RSA PRIVATE KEY-----",
+        "done line"
+    ].joined(separator: "\n")
+    let outAdj = Layer1RegexRedactor.redact(adjacent, env: emptyEnv)
+    report.check("Task 10 adjacent BEGIN blocks redact both keys without leaking either body",
+                 !outAdj.finalText.contains("FirstKeyBodyAAA")
+                 && !outAdj.finalText.contains("SecondKeyBodyBBB")
+                 && !outAdj.llmText.contains("FirstKeyBodyAAA")
+                 && !outAdj.llmText.contains("SecondKeyBodyBBB")
+                 && outAdj.finalText.hasSuffix("\ndone line")
+                 && outAdj.hitCount == 2,
+                 "final=\(outAdj.finalText.debugDescription) hits=\(outAdj.hitCount)")
+
+    // Blank line followed by normal error (not body) after header-only truncated key must not eat error.
+    let headerThenError = [
+        "-----BEGIN RSA PRIVATE KEY-----",
+        "Proc-Type: 4,ENCRYPTED",
+        "",
+        "fatal: permission denied"
+    ].joined(separator: "\n")
+    let outHeaderErr = Layer1RegexRedactor.redact(headerThenError, env: emptyEnv)
+    report.check("Task 10 header-only truncated PEM stops before trailing non-body error line",
+                 !outHeaderErr.finalText.contains("Proc-Type")
+                 && outHeaderErr.finalText.contains("[REDACTED_PRIVATE_KEY]")
+                 && outHeaderErr.finalText.contains("fatal: permission denied")
+                 && outHeaderErr.finalText.contains("\n\nfatal: permission denied"),
+                 "final=\(outHeaderErr.finalText.debugDescription)")
 }

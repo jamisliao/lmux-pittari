@@ -91,11 +91,11 @@ Swift 6、Swift 5 語言模式、macOS 14+。真實模型限可用的 macOS 26+ 
 
 **檔案**：Layer1RegexRedactor.swift、R。**依據**：S06 · INV-03、07 · KD-04。
 
-- [ ] 合成 Proc-Type、DEK-Info、分隔空行、LF/CRLF、無 END、只有 END、相鄰 BEGIN 與後續一般錯誤行。
-- [ ] 執行 B，確認缺陷或記錄已有保護。
-- [ ] 依設計圖修改 findPEMPrivateKeys。前向掃描記錄連續本文起點供孤立 END 使用。每輪消耗一行或切換至新 BEGIN，不反覆回掃。
-- [ ] 執行 B。finalText 和 llmText 均無金鑰片段，保留後續訊息與獨立換行，既有 1 MiB 案例通過。
-- [ ] 核對成果與退出碼，依共通規則提交。
+- [x] 合成 Proc-Type、DEK-Info、分隔空行、LF/CRLF、無 END、只有 END、相鄰 BEGIN 與後續一般錯誤行。
+- [x] 執行 B，確認缺陷或記錄已有保護。
+- [x] 依設計圖修改 findPEMPrivateKeys。前向掃描記錄連續本文起點供孤立 END 使用。每輪消耗一行或切換至新 BEGIN，不反覆回掃。
+- [x] 執行 B。finalText 和 llmText 均無金鑰片段，保留後續訊息與獨立換行，既有 1 MiB 案例通過。
+- [x] 核對成果與退出碼，依共通規則提交。
 
 ### Task 11: 有界視窗內的命中裁切
 

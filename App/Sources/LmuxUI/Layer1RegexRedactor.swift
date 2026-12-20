@@ -97,61 +97,113 @@ public enum Layer1RegexRedactor {
     }
 
     private static func findPEMPrivateKeys(in nsText: NSString) -> [MatchInterval] {
+        enum State {
+            case outside(orphanBodyStart: Int?)
+            case inHeader(start: Int, lastContentEnd: Int)
+            case inBody(start: Int, lastContentEnd: Int)
+        }
+
         var results: [MatchInterval] = []
         let len = nsText.length
-        var offset = 0
-        while offset < len {
-            let beginRange = nsText.range(of: pemBeginPrefix, options: [], range: NSRange(location: offset, length: len - offset))
-            guard beginRange.location != NSNotFound else { break }
-            let lineEnd = endOfLine(in: nsText, from: beginRange.location)
-            let headerLine = nsText.substring(with: NSRange(location: beginRange.location, length: lineEnd - beginRange.location))
-                .trimmingCharacters(in: .whitespacesAndNewlines)
-            guard headerLine.hasSuffix(pemPrivateSuffix) else {
-                offset = max(beginRange.location + pemBeginPrefix.utf16.count, lineEnd)
-                continue
-            }
+        var pos = 0
+        var state: State = .outside(orphanBodyStart: nil)
 
-            var pos = skipNewline(in: nsText, from: lineEnd)
-            var blockEnd = lineEnd
-            while pos < len {
-                let currLineEnd = endOfLine(in: nsText, from: pos)
-                let line = nsText.substring(with: NSRange(location: pos, length: currLineEnd - pos))
-                    .trimmingCharacters(in: .whitespacesAndNewlines)
-                if line.hasPrefix(pemEndPrefix), line.hasSuffix(pemPrivateSuffix) {
-                    blockEnd = currLineEnd
-                    pos = skipNewline(in: nsText, from: currLineEnd)
-                    break
+        while pos < len {
+            let lineStart = pos
+            let (contentEnd, nextPos) = scanLineBounds(in: nsText, from: pos)
+            let rawLine = nsText.substring(with: NSRange(location: lineStart, length: contentEnd - lineStart))
+            let trimmed = rawLine.trimmingCharacters(in: .whitespaces)
+            let isBegin = isPEMBeginLine(rawLine, trimmed: trimmed)
+            let isEnd = trimmed.hasPrefix(pemEndPrefix) && trimmed.hasSuffix(pemPrivateSuffix)
+            let isHeader = isPEMHeaderLine(trimmed)
+            let isBody = !trimmed.isEmpty && isPEMBase64Line(trimmed)
+
+            switch state {
+            case .outside(let orphanBodyStart):
+                if let beginOffset = isBegin {
+                    state = .inHeader(start: lineStart + beginOffset, lastContentEnd: contentEnd)
+                } else if isEnd {
+                    let blockStart = orphanBodyStart ?? lineStart
+                    results.append(MatchInterval(start: blockStart, end: contentEnd, placeholder: "[REDACTED_PRIVATE_KEY]"))
+                    state = .outside(orphanBodyStart: nil)
+                } else if isHeader || isBody {
+                    state = .outside(orphanBodyStart: orphanBodyStart ?? lineStart)
+                } else {
+                    state = .outside(orphanBodyStart: nil)
                 }
-                if line.isEmpty || !isPEMBodyLine(line) {
-                    break
+            case .inHeader(let start, let lastContentEnd):
+                if isEnd {
+                    results.append(MatchInterval(start: start, end: contentEnd, placeholder: "[REDACTED_PRIVATE_KEY]"))
+                    state = .outside(orphanBodyStart: nil)
+                } else if let beginOffset = isBegin {
+                    results.append(MatchInterval(start: start, end: lastContentEnd, placeholder: "[REDACTED_PRIVATE_KEY]"))
+                    state = .inHeader(start: lineStart + beginOffset, lastContentEnd: contentEnd)
+                } else if trimmed.isEmpty {
+                    state = .inHeader(start: start, lastContentEnd: lastContentEnd)
+                } else if isHeader {
+                    state = .inHeader(start: start, lastContentEnd: contentEnd)
+                } else if isBody {
+                    state = .inBody(start: start, lastContentEnd: contentEnd)
+                } else {
+                    results.append(MatchInterval(start: start, end: lastContentEnd, placeholder: "[REDACTED_PRIVATE_KEY]"))
+                    state = .outside(orphanBodyStart: nil)
                 }
-                blockEnd = currLineEnd
-                pos = skipNewline(in: nsText, from: currLineEnd)
+            case .inBody(let start, let lastContentEnd):
+                if isEnd {
+                    results.append(MatchInterval(start: start, end: contentEnd, placeholder: "[REDACTED_PRIVATE_KEY]"))
+                    state = .outside(orphanBodyStart: nil)
+                } else if let beginOffset = isBegin {
+                    results.append(MatchInterval(start: start, end: lastContentEnd, placeholder: "[REDACTED_PRIVATE_KEY]"))
+                    state = .inHeader(start: lineStart + beginOffset, lastContentEnd: contentEnd)
+                } else if isBody {
+                    state = .inBody(start: start, lastContentEnd: contentEnd)
+                } else {
+                    results.append(MatchInterval(start: start, end: lastContentEnd, placeholder: "[REDACTED_PRIVATE_KEY]"))
+                    state = .outside(orphanBodyStart: nil)
+                }
             }
-            results.append(MatchInterval(start: beginRange.location, end: blockEnd, placeholder: "[REDACTED_PRIVATE_KEY]"))
-            offset = max(pos, blockEnd)
+            pos = nextPos
+        }
+
+        switch state {
+        case .inHeader(let start, let lastContentEnd), .inBody(let start, let lastContentEnd):
+            results.append(MatchInterval(start: start, end: lastContentEnd, placeholder: "[REDACTED_PRIVATE_KEY]"))
+        case .outside:
+            break
         }
         return results
     }
 
-    private static func isPEMBodyLine(_ line: String) -> Bool {
-        if line.hasPrefix("Proc-Type:") || line.hasPrefix("DEK-Info:") || line.hasPrefix("Comment:") {
-            return true
-        }
-        return line.utf8.allSatisfy { byte in
+    private static func isPEMBeginLine(_ rawLine: String, trimmed: String) -> Int? {
+        guard trimmed.hasSuffix(pemPrivateSuffix) else { return nil }
+        let nsLine = rawLine as NSString
+        let r = nsLine.range(of: pemBeginPrefix)
+        guard r.location != NSNotFound else { return nil }
+        return r.location
+    }
+
+    private static func isPEMHeaderLine(_ line: String) -> Bool {
+        line.hasPrefix("Proc-Type:") || line.hasPrefix("DEK-Info:") || line.hasPrefix("Comment:")
+    }
+
+    private static func isPEMBase64Line(_ line: String) -> Bool {
+        line.utf8.allSatisfy { byte in
             (byte >= 65 && byte <= 90) || (byte >= 97 && byte <= 122)
                 || (byte >= 48 && byte <= 57) || byte == 43 || byte == 47 || byte == 61
         }
     }
 
-    private static func endOfLine(in text: NSString, from start: Int) -> Int {
-        let nl = text.range(of: "\n", options: [], range: NSRange(location: start, length: text.length - start))
-        return nl.location == NSNotFound ? text.length : nl.location
-    }
-
-    private static func skipNewline(in text: NSString, from pos: Int) -> Int {
-        guard pos < text.length, text.character(at: pos) == 0x0A else { return pos }
-        return pos + 1
+    private static func scanLineBounds(in text: NSString, from start: Int) -> (contentEnd: Int, nextPos: Int) {
+        let len = text.length
+        let nl = text.range(of: "\n", options: [], range: NSRange(location: start, length: len - start))
+        if nl.location == NSNotFound {
+            let contentEnd = (len > start && text.character(at: len - 1) == 0x0D) ? (len - 1) : len
+            return (contentEnd, len)
+        }
+        let contentEnd = (nl.location > start && text.character(at: nl.location - 1) == 0x0D)
+            ? (nl.location - 1)
+            : nl.location
+        return (contentEnd, nl.location + 1)
     }
 
     private static func findLocalEnvMatches(in nsText: NSString, env: LocalEnvironmentSnapshot) -> [MatchInterval] {

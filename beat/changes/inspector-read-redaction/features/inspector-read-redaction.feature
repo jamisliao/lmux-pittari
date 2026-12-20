@@ -61,6 +61,7 @@
 
   # 固定格式與讀取範圍
   @behavior @edge-case
+  # @covered-by: App/Sources/lmux-apptest/InspectorRedactionTests.swift
   場景: 加密私鑰標頭後的空行不會中斷遮蔽
     假設 加密私鑰標頭後有空行，私鑰結束後有一般錯誤訊息
     當 預設讀取輸出
