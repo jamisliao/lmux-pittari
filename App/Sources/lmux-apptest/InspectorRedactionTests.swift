@@ -23,6 +23,7 @@ func runInspectorRedaction() async -> Int32 {
     await runTask16ChunkedScanChecks(report)
     await runTask17IntervalUnionChecks(report)
     await runTask18DiagnosticChecks(report)
+    await runTask19BudgetChecks(report)
 
     print("\nRESULT: \(report.failed == 0 ? "PASS" : "FAIL") (\(report.passed)/\(report.passed + report.failed) checks passed)")
     return report.failed == 0 ? 0 : 1
@@ -1594,4 +1595,112 @@ private func runTask18DiagnosticChecks(_ report: Report) async {
     report.check("Task 18 emitDiagnostic uses closed detail allowlist and leaks zero input/response/env markers",
                  codesOK && noLeaks,
                  "logs=\(allLogs.debugDescription)")
+}
+
+@MainActor
+private func runTask19BudgetChecks(_ report: Report) async {
+    let emptyEnv = LocalEnvironmentSnapshot(homePath: nil, username: nil, kubeContext: nil)
+
+    // 1. Candidate count / interval count / output byte budgets (exact limit passes, +1 degrades to regex-only/error).
+    let tightBudgets = InspectorRedactionBudgets(
+        maxLayer1Intervals: 100,
+        maxLayer1OutputBytes: 4096,
+        maxSemanticCandidates: 2,
+        maxSemanticCandidateBytes: 64,
+        maxSemanticIntervals: 3,
+        maxOutputBytes: 60,
+        totalDeadline: .seconds(5)
+    )
+    let logs = LogCollector()
+
+    // Exact interval limit (3 hits of "王大明" -> 3 * 15 = 45 bytes + 3 spaces = 48 bytes <= 60).
+    let exactText = "王大明 王大明 王大明"
+    let exactOut = await InspectorOutputRedactor(
+        semanticRedactor: MockSemanticRedactor { _ in [SemanticRedactionSpan(exactText: "王大明", placeholder: "NAME")] },
+        envProvider: { emptyEnv },
+        logSink: { logs.append($0) },
+        budgets: tightBudgets
+    ).redact(exactText)
+    report.check("Task 19 exact semantic interval and output byte budget succeeds as hybrid",
+                 exactOut.metadata.mode == .hybrid && exactOut.metadata.layer2Hits == 3,
+                 "meta=\(exactOut.metadata) out=\(exactOut.text.debugDescription)")
+
+    // Interval overflow (4 hits > maxSemanticIntervals 3).
+    let intervalOverflowOut = await InspectorOutputRedactor(
+        semanticRedactor: MockSemanticRedactor { _ in [SemanticRedactionSpan(exactText: "王大明", placeholder: "NAME")] },
+        envProvider: { emptyEnv },
+        logSink: { logs.append($0) },
+        budgets: tightBudgets
+    ).redact("token=AKIAIOSFODNN7EXAMPLE 王大明 王大明 王大明 王大明")
+    report.check("Task 19 semantic interval overflow degrades to complete Layer 1 with regex-only/error",
+                 intervalOverflowOut.metadata.mode == .regexOnly
+                 && intervalOverflowOut.metadata.fallbackReason == .error
+                 && intervalOverflowOut.metadata.layer2Hits == 0
+                 && intervalOverflowOut.text.contains("[REDACTED_API_KEY]")
+                 && !intervalOverflowOut.text.contains("AKIAIOSFODNN7EXAMPLE")
+                 && logs.lines.last?.contains("detail=interval-budget") == true,
+                 "meta=\(intervalOverflowOut.metadata) log=\(String(describing: logs.lines.last))")
+
+    // Candidate count overflow (3 unique > 2).
+    let candOverflowOut = await InspectorOutputRedactor(
+        semanticRedactor: MockSemanticRedactor { _ in
+            [
+                SemanticRedactionSpan(exactText: "alphaOne", placeholder: "NAME"),
+                SemanticRedactionSpan(exactText: "betaTwo", placeholder: "NAME"),
+                SemanticRedactionSpan(exactText: "gammaThree", placeholder: "NAME"),
+            ]
+        },
+        envProvider: { emptyEnv },
+        logSink: { logs.append($0) },
+        budgets: tightBudgets
+    ).redact("alphaOne betaTwo gammaThree")
+    report.check("Task 19 candidate count overflow degrades to regex-only/error",
+                 candOverflowOut.metadata.mode == .regexOnly
+                 && candOverflowOut.metadata.fallbackReason == .error
+                 && candOverflowOut.metadata.layer2Hits == 0
+                 && logs.lines.last?.contains("detail=candidate-budget") == true,
+                 "meta=\(candOverflowOut.metadata) log=\(String(describing: logs.lines.last))")
+
+    // Output byte overflow (2 long hits expand past 60 bytes while <= 3 intervals).
+    let outOverflowOut = await InspectorOutputRedactor(
+        semanticRedactor: MockSemanticRedactor { _ in
+            [SemanticRedactionSpan(exactText: "aaa", placeholder: "INTERNAL_HOST")] // 24 bytes each!
+        },
+        envProvider: { emptyEnv },
+        logSink: { logs.append($0) },
+        budgets: tightBudgets
+    ).redact("aaa aaa aaa") // 3 * 24 + 2 = 74 > 60
+    report.check("Task 19 output byte overflow degrades to regex-only/error before allocating output",
+                 outOverflowOut.metadata.mode == .regexOnly
+                 && outOverflowOut.metadata.fallbackReason == .error
+                 && outOverflowOut.metadata.layer2Hits == 0
+                 && logs.lines.last?.contains("detail=output-budget") == true,
+                 "meta=\(outOverflowOut.metadata) log=\(String(describing: logs.lines.last))")
+
+    // Controllable clock: inference succeeds, then clock passes deadline before span application.
+    final class FakeClock: @unchecked Sendable {
+        let lock = NSLock()
+        var current: ContinuousClock.Instant = .now
+        func now() -> ContinuousClock.Instant { lock.withLock { current } }
+        func advance(by d: Duration) { lock.withLock { current = current.advanced(by: d) } }
+    }
+    let fakeClock = FakeClock()
+    let clockRedactor = InspectorOutputRedactor(
+        semanticRedactor: MockSemanticRedactor { _ in
+            fakeClock.advance(by: .seconds(10))
+            return [SemanticRedactionSpan(exactText: "王大明", placeholder: "NAME")]
+        },
+        envProvider: { emptyEnv },
+        logSink: { logs.append($0) },
+        budgets: tightBudgets,
+        clock: { fakeClock.now() }
+    )
+    let clockOut = await clockRedactor.redact("key=AKIAIOSFODNN7EXAMPLE 王大明")
+    report.check("Task 19 deadline exceeded after inference succeeds degrades cleanly to regex-only/timeout",
+                 clockOut.metadata.mode == .regexOnly
+                 && clockOut.metadata.fallbackReason == .timeout
+                 && clockOut.metadata.layer2Hits == 0
+                 && clockOut.text.contains("[REDACTED_API_KEY]")
+                 && !clockOut.text.contains("AKIAIOSFODNN7EXAMPLE"),
+                 "meta=\(clockOut.metadata)")
 }

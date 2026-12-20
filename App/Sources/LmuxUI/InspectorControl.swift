@@ -142,6 +142,7 @@ extension LmuxController {
         let running: String
         let visible: Bool
         let raw: Bool
+        let deadline: ContinuousClock.Instant
     }
 
     private enum InspectorReadPrep {
@@ -150,6 +151,7 @@ extension LmuxController {
     }
 
     private func prepareInspectorRead(_ req: [String: Any]) -> InspectorReadPrep {
+        let deadline = ContinuousClock.now.advanced(by: inspectorRedactor.budgets.totalDeadline)
         switch resolveInspectorWorkspace(for: req) {
         case .error(let msg):
             return .error(msg)
@@ -187,7 +189,8 @@ extension LmuxController {
                 requestedRange: requestedRange,
                 running: running,
                 visible: terminal === visibleInspectorTerminal,
-                raw: raw
+                raw: raw,
+                deadline: deadline
             ))
         }
     }
@@ -242,7 +245,9 @@ extension LmuxController {
                 return Self.inspectorReadResponse(prepared, result: Self.rawResult(for: prepared))
             }
             let redactor = inspectorRedactor
-            let result = await redactor.redact(prepared.snapshot, requestedRange: prepared.requestedRange)
+            let result = await redactor.redact(prepared.snapshot,
+                                               requestedRange: prepared.requestedRange,
+                                               deadline: prepared.deadline)
             return Self.inspectorReadResponse(prepared, result: result)
         }
     }
@@ -259,7 +264,9 @@ extension LmuxController {
             }
             let redactor = inspectorRedactor
             let task = Task {
-                let result = await redactor.redact(prepared.snapshot, requestedRange: prepared.requestedRange)
+                let result = await redactor.redact(prepared.snapshot,
+                                                   requestedRange: prepared.requestedRange,
+                                                   deadline: prepared.deadline)
                 await MainActor.run {
                     guard !Task.isCancelled else { return }
                     reply(Self.inspectorReadResponse(prepared, result: result))
