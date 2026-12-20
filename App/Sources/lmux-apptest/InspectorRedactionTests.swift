@@ -24,6 +24,7 @@ func runInspectorRedaction() async -> Int32 {
     await runTask17IntervalUnionChecks(report)
     await runTask18DiagnosticChecks(report)
     await runTask19BudgetChecks(report)
+    await runTask20Layer1BoundedChecks(report)
 
     print("\nRESULT: \(report.failed == 0 ? "PASS" : "FAIL") (\(report.passed)/\(report.passed + report.failed) checks passed)")
     return report.failed == 0 ? 0 : 1
@@ -1703,4 +1704,66 @@ private func runTask19BudgetChecks(_ report: Report) async {
                  && clockOut.text.contains("[REDACTED_API_KEY]")
                  && !clockOut.text.contains("AKIAIOSFODNN7EXAMPLE"),
                  "meta=\(clockOut.metadata)")
+}
+
+@MainActor
+private func runTask20Layer1BoundedChecks(_ report: Report) async {
+    let emptyEnv = LocalEnvironmentSnapshot(homePath: nil, username: nil, kubeContext: nil)
+
+    // Exact interval limit succeeds (2 hits <= 2).
+    let twoKeys = "AKIAIOSFODNN7EXAMPLE AKIAIOSFODNN7EXAMPLE"
+    let exactRes = Layer1RegexRedactor.redactBounded(twoKeys, env: emptyEnv, maxIntervals: 2, maxOutputBytes: 128)
+    let exactOk: Bool = {
+        if case .success(let out) = exactRes { return out.hitCount == 2 }
+        return false
+    }()
+
+    // Interval overflow fails with .budgetExceeded.
+    let threeKeys = "AKIAIOSFODNN7EXAMPLE AKIAIOSFODNN7EXAMPLE AKIAIOSFODNN7EXAMPLE"
+    let intOverflow = Layer1RegexRedactor.redactBounded(threeKeys, env: emptyEnv, maxIntervals: 2, maxOutputBytes: 4096)
+    let intOverflowOk: Bool = {
+        if case .failure(.budgetExceeded) = intOverflow { return true }
+        return false
+    }()
+
+    // Output byte overflow fails with .budgetExceeded (2 * 18 + 1 = 37 > 30).
+    let byteOverflow = Layer1RegexRedactor.redactBounded(twoKeys, env: emptyEnv, maxIntervals: 10, maxOutputBytes: 30)
+    let byteOverflowOk: Bool = {
+        if case .failure(.budgetExceeded) = byteOverflow { return true }
+        return false
+    }()
+
+    // Orchestrator bounded path does NOT invoke Layer 2 on Layer 1 failure.
+    final class Flag: @unchecked Sendable {
+        let lock = NSLock()
+        var called = false
+        func mark() { lock.withLock { called = true } }
+        var value: Bool { lock.withLock { called } }
+    }
+    let l2Called = Flag()
+    let logs = LogCollector()
+    let boundedRedactor = InspectorOutputRedactor(
+        semanticRedactor: MockSemanticRedactor { _ in
+            l2Called.mark()
+            return []
+        },
+        envProvider: { emptyEnv },
+        logSink: { logs.append($0) },
+        budgets: InspectorRedactionBudgets(maxLayer1Intervals: 2, maxLayer1OutputBytes: 4096)
+    )
+    let asyncFail = await boundedRedactor.redactBounded(threeKeys)
+    let syncFail = boundedRedactor.redactLayer1OnlyBounded(threeKeys, fallbackReason: .unavailable)
+    let asyncFailedOK: Bool = {
+        if case .failure(.budgetExceeded) = asyncFail { return true }
+        return false
+    }()
+    let syncFailedOK: Bool = {
+        if case .failure(.budgetExceeded) = syncFail { return true }
+        return false
+    }()
+    report.check("Task 20 Layer 1 bounded mode passes exact limit, fails closed on overflow without calling Layer 2",
+                 exactOk && intOverflowOk && byteOverflowOk && asyncFailedOK && syncFailedOK
+                 && !l2Called.value
+                 && logs.lines.contains { $0.contains("detail=layer1-budget") },
+                 "exact=\(exactOk) int=\(intOverflowOk) byte=\(byteOverflowOk) async=\(asyncFailedOK) sync=\(syncFailedOK) l2=\(l2Called.value)")
 }

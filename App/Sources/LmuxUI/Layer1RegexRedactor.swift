@@ -14,6 +14,10 @@ public struct Layer1Output: Sendable, Equatable {
     }
 }
 
+public enum Layer1RedactionError: Error, Sendable, Equatable {
+    case budgetExceeded
+}
+
 public enum Layer1RegexRedactor {
     private struct MatchInterval {
         let start: Int
@@ -36,11 +40,29 @@ public enum Layer1RegexRedactor {
     public static func redact(_ text: String,
                               requestedRange: Range<String.Index>,
                               env: LocalEnvironmentSnapshot = .current()) -> Layer1Output {
-        let clampedLower = max(text.startIndex, min(requestedRange.lowerBound, text.endIndex))
-        let clampedUpper = max(clampedLower, min(requestedRange.upperBound, text.endIndex))
+        switch redactBounded(text,
+                             requestedRange: requestedRange,
+                             env: env,
+                             maxIntervals: .max,
+                             maxOutputBytes: .max) {
+        case .success(let output):
+            return output
+        case .failure:
+            return Layer1Output(finalText: "", llmText: "", hitCount: 0, protectedRanges: [])
+        }
+    }
+
+    public static func redactBounded(_ text: String,
+                                     requestedRange: Range<String.Index>? = nil,
+                                     env: LocalEnvironmentSnapshot = .current(),
+                                     maxIntervals: Int = 20_000,
+                                     maxOutputBytes: Int = 4 * 1024 * 1024) -> Result<Layer1Output, Layer1RedactionError> {
+        let range = requestedRange ?? text.startIndex..<text.endIndex
+        let clampedLower = max(text.startIndex, min(range.lowerBound, text.endIndex))
+        let clampedUpper = max(clampedLower, min(range.upperBound, text.endIndex))
         let clampedRange = clampedLower..<clampedUpper
         guard !text.isEmpty, clampedLower < clampedUpper else {
-            return Layer1Output(finalText: "", llmText: "", hitCount: 0, protectedRanges: [])
+            return .success(Layer1Output(finalText: "", llmText: "", hitCount: 0, protectedRanges: []))
         }
         let isFullRange = clampedLower == text.startIndex && clampedUpper == text.endIndex
         let windowText = isFullRange ? text : String(text[clampedRange])
@@ -66,32 +88,46 @@ public enum Layer1RegexRedactor {
         // 1. Linear-time PEM/SSH private key scanner (supports truncated blocks without END footer).
         if flags.hasBeginPEM {
             intervals.append(contentsOf: findPEMPrivateKeys(in: nsText))
+            if intervals.count > maxIntervals { return .failure(.budgetExceeded) }
         }
 
         // 2. Syntax-aware HTTP header value scanner and linear IPv6 candidate scanner.
         let fullRange = NSRange(location: 0, length: fullLength)
         if flags.hasColon {
             intervals.append(contentsOf: findHTTPHeaderValues(in: text, nsText: nsText, fullRange: fullRange))
+            if intervals.count > maxIntervals { return .failure(.budgetExceeded) }
             intervals.append(contentsOf: findIPv6Addresses(in: text))
+            if intervals.count > maxIntervals { return .failure(.budgetExceeded) }
         }
 
-        // 3. Deterministic regex rules.
+        // 3. Deterministic regex rules (stop immediately on interval overflow).
+        var hitBudgetExceeded = false
         for rule in rules {
             if let requires = rule.requires, !requires(flags) { continue }
-            rule.regex.enumerateMatches(in: text, options: [], range: fullRange) { match, _, _ in
+            rule.regex.enumerateMatches(in: text, options: [], range: fullRange) { match, _, stop in
                 guard let match else { return }
                 let nsRange = match.range(at: rule.captureGroup)
                 guard nsRange.location != NSNotFound, nsRange.length > 0 else { return }
                 if let validator = rule.validator, let swiftRange = Range(nsRange, in: text) {
                     guard validator(text[swiftRange]) else { return }
                 }
+                if intervals.count >= maxIntervals {
+                    hitBudgetExceeded = true
+                    stop.pointee = true
+                    return
+                }
                 intervals.append(MatchInterval(start: nsRange.location, end: nsRange.location + nsRange.length,
                                                placeholder: rule.placeholder))
             }
+            if hitBudgetExceeded { return .failure(.budgetExceeded) }
         }
 
-        // 3. Local environment literals: longest-first ($HOME before $USER, kubeContext literal).
-        intervals.append(contentsOf: findLocalEnvMatches(in: nsText, env: env))
+        // 4. Local environment literals: longest-first ($HOME before $USER, kubeContext literal).
+        let envMatches = findLocalEnvMatches(in: nsText, env: env)
+        if intervals.count + envMatches.count > maxIntervals {
+            return .failure(.budgetExceeded)
+        }
+        intervals.append(contentsOf: envMatches)
 
         let merged = mergeNonOverlapping(intervals)
         let windowed: [MatchInterval] = merged.compactMap { item in
@@ -101,11 +137,30 @@ public enum Layer1RegexRedactor {
             return MatchInterval(start: s - reqStart, end: e - reqStart, placeholder: item.placeholder)
         }
         if windowed.isEmpty {
-            return Layer1Output(finalText: windowText, llmText: windowText, hitCount: 0, protectedRanges: [])
+            if windowText.utf8.count > maxOutputBytes { return .failure(.budgetExceeded) }
+            return .success(Layer1Output(finalText: windowText, llmText: windowText, hitCount: 0, protectedRanges: []))
+        }
+
+        // Pre-compute exact finalText byte count before allocating output buffers.
+        let nsWindow = isFullRange ? nsText : (windowText as NSString)
+        if maxOutputBytes < .max {
+            var estimatedBytes = 0
+            var estCursor = 0
+            for item in windowed {
+                if item.start > estCursor {
+                    estimatedBytes += nsWindow.substring(with: NSRange(location: estCursor, length: item.start - estCursor)).utf8.count
+                }
+                estimatedBytes += item.placeholder.utf8.count
+                if estimatedBytes > maxOutputBytes { return .failure(.budgetExceeded) }
+                estCursor = item.end
+            }
+            if estCursor < reqLen {
+                estimatedBytes += nsWindow.substring(with: NSRange(location: estCursor, length: reqLen - estCursor)).utf8.count
+            }
+            if estimatedBytes > maxOutputBytes { return .failure(.budgetExceeded) }
         }
 
         // Build finalText, protectedRanges, and llmText in a single forward pass over the requested window.
-        let nsWindow = isFullRange ? nsText : (windowText as NSString)
         var finalText = ""
         finalText.reserveCapacity(windowText.utf8.count)
         var protectedRanges: [Range<String.Index>] = []
@@ -134,8 +189,8 @@ public enum Layer1RegexRedactor {
         }
 
         let llmFiltered = filterPureMaskLines(llmRaw)
-        return Layer1Output(finalText: finalText, llmText: llmFiltered,
-                            hitCount: windowed.count, protectedRanges: protectedRanges)
+        return .success(Layer1Output(finalText: finalText, llmText: llmFiltered,
+                                     hitCount: windowed.count, protectedRanges: protectedRanges))
     }
 
     private static func findIPv6Addresses(in text: String) -> [MatchInterval] {

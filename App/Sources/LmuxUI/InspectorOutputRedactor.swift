@@ -79,30 +79,85 @@ public struct InspectorOutputRedactor: Sendable {
         return .live
     }
 
+    public static let layer1BudgetErrorMessage = "redaction failed: Layer 1 budget exceeded"
+
     public func redactLayer1Only(_ text: String,
                                  requestedRange: Range<String.Index>? = nil,
                                  fallbackReason: InspectorRedactionFallbackReason) -> InspectorRedactionResult {
-        let range = requestedRange ?? text.startIndex..<text.endIndex
-        let layer1 = Layer1RegexRedactor.redact(text, requestedRange: range, env: envProvider())
-        return InspectorRedactionResult(
-            text: layer1.finalText,
-            metadata: InspectorRedactionMetadata(
-                mode: .regexOnly,
-                fallbackReason: fallbackReason,
-                layer1Hits: layer1.hitCount,
-                layer2Hits: 0
+        switch redactLayer1OnlyBounded(text, requestedRange: requestedRange, fallbackReason: fallbackReason) {
+        case .success(let result):
+            return result
+        case .failure:
+            return InspectorRedactionResult(
+                text: "",
+                metadata: InspectorRedactionMetadata(mode: .regexOnly, fallbackReason: .error, layer1Hits: 0, layer2Hits: 0)
             )
-        )
+        }
+    }
+
+    public func redactLayer1OnlyBounded(_ text: String,
+                                        requestedRange: Range<String.Index>? = nil,
+                                        fallbackReason: InspectorRedactionFallbackReason) -> Result<InspectorRedactionResult, Layer1RedactionError> {
+        let range = requestedRange ?? text.startIndex..<text.endIndex
+        switch Layer1RegexRedactor.redactBounded(text,
+                                                 requestedRange: range,
+                                                 env: envProvider(),
+                                                 maxIntervals: budgets.maxLayer1Intervals,
+                                                 maxOutputBytes: budgets.maxLayer1OutputBytes) {
+        case .failure(let err):
+            emitDiagnostic(mode: .regexOnly, reason: .error, detail: "layer1-budget",
+                           inBytes: text[range].utf8.count, llmChars: 0, chunks: 0,
+                           l1Ms: 0, l2Ms: 0, l1Hits: 0, l2Hits: 0)
+            return .failure(err)
+        case .success(let layer1):
+            return .success(InspectorRedactionResult(
+                text: layer1.finalText,
+                metadata: InspectorRedactionMetadata(
+                    mode: .regexOnly,
+                    fallbackReason: fallbackReason,
+                    layer1Hits: layer1.hitCount,
+                    layer2Hits: 0
+                )
+            ))
+        }
     }
 
     public func redact(_ text: String,
                        requestedRange: Range<String.Index>? = nil,
                        deadline: ContinuousClock.Instant? = nil) async -> InspectorRedactionResult {
+        switch await redactBounded(text, requestedRange: requestedRange, deadline: deadline) {
+        case .success(let result):
+            return result
+        case .failure:
+            return InspectorRedactionResult(
+                text: "",
+                metadata: InspectorRedactionMetadata(mode: .regexOnly, fallbackReason: .error, layer1Hits: 0, layer2Hits: 0)
+            )
+        }
+    }
+
+    public func redactBounded(_ text: String,
+                              requestedRange: Range<String.Index>? = nil,
+                              deadline: ContinuousClock.Instant? = nil) async -> Result<InspectorRedactionResult, Layer1RedactionError> {
         let range = requestedRange ?? text.startIndex..<text.endIndex
         let inBytes = text[range].utf8.count
         let l1Start = clock()
         let effectiveDeadline = deadline ?? l1Start.advanced(by: budgets.totalDeadline)
-        let layer1 = Layer1RegexRedactor.redact(text, requestedRange: range, env: envProvider())
+        let layer1: Layer1Output
+        switch Layer1RegexRedactor.redactBounded(text,
+                                                 requestedRange: range,
+                                                 env: envProvider(),
+                                                 maxIntervals: budgets.maxLayer1Intervals,
+                                                 maxOutputBytes: budgets.maxLayer1OutputBytes) {
+        case .failure(let err):
+            let l1Ms = Self.elapsedMilliseconds(since: l1Start, now: clock())
+            emitDiagnostic(mode: .regexOnly, reason: .error, detail: "layer1-budget",
+                           inBytes: inBytes, llmChars: 0, chunks: 0,
+                           l1Ms: l1Ms, l2Ms: 0, l1Hits: 0, l2Hits: 0)
+            return .failure(err)
+        case .success(let out):
+            layer1 = out
+        }
         let l1Ms = Self.elapsedMilliseconds(since: l1Start, now: clock())
         let llmChars = layer1.llmText.count
         let chunkCount = layer1.llmText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
@@ -113,11 +168,11 @@ public struct InspectorOutputRedactor: Sendable {
             emitDiagnostic(mode: .regexOnly, reason: .unavailable, detail: "model-unavailable",
                            inBytes: inBytes, llmChars: llmChars, chunks: chunkCount,
                            l1Ms: l1Ms, l2Ms: 0, l1Hits: layer1.hitCount, l2Hits: 0)
-            return fallbackResult(layer1: layer1, reason: .unavailable)
+            return .success(fallbackResult(layer1: layer1, reason: .unavailable))
         }
 
         if chunkCount == 0 {
-            return InspectorRedactionResult(
+            return .success(InspectorRedactionResult(
                 text: layer1.finalText,
                 metadata: InspectorRedactionMetadata(
                     mode: .hybrid,
@@ -125,14 +180,14 @@ public struct InspectorOutputRedactor: Sendable {
                     layer1Hits: layer1.hitCount,
                     layer2Hits: 0
                 )
-            )
+            ))
         }
 
         if clock() >= effectiveDeadline {
             emitDiagnostic(mode: .regexOnly, reason: .timeout, detail: "timeout",
                            inBytes: inBytes, llmChars: llmChars, chunks: chunkCount,
                            l1Ms: l1Ms, l2Ms: 0, l1Hits: layer1.hitCount, l2Hits: 0)
-            return fallbackResult(layer1: layer1, reason: .timeout)
+            return .success(fallbackResult(layer1: layer1, reason: .timeout))
         }
 
         let l2Start = clock()
@@ -144,26 +199,26 @@ public struct InspectorOutputRedactor: Sendable {
             emitDiagnostic(mode: .regexOnly, reason: .unavailable, detail: "assets-unavailable",
                            inBytes: inBytes, llmChars: llmChars, chunks: chunkCount,
                            l1Ms: l1Ms, l2Ms: l2Ms, l1Hits: layer1.hitCount, l2Hits: 0)
-            return fallbackResult(layer1: layer1, reason: .unavailable)
+            return .success(fallbackResult(layer1: layer1, reason: .unavailable))
         } catch InspectorSemanticRedactionError.timeout {
             let l2Ms = Self.elapsedMilliseconds(since: l2Start, now: clock())
             emitDiagnostic(mode: .regexOnly, reason: .timeout, detail: "timeout",
                            inBytes: inBytes, llmChars: llmChars, chunks: chunkCount,
                            l1Ms: l1Ms, l2Ms: l2Ms, l1Hits: layer1.hitCount, l2Hits: 0)
-            return fallbackResult(layer1: layer1, reason: .timeout)
+            return .success(fallbackResult(layer1: layer1, reason: .timeout))
         } catch InspectorSemanticRedactionError.failed(let detail) {
             let l2Ms = Self.elapsedMilliseconds(since: l2Start, now: clock())
             emitDiagnostic(mode: .regexOnly, reason: .error, detail: detail,
                            inBytes: inBytes, llmChars: llmChars, chunks: chunkCount,
                            l1Ms: l1Ms, l2Ms: l2Ms, l1Hits: layer1.hitCount, l2Hits: 0)
-            return fallbackResult(layer1: layer1, reason: .error)
+            return .success(fallbackResult(layer1: layer1, reason: .error))
         } catch {
             let l2Ms = Self.elapsedMilliseconds(since: l2Start, now: clock())
             let detail = (error is CancellationError) ? "cancelled" : "unexpected-error"
             emitDiagnostic(mode: .regexOnly, reason: .error, detail: detail,
                            inBytes: inBytes, llmChars: llmChars, chunks: chunkCount,
                            l1Ms: l1Ms, l2Ms: l2Ms, l1Hits: layer1.hitCount, l2Hits: 0)
-            return fallbackResult(layer1: layer1, reason: .error)
+            return .success(fallbackResult(layer1: layer1, reason: .error))
         }
         let l2Ms = Self.elapsedMilliseconds(since: l2Start, now: clock())
 
@@ -171,13 +226,13 @@ public struct InspectorOutputRedactor: Sendable {
             emitDiagnostic(mode: .regexOnly, reason: .error, detail: "cancelled",
                            inBytes: inBytes, llmChars: llmChars, chunks: chunkCount,
                            l1Ms: l1Ms, l2Ms: l2Ms, l1Hits: layer1.hitCount, l2Hits: 0)
-            return fallbackResult(layer1: layer1, reason: .error)
+            return .success(fallbackResult(layer1: layer1, reason: .error))
         }
         if clock() >= effectiveDeadline {
             emitDiagnostic(mode: .regexOnly, reason: .timeout, detail: "timeout",
                            inBytes: inBytes, llmChars: llmChars, chunks: chunkCount,
                            l1Ms: l1Ms, l2Ms: l2Ms, l1Hits: layer1.hitCount, l2Hits: 0)
-            return fallbackResult(layer1: layer1, reason: .timeout)
+            return .success(fallbackResult(layer1: layer1, reason: .timeout))
         }
 
         let applied = applySemanticSpans(
@@ -195,17 +250,17 @@ public struct InspectorOutputRedactor: Sendable {
             emitDiagnostic(mode: .regexOnly, reason: .timeout, detail: "timeout",
                            inBytes: inBytes, llmChars: llmChars, chunks: chunkCount,
                            l1Ms: l1Ms, l2Ms: l2Ms, l1Hits: layer1.hitCount, l2Hits: 0)
-            return fallbackResult(layer1: layer1, reason: .timeout)
+            return .success(fallbackResult(layer1: layer1, reason: .timeout))
         case .failure(.budget(let detail)):
             emitDiagnostic(mode: .regexOnly, reason: .error, detail: detail,
                            inBytes: inBytes, llmChars: llmChars, chunks: chunkCount,
                            l1Ms: l1Ms, l2Ms: l2Ms, l1Hits: layer1.hitCount, l2Hits: 0)
-            return fallbackResult(layer1: layer1, reason: .error)
+            return .success(fallbackResult(layer1: layer1, reason: .error))
         case .failure(.cancelled):
             emitDiagnostic(mode: .regexOnly, reason: .error, detail: "cancelled",
                            inBytes: inBytes, llmChars: llmChars, chunks: chunkCount,
                            l1Ms: l1Ms, l2Ms: l2Ms, l1Hits: layer1.hitCount, l2Hits: 0)
-            return fallbackResult(layer1: layer1, reason: .error)
+            return .success(fallbackResult(layer1: layer1, reason: .error))
         }
 
         if l2Ms >= Self.slowHybridLogThresholdMs {
@@ -213,7 +268,7 @@ public struct InspectorOutputRedactor: Sendable {
                            inBytes: inBytes, llmChars: llmChars, chunks: chunkCount,
                            l1Ms: l1Ms, l2Ms: l2Ms, l1Hits: layer1.hitCount, l2Hits: layer2Hits)
         }
-        return InspectorRedactionResult(
+        return .success(InspectorRedactionResult(
             text: finalText,
             metadata: InspectorRedactionMetadata(
                 mode: .hybrid,
@@ -221,7 +276,7 @@ public struct InspectorOutputRedactor: Sendable {
                 layer1Hits: layer1.hitCount,
                 layer2Hits: layer2Hits
             )
-        )
+        ))
     }
 
     private func emitDiagnostic(mode: InspectorRedactionMode,
