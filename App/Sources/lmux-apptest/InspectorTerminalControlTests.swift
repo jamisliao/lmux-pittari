@@ -901,6 +901,9 @@ func runInspectorTerminalCLIControl() async -> Int32 {
                      boolTrueOk && nonRawFailures.isEmpty && authGuardsOk,
                      "boolTrueOk=\(boolTrueOk) meta=\(String(describing: boolTrueMeta)) nonRawFailures=\(nonRawFailures) authGuardsOk=\(authGuardsOk)")
 
+        // @feature: inspector-read-redaction.feature
+        // @scenario: 指定 --raw 旗標時回傳未脫敏原文
+        // @scenario: 讀取範圍從可辨識的私鑰中間開始
         // Task 12: Bounded snapshot with requestedRange (lines starting mid-truncated-PEM with NO END, viewport, all, duplicate lines, UTF-8).
         let midPemCmd = [
             "printf 'PRE_CONTEXT_SECRET=%s\\n' 'AKIAIOSFODNN7EXAMPLE'",
@@ -931,6 +934,7 @@ func runInspectorTerminalCLIControl() async -> Int32 {
         let midViewportRawText = midViewportRaw["text"] as? String ?? ""
         let snapshotWindowOk = midPemReady
             && midLinesDefault["ok"] as? Bool == true
+            && (midLinesDefault["redaction"] as? [String: Any])?["layer1Hits"] as? Int == 1
             && !midDefText.contains("PRE_CONTEXT_SECRET")
             && !midDefText.contains("MidWindowKeyBodyDDD444")
             && midDefText.contains("[REDACTED_PRIVATE_KEY]")

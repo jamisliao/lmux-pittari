@@ -150,7 +150,7 @@ extension LmuxController {
         case error(String)
     }
 
-    private func prepareInspectorRead(_ req: [String: Any]) -> InspectorReadPrep {
+    private func prepareInspectorRead(_ req: [String: Any], buffer: String? = nil) -> InspectorReadPrep {
         let deadline = ContinuousClock.now.advanced(by: inspectorRedactor.budgets.totalDeadline)
         switch resolveInspectorWorkspace(for: req) {
         case .error(let msg):
@@ -167,18 +167,19 @@ extension LmuxController {
             let requestedRange: Range<String.Index>
             switch mode {
             case "viewport":
-                snapshot = Self.tailUTF8(terminal.readText(viewportOnly: true), maxBytes: Self.maxInspectorReadBytes)
+                snapshot = Self.boundedInspectorSnapshot(buffer ?? terminal.readText(viewportOnly: true),
+                                                         maxLines: Self.maxInspectorReadLines)
                 requestedRange = snapshot.startIndex..<snapshot.endIndex
             case "all":
-                snapshot = Self.tailUTF8(terminal.screenText(rows: Self.maxInspectorReadLines), maxBytes: Self.maxInspectorReadBytes)
+                snapshot = Self.boundedInspectorSnapshot(buffer ?? terminal.screenText(rows: Self.maxInspectorReadLines),
+                                                         maxLines: Self.maxInspectorReadLines)
                 requestedRange = snapshot.startIndex..<snapshot.endIndex
             default:
                 let requested = req["lines"] as? Int ?? Self.defaultInspectorReadLines
                 let clamped = max(1, min(requested, Self.maxInspectorReadLines))
                 let viewportRows = Int(terminal.scrollbar?.len ?? 0)
                 let fetchRows = min(Self.maxInspectorReadLines, clamped + max(viewportRows, 100))
-                let buffer = terminal.screenText(rows: fetchRows)
-                snapshot = Self.tailUTF8(buffer, maxBytes: Self.maxInspectorReadBytes)
+                snapshot = Self.boundedInspectorSnapshot(buffer ?? terminal.screenText(rows: fetchRows), maxLines: fetchRows)
                 requestedRange = Self.tailLinesRange(in: snapshot, count: clamped)
             }
             let running = inspectorTerminalRunningProcess(terminal) ?? ""
@@ -241,8 +242,8 @@ extension LmuxController {
         }
     }
 
-    func handleInspectorReadAsync(_ req: [String: Any]) async -> [String: Any] {
-        switch prepareInspectorRead(req) {
+    func handleInspectorReadAsync(_ req: [String: Any], buffer: String? = nil) async -> [String: Any] {
+        switch prepareInspectorRead(req, buffer: buffer) {
         case .error(let msg):
             return ["ok": false, "error": msg]
         case .ok(let prepared):
@@ -312,6 +313,21 @@ extension LmuxController {
         guard !lines.isEmpty else { return text.startIndex..<text.startIndex }
         let startLine = max(0, lines.count - count)
         return lines[startLine].lowerBound..<lines[lines.count - 1].upperBound
+    }
+
+    static func boundedInspectorSnapshot(_ text: String, maxLines: Int) -> String {
+        guard maxLines > 0 else { return "" }
+        let snapshot = tailUTF8(text, maxBytes: maxInspectorReadBytes)
+        let bytes = snapshot.utf8
+        // A final LF terminates the last row, including when it follows CR.
+        var remaining = maxLines
+        for index in bytes.indices.dropLast().reversed() where bytes[index] == UInt8(ascii: "\n") {
+            remaining -= 1
+            if remaining == 0 {
+                return String(snapshot[bytes.index(after: index)...])
+            }
+        }
+        return snapshot
     }
 
     static func tailUTF8(_ text: String, maxBytes: Int) -> String {

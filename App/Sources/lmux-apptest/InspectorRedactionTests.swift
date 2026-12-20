@@ -575,6 +575,12 @@ private final class MockSemanticRedactor: InspectorSemanticRedactor, @unchecked 
         self.handler = handler
     }
 
+    var inputs: [String] {
+        lock.lock()
+        defer { lock.unlock() }
+        return capturedInputs
+    }
+
     var lastInput: String? {
         lock.lock()
         defer { lock.unlock() }
@@ -764,6 +770,53 @@ private func runTask5ControlSocketChecks(_ report: Report) async {
         return r["ok"] as? Bool == true && (r["text"] as? String ?? "").contains("AKIAIOSFODNN7EXAMPLE")
     }
     report.check("Task 5 inspector terminal output ready", ready)
+
+    // @feature: inspector-read-redaction.feature
+    // @scenario: 讀取範圍從可辨識的私鑰中間開始
+    do {
+        let bounded = LmuxController.boundedInspectorSnapshot
+        for separator in ["\n", "\r\n"] {
+            for count in 9_999...10_001 {
+                for trailing in [false, true] {
+                    let body = String(repeating: "x" + separator, count: count - 3)
+                        + separator + "  " + (trailing ? separator : "")
+                    let full = "outside" + separator + body
+                    report.check("Snapshot rows=\(count) CRLF=\(separator == "\r\n") trailing=\(trailing)",
+                                 bounded(full, 10_000) == (count > 10_000 ? body : full))
+                }
+            }
+        }
+        let suffix = String(repeating: "x", count: (1 << 20) - 2)
+        report.check("Snapshot clips partial UTF-8 scalar and respects smaller fetchRows",
+                     bounded("漢" + suffix, 10_000) == suffix
+                     && bounded("outside\n" + String(repeating: "x\n", count: 105), 105) == String(repeating: "x\n", count: 105))
+
+        let saved = controller.inspectorRedactor
+        defer { controller.inspectorRedactor = saved }
+        for mode in ["all", "viewport", "lines"] {
+            let spy = MockSemanticRedactor { _ in [] }
+            controller.inspectorRedactor = InspectorOutputRedactor(semanticRedactor: spy, envProvider: { env })
+            let tail = "MidWindowKeyBodyDDD444==\nINSIDE_MARKER"
+            let context = "outside\nAKIAIOSFODNN7EXAMPLE\n-----BEGIN RSA PRIVATE KEY-----\n"
+            let buffer = mode == "lines" ? context + tail : "outside\nINSIDE_MARKER" + String(repeating: "\nx", count: 9_999)
+            var request: [String: Any] = ["token": token, "mode": mode, "lines": 2]
+            request["raw"] = true
+            let raw = await controller.handleInspectorReadAsync(request, buffer: buffer)
+            let expected = mode == "lines" ? tail : String(buffer.dropFirst("outside\n".count))
+            report.check("Snapshot \(mode) raw preserves only requested rows and skips model",
+                         raw["text"] as? String == expected && spy.inputs.isEmpty)
+            request.removeValue(forKey: "raw")
+            let response = await controller.handleInspectorReadAsync(request, buffer: buffer)
+            let text = response["text"] as? String ?? ""
+            let meta = response["redaction"] as? [String: Any]
+            let input = spy.inputs.joined()
+            let hidden = ["outside", "AKIAIOSFODNN7EXAMPLE", "BEGIN RSA", "MidWindowKeyBody"]
+            report.check("Snapshot \(mode) excludes prefix from output, model and hits",
+                         [text, input].allSatisfy { value in
+                             value.contains("INSIDE_MARKER") && !hidden.contains(where: value.contains)
+                         } && meta?["layer1Hits"] as? Int == (mode == "lines" ? 1 : 0))
+        }
+    }
 
     // 1. raw == true returns unmodified text and redaction.mode == "raw".
     let rawResp = await controller.handleInspectorReadAsync(["token": token, "raw": true, "mode": "lines", "lines": 20])

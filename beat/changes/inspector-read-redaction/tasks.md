@@ -70,9 +70,9 @@ Swift 6、Swift 5 語言模式、macOS 14+。真實模型限可用的 macOS 26+ 
 
 **檔案**：`InspectorControl.swift`、R、E。S02、05、08 · KD-04、11。
 
-- [ ] R 用完整緩衝區模擬 `SurfaceView.screenText(rows:)` 退回全文。測 9,999、10,000、10,001 短行，LF、CRLF、有無末尾換行、空白行及 1 MiB 邊界的多位元組字元。直接將 10,001 行餵入正式快照處理路徑，避免 PTY 提前裁切。另測 lines 較小的 fetchRows。先跑 B 確認超限首行仍在。
-- [ ] 在 `prepareInspectorRead(_:)` 共用 `static func boundedInspectorSnapshot(_ text: String, maxLines: Int) -> String`。先沿用 tailUTF8 限 1 MiB，再向前取最後 maxLines 行。末尾換行屬於前一行，保留原換行與空白。all、viewport 上限 10,000，lines 使用 fetchRows，再取原 requestedRange。不得改共用 SurfaceView 的其他使用者。
-- [ ] 跑 B、E。對 raw 與預設確認超限首行不在回應，模型也看不到。保留界內標記。在請求範圍前放獨立憑證、一般標記與 PEM 開頭。模型輸入及回應均不可含前文，layer1Hits 只算與請求相交的部分。raw 不呼叫模型，密碼期間仍拒絕。記錄此限制作用於取得文字後的快照，不宣稱限制底層全文分配。核對後提交。
+- [x] R 用完整緩衝區模擬 `SurfaceView.screenText(rows:)` 退回全文。測 9,999、10,000、10,001 短行，LF、CRLF、有無末尾換行、空白行及 1 MiB 邊界的多位元組字元。直接將 10,001 行餵入正式快照處理路徑，避免 PTY 提前裁切。另測 lines 較小的 fetchRows。先跑 B 確認超限首行仍在。
+- [x] 在 `prepareInspectorRead(_:)` 共用 `static func boundedInspectorSnapshot(_ text: String, maxLines: Int) -> String`。先沿用 tailUTF8 限 1 MiB，再向前取最後 maxLines 行。末尾換行屬於前一行，保留原換行與空白。all、viewport 上限 10,000，lines 使用 fetchRows，再取原 requestedRange。不得改共用 SurfaceView 的其他使用者。
+- [x] 跑 B、E。對 raw 與預設確認超限首行不在回應，模型也看不到。保留界內標記。在請求範圍前放獨立憑證、一般標記與 PEM 開頭。模型輸入及回應均不可含前文，layer1Hits 只算與請求相交的部分。raw 不呼叫模型，密碼期間仍拒絕。記錄此限制作用於取得文字後的快照，不宣稱限制底層全文分配。核對後提交。
 
 ### Task 31: 避免同一行標頭重複掃描
 
