@@ -1,10 +1,10 @@
 name: inspector-read-redaction
 created: 2026-12-19
-phase: implement
+phase: design
 preset: full
 pipeline:
   proposal: { status: done }
   gherkin: { status: done }
   design: { status: done }
-  tasks: { status: done }
+  tasks: { status: pending }
 verification: { status: issues-found, critical: 18, date: 2026-12-20 }
