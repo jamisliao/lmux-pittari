@@ -307,15 +307,37 @@ private func runTask2Layer1Checks(_ report: Report) {
 
     // Adversarial ReDoS performance guard on 1 MiB pathological inputs (< 100 ms each).
     let unclosedPem = "-----BEGIN PRIVATE KEY-----\n" + String(repeating: "!not-base64!", count: 80_000)
-    let repetitivePunct = String(repeating: "a@b.c:d:e:", count: 100_000)
+    let repetitivePunct = String(repeating: "@.:!@.:!@:", count: 100_000)
+    let denseEmails = String(repeating: "a@b.c:d:e:", count: 100_000)
     let t0 = ContinuousClock.now
     let redos1 = Layer1RegexRedactor.redact(unclosedPem, env: env)
+    let t1 = ContinuousClock.now
     let redos2 = Layer1RegexRedactor.redact(repetitivePunct, env: env)
-    let elapsedMs = (ContinuousClock.now - t0).components
-    let totalMs = Double(elapsedMs.seconds) * 1000.0 + Double(elapsedMs.attoseconds) / 1e15
-    report.check("Layer 1 completes 1 MiB pathological inputs without ReDoS (< 250ms total)",
-                 totalMs < 250.0 && redos1.finalText.contains("[REDACTED_PRIVATE_KEY]") && !redos2.finalText.isEmpty,
-                 "elapsedMs=\(String(format: "%.2f", totalMs))")
+    let t2 = ContinuousClock.now
+    let denseBounded = Layer1RegexRedactor.redactBounded(denseEmails, env: env, maxIntervals: 20_000, maxOutputBytes: 4 * 1024 * 1024)
+    let t3 = ContinuousClock.now
+    let c1 = (t1 - t0).components
+    let c2 = (t2 - t1).components
+    let c3 = (t3 - t2).components
+    let pemMs = Double(c1.seconds) * 1000.0 + Double(c1.attoseconds) / 1e15
+    let punctMs = Double(c2.seconds) * 1000.0 + Double(c2.attoseconds) / 1e15
+    let denseMs = Double(c3.seconds) * 1000.0 + Double(c3.attoseconds) / 1e15
+    let denseFailedClosed: Bool = {
+        if case .failure(.budgetExceeded) = denseBounded { return true }
+        return false
+    }()
+    var usage = rusage()
+    getrusage(RUSAGE_SELF, &usage)
+    let maxRSSMB = Double(usage.ru_maxrss) / (1024.0 * 1024.0)
+    report.check("Layer 1 completes 1 MiB unclosed PEM without ReDoS (< 100ms)",
+                 pemMs < 100.0 && redos1.finalText.contains("[REDACTED_PRIVATE_KEY]"),
+                 String(format: "pemMs=%.2f rssMB=%.1f", pemMs, maxRSSMB))
+    report.check("Layer 1 completes 1 MiB repetitive punctuation without ReDoS (< 100ms)",
+                 punctMs < 100.0 && redos2.hitCount == 0 && !redos2.finalText.isEmpty,
+                 String(format: "punctMs=%.2f rssMB=%.1f", punctMs, maxRSSMB))
+    report.check("Layer 1 bounded mode rejects 100k-hit 1 MiB dense input promptly (< 100ms)",
+                 denseFailedClosed && denseMs < 100.0,
+                 String(format: "denseMs=%.2f failedClosed=%@ rssMB=%.1f", denseMs, String(denseFailedClosed), maxRSSMB))
 }
 
 @MainActor
