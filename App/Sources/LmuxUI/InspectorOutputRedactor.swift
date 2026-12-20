@@ -234,6 +234,7 @@ public struct InspectorOutputRedactor: Sendable {
             rawSpans,
             to: layer1.finalText,
             initialProtectedRanges: layer1.protectedRanges,
+            preservedUTF16: layer1.preservedUTF16,
             budgets: budgets,
             deadline: effectiveDeadline,
             clock: clock

@@ -168,6 +168,7 @@
 
   # 欄位用途與模型誤判
   @behavior @edge-case
+  # @covered-by: App/Sources/lmux-apptest/InspectorRedactionTests.swift
   場景: 模型誤報整個請求識別碼或部分提交雜湊時仍保留開發資訊
     假設 輸出包含只用於除錯的 **開發識別碼** 和相鄰的人名
     當 模型把完整請求 UUID、Git 提交雜湊的一部分與人名都判為個資
@@ -199,6 +200,7 @@
     而且 兩處都應計入第一層命中
 
   @behavior @edge-case
+  # @covered-by: App/Sources/lmux-apptest/InspectorRedactionTests.swift
   場景: 缺乏開發用途的候選不能只因形似識別碼而放行
     假設 輸出中有一個未標示用途的 UUID
     當 模型逐字指出該值是機敏資料

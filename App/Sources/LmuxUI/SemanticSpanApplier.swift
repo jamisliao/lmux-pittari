@@ -17,6 +17,7 @@ enum SemanticSpanApplier {
         _ spans: [SemanticRedactionSpan],
         to source: String,
         initialProtectedRanges: [Range<String.Index>],
+        preservedUTF16: [NSRange] = [],
         budgets: InspectorRedactionBudgets,
         deadline: ContinuousClock.Instant,
         clock: @Sendable () -> ContinuousClock.Instant
@@ -58,6 +59,7 @@ enum SemanticSpanApplier {
         let protected: [NSRange] = initialProtectedRanges
             .map { NSRange($0, in: source) }
             .sorted { $0.location < $1.location }
+        let sortedPreserved = mergePreservedRanges(preservedUTF16, maxLength: totalLen)
         var collected: [SemanticInterval] = []
         var iterations = 0
 
@@ -91,10 +93,43 @@ enum SemanticSpanApplier {
                     searchStart = nextStart
                     continue
                 }
-                guard collected.count < budgets.maxSemanticIntervals else {
-                    return .failure(.budget("interval-budget"))
+                if sortedPreserved.isEmpty {
+                    guard collected.count < budgets.maxSemanticIntervals else {
+                        return .failure(.budget("interval-budget"))
+                    }
+                    collected.append(SemanticInterval(start: found.location, end: foundEnd, placeholder: span.placeholder))
+                } else {
+                    var pIdx = firstIntersectingPreservedIndex(start: found.location, in: sortedPreserved)
+                    var fragStart = found.location
+                    while pIdx < sortedPreserved.count {
+                        iterations &+= 1
+                        if (iterations & 0xFF) == 0 {
+                            if Task.isCancelled { return .failure(.cancelled) }
+                            if clock() >= deadline { return .failure(.timeout) }
+                        }
+                        let pRange = sortedPreserved[pIdx]
+                        if pRange.location >= foundEnd { break }
+                        let pEnd = pRange.location + pRange.length
+                        if fragStart < pRange.location {
+                            if Task.isCancelled { return .failure(.cancelled) }
+                            if clock() >= deadline { return .failure(.timeout) }
+                            guard collected.count < budgets.maxSemanticIntervals else {
+                                return .failure(.budget("interval-budget"))
+                            }
+                            collected.append(SemanticInterval(start: fragStart, end: pRange.location, placeholder: span.placeholder))
+                        }
+                        if pEnd > fragStart { fragStart = pEnd }
+                        pIdx &+= 1
+                    }
+                    if fragStart < foundEnd {
+                        if Task.isCancelled { return .failure(.cancelled) }
+                        if clock() >= deadline { return .failure(.timeout) }
+                        guard collected.count < budgets.maxSemanticIntervals else {
+                            return .failure(.budget("interval-budget"))
+                        }
+                        collected.append(SemanticInterval(start: fragStart, end: foundEnd, placeholder: span.placeholder))
+                    }
                 }
-                collected.append(SemanticInterval(start: found.location, end: foundEnd, placeholder: span.placeholder))
                 searchStart = nextStart
             }
         }
@@ -166,6 +201,51 @@ enum SemanticSpanApplier {
             }
         }
         return result
+    }
+
+    private static func mergePreservedRanges(_ ranges: [NSRange], maxLength: Int) -> [NSRange] {
+        guard !ranges.isEmpty else { return [] }
+        let clamped: [NSRange] = ranges.compactMap { r in
+            guard r.length > 0, r.location >= 0, r.location < maxLength else { return nil }
+            let end = min(maxLength, r.location + r.length)
+            guard end > r.location else { return nil }
+            return NSRange(location: r.location, length: end - r.location)
+        }.sorted {
+            if $0.location != $1.location { return $0.location < $1.location }
+            return $0.length > $1.length
+        }
+        var merged: [NSRange] = []
+        merged.reserveCapacity(clamped.count)
+        for r in clamped {
+            let rEnd = r.location + r.length
+            if let last = merged.last {
+                let lastEnd = last.location + last.length
+                if r.location <= lastEnd {
+                    if rEnd > lastEnd {
+                        merged[merged.count - 1] = NSRange(location: last.location, length: rEnd - last.location)
+                    }
+                    continue
+                }
+            }
+            merged.append(r)
+        }
+        return merged
+    }
+
+    /// Binary search for the first range whose end is strictly greater than `start`.
+    private static func firstIntersectingPreservedIndex(start: Int, in sorted: [NSRange]) -> Int {
+        var lo = 0
+        var hi = sorted.count
+        while lo < hi {
+            let mid = lo + (hi - lo) / 2
+            let rEnd = sorted[mid].location + sorted[mid].length
+            if rEnd <= start {
+                lo = mid + 1
+            } else {
+                hi = mid
+            }
+        }
+        return lo
     }
 
     /// O(log n) overlap test against sorted non-overlapping protected ranges.

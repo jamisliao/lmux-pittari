@@ -33,6 +33,7 @@ func runInspectorRedaction() async -> Int32 {
     runFieldBoundariesChecks(report)
     await runCredentialCopiesChecks(report)
     runMappedIdentifiersChecks(report)
+    await runIdentifierReplayChecks(report)
 
     print("\nRESULT: \(report.failed == 0 ? "PASS" : "FAIL") (\(report.passed)/\(report.passed + report.failed) checks passed)")
     return report.failed == 0 ? 0 : 1
@@ -2717,4 +2718,132 @@ private func runMappedIdentifiersChecks(_ report: Report) {
                  && partialOut.hitCount == 1
                  && !partialOut.finalText.contains("550e8400-e29b"),
                  "shared=\(slices(sharedOut.finalText, sharedOut.preservedUTF16)) partial=\(slices(partialOut.finalText, partialOut.preservedUTF16))")
+}
+
+// @feature: inspector-read-redaction.feature
+// @scenario: 模型誤報整個請求識別碼或部分提交雜湊時仍保留開發資訊
+// @scenario: 缺乏開發用途的候選不能只因形似識別碼而放行
+@MainActor
+private func runIdentifierReplayChecks(_ report: Report) async {
+    let emptyEnv = LocalEnvironmentSnapshot(homePath: nil, username: nil, kubeContext: nil)
+    let sha = "0123456789abcdef0123456789abcdef01234567"
+    let shaPrefix16 = String(sha.prefix(16))
+    let uuid = "550e8400-e29b-41d4-a716-446655440000"
+
+    // 1. S19: Model flags full request_id UUID, partial commit SHA, and name.
+    let s19Input = "request_id=\(uuid) commit=\(sha) user=王大明"
+    let s19Redactor = InspectorOutputRedactor(
+        semanticRedactor: MockSemanticRedactor { _ in
+            [
+                SemanticRedactionSpan(exactText: uuid, placeholder: "PII"),
+                SemanticRedactionSpan(exactText: shaPrefix16, placeholder: "CREDENTIAL"),
+                SemanticRedactionSpan(exactText: "王大明", placeholder: "NAME"),
+            ]
+        },
+        envProvider: { emptyEnv },
+        logSink: { _ in }
+    )
+    let s19Out = await s19Redactor.redact(s19Input)
+    report.check("identifierReplay preserves full UUID and partial SHA while masking name with layer2Hits==1 (S19)",
+                 s19Out.text == "request_id=\(uuid) commit=\(sha) user=[REDACTED_NAME]"
+                 && s19Out.metadata.mode == .hybrid
+                 && s19Out.metadata.layer1Hits == 0
+                 && s19Out.metadata.layer2Hits == 1,
+                 "out=\(s19Out.text.debugDescription) meta=\(s19Out.metadata)")
+
+    // 2. S23: Unlabeled UUID flagged by model MUST still be redacted.
+    let s23Input = "value=\(uuid)"
+    let s23Redactor = InspectorOutputRedactor(
+        semanticRedactor: MockSemanticRedactor { _ in
+            [SemanticRedactionSpan(exactText: uuid, placeholder: "CREDENTIAL")]
+        },
+        envProvider: { emptyEnv },
+        logSink: { _ in }
+    )
+    let s23Out = await s23Redactor.redact(s23Input)
+    report.check("identifierReplay redacts unlabeled UUID when model flags it (S23)",
+                 s23Out.text == "value=[REDACTED_CREDENTIAL]"
+                 && s23Out.metadata.layer2Hits == 1,
+                 "out=\(s23Out.text.debugDescription) meta=\(s23Out.metadata)")
+
+    // 3. Candidate spanning identifier leaving 1 char on each side masks both sides and preserves identifier.
+    let waitBadInput = "request_id=\(uuid),B"
+    let spans = [
+        SemanticRedactionSpan(exactText: "=\(uuid),", placeholder: "NAME"),
+    ]
+    let spanRedactor = InspectorOutputRedactor(
+        semanticRedactor: MockSemanticRedactor { _ in spans },
+        envProvider: { emptyEnv },
+        logSink: { _ in }
+    )
+    let spanOut = await spanRedactor.redact(waitBadInput)
+    let oneCharSide = "X request_id=\(uuid),Y"
+    let sideOut = await InspectorOutputRedactor(
+        semanticRedactor: MockSemanticRedactor { _ in
+            [
+                SemanticRedactionSpan(exactText: "X request_id=\(uuid),Y", placeholder: "CREDENTIAL"),
+            ]
+        },
+        envProvider: { emptyEnv },
+        logSink: { _ in }
+    ).redact(oneCharSide)
+    report.check("identifierReplay masks single-character fragments on both sides of a preserved identifier",
+                 spanOut.text == "request_id[REDACTED_NAME]\(uuid)[REDACTED_NAME]B"
+                 && spanOut.metadata.layer2Hits == 2
+                 && sideOut.text == "[REDACTED_CREDENTIAL]\(uuid)[REDACTED_CREDENTIAL]"
+                 && sideOut.metadata.layer2Hits == 2,
+                 "spanOut=\(spanOut.text.debugDescription) l2=\(spanOut.metadata.layer2Hits) sideOut=\(sideOut.text.debugDescription) sideL2=\(sideOut.metadata.layer2Hits)")
+
+    // 4. Full SHA + partial SHA + UUID completely subtracted yield zero semantic hits, order/duplicate invariant.
+    let allPreserved = "commit=\(sha) request_id=\(uuid)"
+    let baseSpans = [
+        SemanticRedactionSpan(exactText: sha, placeholder: "CREDENTIAL"),
+        SemanticRedactionSpan(exactText: shaPrefix16, placeholder: "PII"),
+        SemanticRedactionSpan(exactText: uuid, placeholder: "NAME"),
+    ]
+    let dupShuffled = [baseSpans[2], baseSpans[0], baseSpans[1], baseSpans[0], baseSpans[2]]
+    let resBase = await InspectorOutputRedactor(
+        semanticRedactor: MockSemanticRedactor { _ in baseSpans },
+        envProvider: { emptyEnv },
+        logSink: { _ in }
+    ).redact(allPreserved)
+    let resDup = await InspectorOutputRedactor(
+        semanticRedactor: MockSemanticRedactor { _ in dupShuffled },
+        envProvider: { emptyEnv },
+        logSink: { _ in }
+    ).redact(allPreserved)
+    report.check("identifierReplay yields zero hits when fully subtracted and is order/duplicate invariant",
+                 resBase.text == allPreserved
+                 && resBase.metadata.layer2Hits == 0
+                 && resDup == resBase,
+                 "base=\(resBase) dup=\(resDup)")
+
+    // 5. Interval budget overflow and timeout return full Layer 1 with zero semantic hits (including fully subtracted abort).
+    let l1Text = Layer1RegexRedactor.redact(waitBadInput, env: emptyEnv).finalText
+    let tightBudget = InspectorRedactionBudgets(maxSemanticIntervals: 1)
+    let overflowOut = await InspectorOutputRedactor(
+        semanticRedactor: MockSemanticRedactor { _ in spans },
+        envProvider: { emptyEnv },
+        logSink: { _ in },
+        budgets: tightBudget
+    ).redact(waitBadInput)
+    let now = ContinuousClock.now
+    let expiredApply = SemanticSpanApplier.apply(
+        [SemanticRedactionSpan(exactText: uuid, placeholder: "PII")],
+        to: "request_id=\(uuid)",
+        initialProtectedRanges: [],
+        preservedUTF16: [NSRange(location: 11, length: uuid.utf16.count)],
+        budgets: .default,
+        deadline: now,
+        clock: { now }
+    )
+    var gotTimeout = false
+    if case .failure(.timeout) = expiredApply { gotTimeout = true }
+    report.check("identifierReplay degrades cleanly on fragment interval overflow and aborts on timeout even when fully subtracted",
+                 overflowOut.text == l1Text
+                 && overflowOut.metadata.mode == .regexOnly
+                 && overflowOut.metadata.fallbackReason == .error
+                 && overflowOut.metadata.layer2Hits == 0
+                 && gotTimeout,
+                 "overflowMeta=\(overflowOut.metadata) gotTimeout=\(gotTimeout)")
 }
