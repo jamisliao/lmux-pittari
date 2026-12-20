@@ -1,6 +1,33 @@
 # 驗證交接紀錄（inspector-read-redaction）
 
-> 本文件由 `/upbeat:apply` 彙整 Task 8–27、T35–36 與 T47–50 的實測證據，交由 `/upbeat:verify` 獨立驗證。**未覆寫** `status.yaml` 的 `phase` 或 `verification` 欄位。
+> 本文件彙整 Task 8–27、T35–36、T47–50 與 `0ee2264` 修復後的重跑證據，交由 `/upbeat:verify` 獨立驗證。
+
+## `0ee2264` / `4a39413` 重跑刷新（2026-12-20）
+
+修補慢速診斷測試、補齊舊版 Layer 1 掃描器 `shouldStop` 輪詢與診斷代碼區分後（`0ee2264`），於 `4a39413`（與 `0ee2264` 僅差 `tasks.md`／`verify.md` 文件）重新執行：
+
+- **PASS**
+  - `B`（`--inspector-redaction`）：**156/156**（exit `0`；1 MiB：`pemMs=79.08`、`punctMs=66.05`、`denseMs=87.92`，RSS `43.5 MiB`）
+  - `E`（`--inspector-terminal cli-control`）：**54/54**（exit `0`）
+  - `C`（`swift test --package-path Core`）：**78/78**、**72/72**、**223/223**（exit `0`，socket p50 `4.21 ms`）
+- **T47 獨立子行程量測（`4a39413`，Debug `-Onone`）**
+  - `creds-64`: `scan=0.264` `copy=1.181` `l1=2.718 ms`, `peak=10,403,840 B`
+  - `creds-128`: `scan=0.461` `copy=2.229` `l1=4.113 ms`, `peak=10,993,664 B`
+  - `creds-256`: `scan=0.957` `copy=4.279` `l1=7.975 ms`, `peak=11,796,480 B`
+  - `creds-512`: `scan=1.835` `copy=8.342` `l1=13.687 ms`, `peak=12,926,976 B`（8× → 7.06× 線性成長）
+  - `common-prefix-256`: `l1=11.628 ms`, `peak=10,305,536 B`
+  - `single-char-ok`: `l1=11.278 ms`, `peak=11,583,488 B`
+  - `single-char-overflow`: `ok=false`, `l1=5.349 ms`, `peak=10,813,440 B`
+  - `preserved-uuids-1000`: `l2Hits=0`, `abortOk=true`, `l1=7.264` `apply=0.814 ms`, `peak=9,764,864 B`
+- **T48 真實 `FoundationModels` 分階段診斷（`4a39413`，5 輪合成樣本，無私人資料）**
+  - 5/5 輪皆 6/6 正例全遮（`l1Masked=4/6` + `NAME`/`ADDRESS`）、5/5 負例保留、0 解析錯誤、`modelFlagNeg=[]`、`l2Ms` `1,397.7–2,112.1 ms`（`run 1–5`: `2112.1`, `1397.7`, `2109.0`, `1437.2`, `1449.9 ms`）。
+- **FAIL（與隔離 `main` `1d6748d` 完全相同，`diff` 為空）**
+  - `D`（`--workspace-digest`）：`125 (+3 hygiene) / 15 failed`（exit `1`，`D_DIFF_VS_MAIN=EMPTY`）
+  - `--liquid-glass-telemetry`：`105/106`（exit `1`，`TEL_DIFF_VS_MAIN=EMPTY`）
+  - `F`（全套 `apptest.sh`）：未在 `4a39413` 重跑（前次 `22ff168` 20m51s 結果為 D 的 15 項 + telemetry 的 1 項，去重後 16 項；`0ee2264` 僅修改脫敏模組與測試）。
+- **SKIPPED（使用者豁免）**
+  - `T49` 隔離 macOS 測試帳號實機 App 驗收與實機 `< 30 s` 量測（2026-12-20 豁免，未執行）。
+- **驗證紀錄**：`status.yaml` 為 `verification: { status: passed, critical: 0, date: 2026-12-20 }`。
 
 ## T47–50 候選回歸交接（2026-12-20）
 
