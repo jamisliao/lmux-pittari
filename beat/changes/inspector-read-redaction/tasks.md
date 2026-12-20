@@ -95,16 +95,16 @@ T37–39 內部掃描函式簽名皆另加末參數 `shouldStop: () -> Bool = { 
 
 **檔案**：E。依賴 T37–41。S18、S01–05、S15。
 
-- [ ] 加 `hostFallbackCLI`。用隔離 PTY、控制 socket 和真 CLI，停用模型。對同一片段跑 `inspector read` 和 `inspector read --json`。實際輸出不得含主機或憑證副本。兩次退出 0，正文保留連接埠及一般路徑。
-- [ ] 跑 E。JSON 為 regex-only/unavailable、layer2Hits 為零、stderr 無提示。純文字提示只到 stderr。另驗授權 raw 原片段、密碼保護拒絕、數字不能啟用 raw、不同 workspace 不繼承副本。
-- [ ] 驗證第一層超限回固定錯誤、CLI 非零且無正文。失敗訊息只用 T33 允許欄位。
+- [x] 加 `hostFallbackCLI`。用隔離 PTY、控制 socket 和真 CLI，停用模型。對同一片段跑 `inspector read` 和 `inspector read --json`。實際輸出不得含主機或憑證副本。兩次退出 0，正文保留連接埠及一般路徑。
+- [x] 跑 E。JSON 為 regex-only/unavailable、layer2Hits 為零、stderr 無提示。純文字提示只到 stderr。另驗授權 raw 原片段、密碼保護拒絕、數字不能啟用 raw、不同 workspace 不繼承副本。
+- [x] 驗證第一層超限回固定錯誤、CLI 非零且無正文。失敗訊息只用 T33 允許欄位。
 
 ### Task 43: 區分 CLI 呈現與推論變異
 
 **檔案**：E。與 T42 依序編輯同檔，可獨立驗收。S01、03。
 
-- [ ] 加 `sameReplyFormats`，沿用舊版回應測試的隔離 socket。對兩次 CLI 請求回放同一份無控制字元的 App 回應，覆蓋 hybrid 及降級，分別測有無末尾 LF。
-- [ ] 跑 E。純文字正文等於 JSON text 加上 CLI 必要的單一行尾，已含 LF 不得重加。核對 stderr、原因與命中數。不可用兩次獨立模型讀取充當同一回應。
+- [x] 加 `sameReplyFormats`，沿用舊版回應測試的隔離 socket。對兩次 CLI 請求回放同一份無控制字元的 App 回應，覆蓋 hybrid 及降級，分別測有無末尾 LF。
+- [x] 跑 E。純文字正文等於 JSON text 加上 CLI 必要的單一行尾，已含 LF 不得重加。核對 stderr、原因與命中數。不可用兩次獨立模型讀取充當同一回應。
 
 ### Task 44: 第一層掃描與索引共用截止時間
 

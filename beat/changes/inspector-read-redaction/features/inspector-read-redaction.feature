@@ -159,6 +159,7 @@
     而且 公開網址、協定、連接埠及一般路徑應保持原樣
 
   @e2e @error-handling
+  # @covered-by: App/Sources/lmux-apptest/InspectorTerminalControlTests.swift
   場景: 模型不可用時兩種讀取格式仍遮蔽內部主機
     假設 **Inspector 終端機** 的輸出含有 **可辨識的內部主機** 且本機語意模型不可用
     當 呼叫端分別用純文字及 JSON 預設讀取同一段輸出

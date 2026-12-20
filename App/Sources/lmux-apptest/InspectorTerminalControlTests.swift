@@ -1103,6 +1103,177 @@ func runInspectorTerminalCLIControl() async -> Int32 {
                      task23Ok,
                      task23Ok ? "" : "gone=\(goneCli.status) terminated=\(goneCli.err.contains("terminated")) legacy=\(legacyCli.status) warned=\(legacyCli.err.contains("redaction metadata missing"))")
 
+        // Task 42: hostFallbackCLI (S18, S01-05, S15)
+        // @feature: inspector-read-redaction.feature
+        // @scenario: 模型不可用時兩種讀取格式仍遮蔽內部主機
+        let hostToken = "Dev-DB.corp.INTERNAL"
+        let sharedUUID = "a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d"
+        let distinctUUID = "f0e1d2c3-b4a5-4678-9abc-def012345678"
+        let sharedCopy = "ISO_COPY_42X"
+        let hostMarker = "HOST_FALLBACK_DONE_42"
+        controller.inspectorRedactor = InspectorOutputRedactor(
+            semanticRedactor: UnavailableSemanticRedactor(),
+            envProvider: { fakeEnv }
+        )
+        _ = controller.handleControl([
+            "cmd": "inspector-send",
+            "token": token1,
+            "background": true,
+            "text": "printf 'url=https://\(hostToken):8443/health\\nrequest_id=\(sharedUUID) api_token=\(sharedUUID)\\nmsg \(sharedUUID) request_id=\(distinctUUID)\\napi_token=\(sharedCopy)\\n\(hostMarker)\\n'\n"
+        ])
+        let hostReady = await waitFor(5) {
+            let r = controller.handleControl(["cmd": "inspector-read", "token": token1, "raw": true, "mode": "lines", "lines": 20])
+            return r["ok"] as? Bool == true && (r["text"] as? String ?? "").contains(hostMarker)
+        }
+        let hostPlain = await runProcess(cli, ["inspector", "read", "--lines", "12"], env: cliEnv)
+        let hostJson = await runProcess(cli, ["inspector", "read", "--lines", "12", "--json"], env: cliEnv)
+        let hostJsonObj = (try? JSONSerialization.jsonObject(with: Data(hostJson.out.utf8))) as? [String: Any]
+        let hostJsonText = hostJsonObj?["text"] as? String ?? ""
+        let hostJsonMeta = hostJsonObj?["redaction"] as? [String: Any]
+        let hostRawCli = await runProcess(cli, ["inspector", "read", "--raw", "--lines", "12", "--json"], env: cliEnv)
+        let hostRawObj = (try? JSONSerialization.jsonObject(with: Data(hostRawCli.out.utf8))) as? [String: Any]
+        let hostRawText = hostRawObj?["text"] as? String ?? ""
+        let hostNumRaw = await sendControlSocketRawJSON(
+            path: paths.controlSocket,
+            line: "{\"cmd\":\"inspector-read\",\"token\":\"\(token1)\",\"mode\":\"lines\",\"lines\":12,\"raw\":1}\n"
+        )
+        let hostNumText = hostNumRaw["text"] as? String ?? ""
+        let hostNumMeta = hostNumRaw["redaction"] as? [String: Any]
+
+        // Secure password protection rejects both default and --raw.
+        controller.setAutomaticSecureInput(true, for: right1)
+        let hostSecDef = await runProcess(cli, ["inspector", "read", "--lines", "12"], env: cliEnv)
+        let hostSecRaw = await runProcess(cli, ["inspector", "read", "--raw", "--lines", "12"], env: cliEnv)
+        controller.setAutomaticSecureInput(false, for: right1)
+
+        // Different workspace must NOT inherit ws1's credential copy.
+        let wsIso = controller.newWorkspace(select: false)
+        let wsIsoPane = wsIso.focusedPane ?? pane2
+        let wsIsoToken = controller.token(for: wsIsoPane) ?? token2
+        let cliEnvWsIso = [
+            "LMUX_CONTROL_SOCKET": paths.controlSocket,
+            "LMUX_PANE_ID": wsIsoPane.id,
+            "LMUX_PANE_NONCE": wsIsoToken,
+            "LMUX_PANE_TOKEN": ""
+        ]
+        _ = controller.handleControl(["cmd": "inspector-open", "token": wsIsoToken, "background": true])
+        let ws2Marker = "WS2_ISO_DONE_42"
+        _ = controller.handleControl([
+            "cmd": "inspector-send",
+            "token": wsIsoToken,
+            "background": true,
+            "text": "printf 'plain=\(sharedCopy) \(ws2Marker)\\n'\n"
+        ])
+        let ws2Ready = await waitFor(5) {
+            let r = controller.handleControl(["cmd": "inspector-read", "token": wsIsoToken, "raw": true, "mode": "lines", "lines": 10])
+            let t = r["text"] as? String ?? ""
+            return r["ok"] as? Bool == true && t.contains(ws2Marker) && t.contains(sharedCopy)
+        }
+        let ws2ReadJson = await runProcess(cli, ["inspector", "read", "--lines", "10", "--json"], env: cliEnvWsIso)
+        let ws2ReadObj = (try? JSONSerialization.jsonObject(with: Data(ws2ReadJson.out.utf8))) as? [String: Any]
+        let ws2ReadText = ws2ReadObj?["text"] as? String ?? ""
+
+        // Layer 1 budget overflow returns fixed error without leaking text.
+        controller.inspectorRedactor = InspectorOutputRedactor(
+            semanticRedactor: UnavailableSemanticRedactor(),
+            envProvider: { fakeEnv },
+            budgets: InspectorRedactionBudgets(maxLayer1Intervals: 0, maxLayer1OutputBytes: 4096)
+        )
+        let hostL1Overflow = await runProcess(cli, ["inspector", "read", "--lines", "12"], env: cliEnv)
+
+        let hostPlainNoHost = !hostPlain.out.lowercased().contains(hostToken.lowercased())
+        let hostPlainNoShared = !hostPlain.out.contains(sharedUUID) && !hostPlain.out.contains(sharedCopy)
+        let hostPlainHasPort = hostPlain.out.contains(":8443/health")
+        let hostPlainHasDistinct = hostPlain.out.contains(distinctUUID)
+        let hostPlainHasMask = hostPlain.out.contains("[REDACTED_INTERNAL_HOST]")
+        let hostPlainErrOk = !hostPlain.out.contains("semantic redaction degraded") && hostPlain.err.contains("semantic redaction degraded (regex-only: unavailable)")
+        let hostJsonNoHost = !hostJsonText.lowercased().contains(hostToken.lowercased())
+        let hostJsonNoShared = !hostJsonText.contains(sharedUUID) && !hostJsonText.contains(sharedCopy)
+        let hostJsonMetaOk = hostJsonMeta?["mode"] as? String == "regex-only"
+            && hostJsonMeta?["fallbackReason"] as? String == "unavailable"
+            && hostJsonMeta?["layer2Hits"] as? Int == 0
+        let hostRawOk = hostRawCli.status == 0 && hostRawText.contains(hostToken) && hostRawText.contains(sharedUUID)
+        let hostNumOk = hostNumRaw["ok"] as? Bool == true
+            && !hostNumText.lowercased().contains(hostToken.lowercased())
+            && !hostNumText.contains(sharedUUID)
+            && hostNumMeta?["mode"] as? String != "raw"
+        let ws2HasShared = ws2ReadText.contains(sharedCopy)
+        let overflowOk = hostL1Overflow.status != 0
+            && hostL1Overflow.out.isEmpty
+            && hostL1Overflow.err.contains("Layer 1 budget exceeded")
+            && !hostL1Overflow.err.contains(hostToken)
+            && !hostL1Overflow.err.contains(sharedUUID)
+
+        let hostFallbackOk = hostReady
+            && hostPlain.status == 0
+            && hostPlainNoHost && hostPlainNoShared && hostPlainHasPort && hostPlainHasDistinct && hostPlainHasMask && hostPlainErrOk
+            && hostJson.status == 0 && hostJson.err.isEmpty
+            && hostJsonNoHost && hostJsonNoShared && hostJsonText.contains(":8443/health") && hostJsonText.contains(distinctUUID) && hostJsonMetaOk
+            && hostRawOk && hostNumOk
+            && hostSecDef.status != 0 && hostSecRaw.status != 0
+            && ws2Ready && ws2ReadJson.status == 0 && ws2HasShared
+            && overflowOk
+        report.check("hostFallbackCLI redacts internal hosts and credential copies in both formats when model unavailable (S18)",
+                     hostFallbackOk,
+                     hostFallbackOk ? "" : "ready=\(hostReady) pNoH=\(hostPlainNoHost) pNoS=\(hostPlainNoShared) pPort=\(hostPlainHasPort) pDist=\(hostPlainHasDistinct) pMask=\(hostPlainHasMask) pErr=\(hostPlainErrOk) jNoH=\(hostJsonNoHost) jNoS=\(hostJsonNoShared) jMeta=\(hostJsonMetaOk) rawOk=\(hostRawOk) numOk=\(hostNumOk) sec=\(hostSecDef.status)/\(hostSecRaw.status) ws2Ready=\(ws2Ready) ws2Status=\(ws2ReadJson.status) ws2Has=\(ws2HasShared) ovOk=\(overflowOk)")
+
+        // Task 43: sameReplyFormats — replay exact same App response dict for JSON vs plain text CLI requests.
+        let replayCases: [(label: String, response: [String: Any], expectedErrSubstr: String)] = [
+            ("hybrid-no-lf", [
+                "ok": true, "workspace": "w1", "text": "alpha\nbeta",
+                "redaction": ["mode": "hybrid", "layer1Hits": 2, "layer2Hits": 1]
+            ], ""),
+            ("hybrid-with-lf", [
+                "ok": true, "workspace": "w1", "text": "alpha\nbeta\n",
+                "redaction": ["mode": "hybrid", "layer1Hits": 2, "layer2Hits": 1]
+            ], ""),
+            ("regex-only-unavail-no-lf", [
+                "ok": true, "workspace": "w1", "text": "alpha [REDACTED_INTERNAL_HOST]",
+                "redaction": ["mode": "regex-only", "fallbackReason": "unavailable", "layer1Hits": 1, "layer2Hits": 0]
+            ], "semantic redaction degraded (regex-only: unavailable)"),
+            ("regex-only-timeout-with-lf", [
+                "ok": true, "workspace": "w1", "text": "alpha [REDACTED_INTERNAL_HOST]\n",
+                "redaction": ["mode": "regex-only", "fallbackReason": "timeout", "layer1Hits": 1, "layer2Hits": 0]
+            ], "semantic redaction degraded (regex-only: timeout)"),
+        ]
+        var sameReplyOk = true
+        var sameReplyDetail = ""
+        for item in replayCases {
+            let replaySock = "/tmp/lmux-e2e-replay-\(getpid())-\(UUID().uuidString.prefix(8)).sock"
+            let replayServer = ControlServer(path: replaySock) { _ in item.response }
+            try? replayServer.start()
+            var replayEnv = cliEnv
+            replayEnv["LMUX_CONTROL_SOCKET"] = replaySock
+            let jCli = await runProcess(cli, ["inspector", "read", "--lines", "5", "--json"], env: replayEnv)
+            let pCli = await runProcess(cli, ["inspector", "read", "--lines", "5"], env: replayEnv)
+            replayServer.stop()
+            unlink(replaySock)
+
+            let jObj = (try? JSONSerialization.jsonObject(with: Data(jCli.out.utf8))) as? [String: Any]
+            let jText = jObj?["text"] as? String ?? ""
+            let jMeta = jObj?["redaction"] as? [String: Any]
+            let expectedMeta = item.response["redaction"] as? [String: Any]
+            let expectedPlain = jText.hasSuffix("\n") ? jText : (jText + "\n")
+            let errOk = item.expectedErrSubstr.isEmpty
+                ? pCli.err.isEmpty
+                : pCli.err.contains(item.expectedErrSubstr)
+            let metaOk = jMeta?["mode"] as? String == expectedMeta?["mode"] as? String
+                && jMeta?["fallbackReason"] as? String == expectedMeta?["fallbackReason"] as? String
+                && jMeta?["layer1Hits"] as? Int == expectedMeta?["layer1Hits"] as? Int
+                && jMeta?["layer2Hits"] as? Int == expectedMeta?["layer2Hits"] as? Int
+            let caseOk = jCli.status == 0 && pCli.status == 0
+                && jCli.err.isEmpty
+                && pCli.out == expectedPlain
+                && errOk && metaOk
+            if !caseOk {
+                sameReplyOk = false
+                sameReplyDetail += "[\(item.label): jStatus=\(jCli.status) pStatus=\(pCli.status) match=\(pCli.out == expectedPlain) errOk=\(errOk) metaOk=\(metaOk)] "
+            }
+        }
+        report.check("sameReplyFormats matches plain text stdout and stderr to identical JSON App response across hybrid and fallback",
+                     sameReplyOk,
+                     sameReplyDetail)
+
         controller.inspectorRedactor = savedRedactor
     }
 
