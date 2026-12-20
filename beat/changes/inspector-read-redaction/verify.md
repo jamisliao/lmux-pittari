@@ -4,7 +4,11 @@
 
 ## T36 回歸交接（2026-12-20）
 
-T34 候選 `a3e263eaa1266e38c1b94940d10f673e6ea97eac`。執行前比對工作樹，後續 T35 只改 tasks.md 與 verify.md，App、Core 無差異。隔離主線 `1d6748d828e50a66132b8f47fb15c11d2de79400` 乾淨。同機循序執行，兩次 D 開始及結束時均未鎖屏。命令代號見 [tasks.md](tasks.md#global-constraints)。耗時含建置與測試，不能作為一次讀取的延遲。
+T34 候選 `a3e263eaa1266e38c1b94940d10f673e6ea97eac`。T36 未直接切回此 SHA 執行。候選 B、E、C、D、F 的實際 HEAD 為 `fba4f1d37919c3a509c1d502a0c786be57c8d1f8`，追加 telemetry 單跑時為 `6cfc7a5e8bef59073e20649b9f3c86ae014f4907`。
+
+`git diff --name-only a3e263e fba4f1d` 與 `git diff --name-only a3e263e 6cfc7a5` 均只列出 `beat/changes/inspector-read-redaction/` 下的 tasks.md 和 verify.md。兩次執行的 App、Core 均與候選相同。
+
+隔離主線 `1d6748d828e50a66132b8f47fb15c11d2de79400` 乾淨。同機循序執行，兩次 D 開始及結束時均未鎖屏。命令代號見 [tasks.md](tasks.md#global-constraints)。耗時含建置與測試，不能作為一次讀取的延遲。
 
 ### PASS
 
