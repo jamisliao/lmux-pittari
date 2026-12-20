@@ -946,6 +946,45 @@ func runInspectorTerminalCLIControl() async -> Int32 {
                      snapshotWindowOk,
                      snapshotWindowOk ? "" : "ready=\(midPemReady) def=\(midDefText.debugDescription) raw=\(midRawText.debugDescription) allTail=\(String((midAllRaw["text"] as? String ?? "").suffix(400)).debugDescription) mb=\(multiByteCut.debugDescription)")
 
+        // Task 21: Control socket rejects incomplete Layer 1 results (no text, non-zero CLI exit),
+        // while authorized --raw still returns the requested slice and secure password mode rejects both.
+        controller.inspectorRedactor = InspectorOutputRedactor(
+            semanticRedactor: E2EMockSemanticRedactor(isAvailable: true, spans: []),
+            envProvider: { fakeEnv },
+            budgets: InspectorRedactionBudgets(maxLayer1Intervals: 0, maxLayer1OutputBytes: 4096)
+        )
+        let l1FailPlain = await runProcess(cli, ["inspector", "read", "--lines", "12"], env: cliEnv)
+        let l1FailJson = await runProcess(cli, ["inspector", "read", "--lines", "12", "--json"], env: cliEnv)
+        let l1FailSync = controller.handleControl(["cmd": "inspector-read", "token": token1, "mode": "lines", "lines": 12])
+        let l1FailAsync = await controller.handleInspectorReadAsync(["token": token1, "mode": "lines", "lines": 12])
+        let l1FailRawCli = await runProcess(cli, ["inspector", "read", "--raw", "--lines", "12", "--json"], env: cliEnv)
+        let l1FailRawObj = (try? JSONSerialization.jsonObject(with: Data(l1FailRawCli.out.utf8))) as? [String: Any]
+        let l1FailRawMeta = l1FailRawObj?["redaction"] as? [String: Any]
+        controller.setAutomaticSecureInput(true, for: right1)
+        let l1FailSecRaw = await controller.handleInspectorReadAsync(["token": token1, "raw": true])
+        controller.setAutomaticSecureInput(false, for: right1)
+        let l1FailOk = l1FailPlain.status != 0
+            && l1FailPlain.out.isEmpty
+            && !l1FailPlain.err.contains("degraded")
+            && !l1FailPlain.err.contains("MidWindowKeyBodyDDD444")
+            && l1FailPlain.err.contains("Layer 1 budget exceeded")
+            && l1FailJson.status != 0
+            && !l1FailJson.out.contains("MidWindowKeyBodyDDD444")
+            && l1FailSync["ok"] as? Bool == false
+            && l1FailSync["text"] == nil
+            && l1FailAsync["ok"] as? Bool == false
+            && l1FailAsync["text"] == nil
+            && l1FailRawCli.status == 0
+            && (l1FailRawObj?["text"] as? String ?? "").contains("TAIL_MARKER_漢")
+            && l1FailRawMeta?["mode"] as? String == "raw"
+            && l1FailRawMeta?["layer1Hits"] as? Int == 0
+            && l1FailRawMeta?["layer2Hits"] as? Int == 0
+            && l1FailSecRaw["ok"] as? Bool == false
+            && l1FailSecRaw["text"] == nil
+        report.check("e2e Task 21 control endpoint fails closed on Layer 1 budget overflow while authorized raw and secure guards hold",
+                     l1FailOk,
+                     l1FailOk ? "" : "plain=\(l1FailPlain.status):\(l1FailPlain.out.debugDescription):\(l1FailPlain.err.debugDescription) json=\(l1FailJson.status) sync=\(l1FailSync) async=\(l1FailAsync) raw=\(l1FailRawCli.status):\(String(describing: l1FailRawMeta)) sec=\(l1FailSecRaw)")
+
         controller.inspectorRedactor = savedRedactor
     }
 

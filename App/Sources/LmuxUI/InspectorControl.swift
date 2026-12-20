@@ -227,12 +227,17 @@ extension LmuxController {
         case .error(let msg):
             return ["ok": false, "error": msg]
         case .ok(let prepared):
-            let result = prepared.raw
-                ? Self.rawResult(for: prepared)
-                : inspectorRedactor.redactLayer1Only(prepared.snapshot,
-                                                     requestedRange: prepared.requestedRange,
-                                                     fallbackReason: .unavailable)
-            return Self.inspectorReadResponse(prepared, result: result)
+            if prepared.raw {
+                return Self.inspectorReadResponse(prepared, result: Self.rawResult(for: prepared))
+            }
+            switch inspectorRedactor.redactLayer1OnlyBounded(prepared.snapshot,
+                                                             requestedRange: prepared.requestedRange,
+                                                             fallbackReason: .unavailable) {
+            case .success(let result):
+                return Self.inspectorReadResponse(prepared, result: result)
+            case .failure:
+                return ["ok": false, "error": InspectorOutputRedactor.layer1BudgetErrorMessage]
+            }
         }
     }
 
@@ -245,10 +250,14 @@ extension LmuxController {
                 return Self.inspectorReadResponse(prepared, result: Self.rawResult(for: prepared))
             }
             let redactor = inspectorRedactor
-            let result = await redactor.redact(prepared.snapshot,
-                                               requestedRange: prepared.requestedRange,
-                                               deadline: prepared.deadline)
-            return Self.inspectorReadResponse(prepared, result: result)
+            switch await redactor.redactBounded(prepared.snapshot,
+                                                requestedRange: prepared.requestedRange,
+                                                deadline: prepared.deadline) {
+            case .success(let result):
+                return Self.inspectorReadResponse(prepared, result: result)
+            case .failure:
+                return ["ok": false, "error": InspectorOutputRedactor.layer1BudgetErrorMessage]
+            }
         }
     }
 
@@ -264,12 +273,17 @@ extension LmuxController {
             }
             let redactor = inspectorRedactor
             let task = Task {
-                let result = await redactor.redact(prepared.snapshot,
-                                                   requestedRange: prepared.requestedRange,
-                                                   deadline: prepared.deadline)
+                let bounded = await redactor.redactBounded(prepared.snapshot,
+                                                           requestedRange: prepared.requestedRange,
+                                                           deadline: prepared.deadline)
                 await MainActor.run {
                     guard !Task.isCancelled else { return }
-                    reply(Self.inspectorReadResponse(prepared, result: result))
+                    switch bounded {
+                    case .success(let result):
+                        reply(Self.inspectorReadResponse(prepared, result: result))
+                    case .failure:
+                        reply(["ok": false, "error": InspectorOutputRedactor.layer1BudgetErrorMessage])
+                    }
                 }
             }
             return { task.cancel() }
