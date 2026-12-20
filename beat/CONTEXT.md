@@ -156,7 +156,7 @@ _Avoid_: worktree folder, git checkout dir
 _Avoid_: sidebar terminal, right terminal, helper pane
 
 **雙層脫敏**:
-`lmux` App 端在回傳 **Inspector 終端機** 輸出前於本機執行的兩階段機敏遮蔽流程：先以確定性規則與本機環境資訊遮蔽固定格式機敏值，再以本機 Apple Intelligence 語意掃描補抓非結構化個資與帳密；當本機模型不可用或逾時時，優雅降級回傳第一層結果並標示降級狀態。
+`lmux` App 在本機先以確定性規則與環境資訊遮蔽 **Inspector 終端機** 的固定格式機敏值，再由 Apple Intelligence 補抓非結構化個資與帳密。模型不可用、逾時或必要分塊解析失敗時，只回傳第一層結果並標示原因。完整掃描表示必要步驟完成，仍可能漏判。
 _Avoid_: AI redaction, PII filter, masking
 
 ## Relationships

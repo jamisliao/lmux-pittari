@@ -6,5 +6,6 @@ pipeline:
   proposal: { status: done }
   gherkin: { status: done }
   design: { status: done }
-  tasks: { status: done }
-verification: { status: passed, critical: 0, date: 2026-12-19 }
+  # 保留原 tasks.md，修訂後的任務待重新規劃。
+  tasks: { status: pending }
+verification: { status: issues-found, critical: 9, date: 2026-12-20 }
