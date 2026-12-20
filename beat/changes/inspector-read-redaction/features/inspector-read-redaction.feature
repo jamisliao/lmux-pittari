@@ -141,6 +141,7 @@
     而且 兩次回應的脫敏模式都不得為 raw
 
   @behavior @error-handling
+  # @covered-by: App/Sources/lmux-apptest/InspectorRedactionTests.swift
   場景: 語意掃描失敗時診斷紀錄不洩漏內容
     假設 終端機原文與無法解析的模型回應包含不同的機敏測試標記
     當 預設讀取輸出並記錄降級原因

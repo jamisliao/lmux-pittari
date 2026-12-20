@@ -22,6 +22,7 @@ func runInspectorRedaction() async -> Int32 {
     await runTask15FixedCategoryChecks(report)
     await runTask16ChunkedScanChecks(report)
     await runTask17IntervalUnionChecks(report)
+    await runTask18DiagnosticChecks(report)
 
     print("\nRESULT: \(report.failed == 0 ? "PASS" : "FAIL") (\(report.passed)/\(report.passed + report.failed) checks passed)")
     return report.failed == 0 ? 0 : 1
@@ -1523,4 +1524,74 @@ private func runTask17IntervalUnionChecks(_ report: Report) async {
                  && multiOut.metadata.layer1Hits == 1
                  && multiOut.metadata.layer2Hits == 6,
                  "got=\(multiOut.text.debugDescription) want=\(expectedMulti.debugDescription) meta=\(multiOut.metadata)")
+}
+
+@MainActor
+private func runTask18DiagnosticChecks(_ report: Report) async {
+    let envMarker = "ENV_CTX_MARKER_777"
+    let env = LocalEnvironmentSnapshot(homePath: "/Users/diaguser", username: "diaguser", kubeContext: envMarker)
+
+    // @scenario: 語意掃描失敗時診斷紀錄不洩漏內容
+    let srcMarker = "SRC_SECRET_MARKER_111"
+    let modelInputMarker = "MODEL_IN_MARKER_222"
+    let respSecretMarker = "AlphaNumRespSecret333"
+    let collector = LogCollector()
+    let input = "token=AKIAIOSFODNN7EXAMPLE \(srcMarker) \(modelInputMarker) \(envMarker)"
+
+    // 1. unavailable
+    _ = await InspectorOutputRedactor(
+        semanticRedactor: MockSemanticRedactor(isAvailable: false) { _ in [] },
+        envProvider: { env },
+        logSink: { collector.append($0) }
+    ).redact(input)
+
+    // 2. timeout
+    _ = await InspectorOutputRedactor(
+        semanticRedactor: MockSemanticRedactor { _ in throw InspectorSemanticRedactionError.timeout },
+        envProvider: { env },
+        logSink: { collector.append($0) }
+    ).redact(input)
+
+    // 3. busy
+    _ = await InspectorOutputRedactor(
+        semanticRedactor: MockSemanticRedactor { _ in throw InspectorSemanticRedactionError.failed("busy") },
+        envProvider: { env },
+        logSink: { collector.append($0) }
+    ).redact(input)
+
+    // 4. invalid-json
+    _ = await InspectorOutputRedactor(
+        semanticRedactor: MockSemanticRedactor { _ in
+            try SemanticRedactionParser.parseSpansStrict(from: "bad-response \(respSecretMarker)")
+        },
+        envProvider: { env },
+        logSink: { collector.append($0) }
+    ).redact(input)
+
+    // 5. arbitrary alphanumeric error detail must map to "unknown"
+    _ = await InspectorOutputRedactor(
+        semanticRedactor: MockSemanticRedactor { _ in
+            throw InspectorSemanticRedactionError.failed(respSecretMarker)
+        },
+        envProvider: { env },
+        logSink: { collector.append($0) }
+    ).redact(input)
+
+    let allLogs = collector.lines.joined(separator: "\n")
+    let lines = collector.lines
+    let codesOK = lines.count == 5
+        && lines[0].contains("detail=model-unavailable")
+        && lines[1].contains("detail=timeout")
+        && lines[2].contains("detail=busy")
+        && lines[3].contains("detail=invalid-json")
+        && lines[4].contains("detail=unknown")
+    let noLeaks = !allLogs.contains(srcMarker)
+        && !allLogs.contains(modelInputMarker)
+        && !allLogs.contains(respSecretMarker)
+        && !allLogs.contains(envMarker)
+        && !allLogs.contains("AKIAIOSFODNN7EXAMPLE")
+        && !allLogs.contains("diaguser")
+    report.check("Task 18 emitDiagnostic uses closed detail allowlist and leaks zero input/response/env markers",
+                 codesOK && noLeaks,
+                 "logs=\(allLogs.debugDescription)")
 }

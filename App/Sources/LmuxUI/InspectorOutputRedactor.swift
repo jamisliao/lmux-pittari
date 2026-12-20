@@ -2,6 +2,25 @@ import Foundation
 
 public struct InspectorOutputRedactor: Sendable {
     private static let slowHybridLogThresholdMs = 2000
+    private static let allowedDiagnosticDetails: Set<String> = [
+        "model-unavailable",
+        "assets-unavailable",
+        "timeout",
+        "busy",
+        "invalid-json",
+        "context-window",
+        "guardrail",
+        "generation-error",
+        "inference-error",
+        "cancelled",
+        "unexpected-error",
+        "candidate-budget",
+        "interval-budget",
+        "output-budget",
+        "layer1-budget",
+        "slow",
+        "unknown",
+    ]
 
     private let semanticRedactor: any InspectorSemanticRedactor
     private let envProvider: @Sendable () -> LocalEnvironmentSnapshot
@@ -137,8 +156,8 @@ public struct InspectorOutputRedactor: Sendable {
                                 l1Hits: Int,
                                 l2Hits: Int) {
         let reasonStr = reason?.rawValue ?? "none"
-        let safeDetail = detail.filter { $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "-" || $0 == "_") }
-        let line = "lmux: inspector-read redaction mode=\(mode.rawValue) reason=\(reasonStr) detail=\(safeDetail.isEmpty ? "unknown" : safeDetail) inBytes=\(inBytes) llmChars=\(llmChars) chunks=\(chunks) l1Ms=\(l1Ms) l2Ms=\(l2Ms) l1Hits=\(l1Hits) l2Hits=\(l2Hits)"
+        let safeDetail = Self.allowedDiagnosticDetails.contains(detail) ? detail : "unknown"
+        let line = "lmux: inspector-read redaction mode=\(mode.rawValue) reason=\(reasonStr) detail=\(safeDetail) inBytes=\(inBytes) llmChars=\(llmChars) chunks=\(chunks) l1Ms=\(l1Ms) l2Ms=\(l2Ms) l1Hits=\(l1Hits) l2Hits=\(l2Hits)"
         logSink(line)
     }
 
