@@ -78,7 +78,7 @@ func runInspectorTerminalCLIControl() async -> Int32 {
             && right.foregroundPID > 0
     }
     report.check("inspector-send auto-opens and reveals Inspector terminal", sentAndRevealed,
-                 sentAndRevealed ? "" : "sendResp=\(sendResp)")
+                 sentAndRevealed ? "" : "sendRespOk=\(sendResp["ok"] as? Bool == true)")
     report.check("inspector-send does not steal keyboard focus from central pane",
                  window.firstResponder === central1)
 
@@ -138,7 +138,7 @@ func runInspectorTerminalCLIControl() async -> Int32 {
         && tailMaxResp["ok"] as? Bool == true
         && (tailMaxResp["text"] as? String ?? "").contains("TAIL-120")
     report.check("inspector-read truncates tailLines, strips trailing blanks, and clamps lines 0 and Int.max",
-                 tailOk, tailOk ? "" : "tail3=\(tail3Lines) tail0=\(tail0Lines) tailMaxOk=\(tailMaxResp["ok"] ?? "nil")")
+                 tailOk, tailOk ? "" : "tail3=\(tail3Lines.count) tail0=\(tail0Lines.count) tailMaxOk=\(tailMaxResp["ok"] as? Bool == true)")
 
     // 3c. Unit checks for tailUTF8 byte cap, newline alignment, trailing-newline fallback, and UTF-8 boundaries.
     let utf8Zero = LmuxController.tailUTF8("hello", maxBytes: 0)
@@ -154,7 +154,7 @@ func runInspectorTerminalCLIControl() async -> Int32 {
         && !utf8MidScalar.contains("\u{FFFD}")
     report.check("tailUTF8 enforces maxBytes, aligns on newline/UTF-8 scalar boundaries, and avoids U+FFFD",
                  utf8Ok,
-                 utf8Ok ? "" : "zero=\(utf8Zero.debugDescription) exact=\(utf8Exact.debugDescription) nl=\(utf8Newline.debugDescription) trail=\(utf8TrailingNL.debugDescription) mid=\(utf8MidScalar.debugDescription)")
+                 utf8Ok ? "" : "zero=\(utf8Zero.utf8.count) exact=\(utf8Exact.utf8.count) nl=\(utf8Newline.utf8.count) trail=\(utf8TrailingNL.utf8.count) mid=\(utf8MidScalar.utf8.count)")
 
     // @scenario: 透過控制鍵中斷 Inspector 終端機執行中的前景程式
     // 4. Control key (\u{03} Ctrl-C) interrupts a running foreground job.
@@ -246,7 +246,7 @@ func runInspectorTerminalCLIControl() async -> Int32 {
     }
     report.check("direct control-socket inspector-send with embedded NUL does not truncate trailing text",
                  rawNulSend["ok"] as? Bool == true && rawNulObserved,
-                 rawNulObserved ? "" : "resp=\(rawNulSend)")
+                 rawNulObserved ? "" : "respOk=\(rawNulSend["ok"] as? Bool == true)")
 
     // @scenario: 密碼輸入期間拒絕讀取與送出到 Inspector 終端機
     // 5. Secure password input blocks both read and send without revealing a collapsed Inspector.
@@ -296,7 +296,7 @@ func runInspectorTerminalCLIControl() async -> Int32 {
         && window.firstResponder === central1
     report.check("inspector-open switches from another visible Inspector tab to terminal without stealing focus",
                  switchedTabOk,
-                 switchedTabOk ? "" : "resp=\(switchTabOpen) tab=\(controller.model.inspectorTab)")
+                 switchedTabOk ? "" : "respOk=\(switchTabOpen["ok"] as? Bool == true) terminal=\(controller.model.inspectorTab == .terminal)")
 
     final class InspectorFocusProbe: NSView {
         override var acceptsFirstResponder: Bool { true }
@@ -316,7 +316,7 @@ func runInspectorTerminalCLIControl() async -> Int32 {
         && responderAfterSwitch !== focusProbe
     report.check("inspector-open does not restore stale focus inside rightInspectorHost when switching from another tab",
                  wasInsideInspectorOk,
-                 wasInsideInspectorOk ? "" : "probeFocused=\(probeFocused) resp=\(switchFromAsk) tab=\(controller.model.inspectorTab)")
+                 wasInsideInspectorOk ? "" : "probeFocused=\(probeFocused) respOk=\(switchFromAsk["ok"] as? Bool == true) terminal=\(controller.model.inspectorTab == .terminal)")
     let selfCaller = controller.handleControl(["cmd": "inspector-status", "_peerpid": Int(right1.foregroundPID)])
     report.check("Inspector terminal self-caller without token is denied",
                  selfCaller["ok"] as? Bool == false
@@ -354,7 +354,7 @@ func runInspectorTerminalCLIControl() async -> Int32 {
                      && cliStatusPlain.status == 0 && cliStatusPlain.out.hasPrefix("open (visible, ")
                      && cliOpen.status == 0 && cliOpen.out.contains("inspector open \(ws1.id)")
                      && cliSendPrefix.status == 0 && cliSendFlag.status == 0 && cliSendMultiPos.status == 0 && cliSendBadHex.status == 0 && cliOutputSeen,
-                     "status=\(cliStatus.status) plain=\(cliStatusPlain.status):\(cliStatusPlain.out) open=\(cliOpen.status):\(cliOpen.out) sendFlag=\(cliSendFlag.err) multiPos=\(cliSendMultiPos.err) sendBadHex=\(cliSendBadHex.err)")
+                     "status=\(cliStatus.status) plain=\(cliStatusPlain.status) open=\(cliOpen.status) sendFlag=\(cliSendFlag.status) multiPos=\(cliSendMultiPos.status) sendBadHex=\(cliSendBadHex.status)")
 
         // Verify valid \xHH hex-escape decoding in lmux CLI (sending \x03 interrupts sleep).
         let cliStartSleep = await runProcess(cli, ["inspector", "send", "sleep 30\\n"], env: cliEnv)
@@ -370,7 +370,7 @@ func runInspectorTerminalCLIControl() async -> Int32 {
         let cliHexOk = cliStartSleep.status == 0 && cliSleepRunning && cliSendCtrlC.status == 0 && cliSleepStopped
         report.check("lmux CLI binary decodes valid \\x03 hex escape to interrupt foreground job",
                      cliHexOk,
-                     cliHexOk ? "" : "start=\(cliStartSleep.err) running=\(cliSleepRunning) send=\(cliSendCtrlC.err) stopped=\(cliSleepStopped)")
+                     cliHexOk ? "" : "start=\(cliStartSleep.status) running=\(cliSleepRunning) send=\(cliSendCtrlC.status) stopped=\(cliSleepStopped)")
 
         // Verify CLI boundary rejections for --lines 0, non-integer --lines, and mutually exclusive read modes.
         let cliBadLines0 = await runProcess(cli, ["inspector", "read", "--lines", "0"], env: cliEnv)
@@ -430,7 +430,7 @@ func runInspectorTerminalCLIControl() async -> Int32 {
             && cliStatusHiddenSec.out.contains("password-input")
         report.check("lmux CLI binary validates flags, propagates server errors, formats status/read/open variants, and keeps non-hex escapes literal",
                      cliBoundaryOk,
-                     cliBoundaryOk ? "" : "zero=\(cliBadLines0.status) text=\(cliBadLinesText.status) conflict=\(cliConflictModes.status) seen=\(cliSendFlagsSeen) missingWs=\(cliSendMissingWs.status) unknown=\(cliSendUnknownFlag.status) noText=\(cliSendNoText.status) srvErr=\(cliServerErr.status):\(cliServerErr.err) openBg=\(cliOpenBgJson.status) vp=\(cliReadViewport.status) all=\(cliReadAll.status) json=\(cliReadJson.status) hiddenSec=\(cliStatusHiddenSec.out)")
+                     cliBoundaryOk ? "" : "zero=\(cliBadLines0.status) text=\(cliBadLinesText.status) conflict=\(cliConflictModes.status) seen=\(cliSendFlagsSeen) missingWs=\(cliSendMissingWs.status) unknown=\(cliSendUnknownFlag.status) noText=\(cliSendNoText.status) srvErr=\(cliServerErr.status) openBg=\(cliOpenBgJson.status) vp=\(cliReadViewport.status) all=\(cliReadAll.status) json=\(cliReadJson.status) hiddenSec=\(cliStatusHiddenSec.status)")
     } else {
         report.check("lmux CLI binDir is configured", false, "paths.binDir is nil")
     }
@@ -493,7 +493,7 @@ func runInspectorTerminalCLIControl() async -> Int32 {
             && !controller.model.inspectorVisible
         report.check("lmux CLI handles closed status, --no-open rejection, and --background open/send without revealing",
                      cliClosedOk,
-                     cliClosedOk ? "" : "status=\(cliClosedStatus.out) noOpen=\(cliNoOpenSend.status):\(cliNoOpenSend.err) openBg=\(cliWs2OpenBg.status):\(cliWs2OpenBg.out) sendBg=\(cliWs2SendBg.status) out=\(cliWs2BgOutput) visible=\(controller.model.inspectorVisible)")
+                     cliClosedOk ? "" : "status=\(cliClosedStatus.status) noOpen=\(cliNoOpenSend.status) openBg=\(cliWs2OpenBg.status) sendBg=\(cliWs2SendBg.status) out=\(cliWs2BgOutput) visible=\(controller.model.inspectorVisible)")
         if let existingWs2 = ws2.inspectorTerminal {
             controller.closeInspectorTerminal(existingWs2, restoringFocus: false)
         }
@@ -528,7 +528,7 @@ func runInspectorTerminalCLIControl() async -> Int32 {
         && pidOwnAllowed["workspace"] as? String == ws2.id
     report.check("tokenless _peerpid pane caller enforces allowExternalSend and workspace isolation",
                  pidScopingOk,
-                 pidScopingOk ? "" : "pid=\(pane2PID) noExt=\(pidDeniedNoExt) cross=\(pidCrossDenied) own=\(pidOwnAllowed)")
+                 pidScopingOk ? "" : "pidReady=\(pane2ReadyPID) noExtOk=\(pidDeniedNoExt["ok"] as? Bool == true) crossOk=\(pidCrossDenied["ok"] as? Bool == true) ownOk=\(pidOwnAllowed["ok"] as? Bool == true)")
 
     // 7b. External caller (no token, no _peerpid) with allowExternalSend: default selected, explicit workspace, unknown workspace.
     controller.allowExternalSendAtLaunch = true
@@ -548,7 +548,7 @@ func runInspectorTerminalCLIControl() async -> Int32 {
         && (badTokenResp["error"] as? String ?? "").contains("invalid pane token")
     report.check("external caller with allowExternalSend resolves default, explicit, and unknown workspaces and rejects invalid token",
                  extRoutingOk,
-                 extRoutingOk ? "" : "default=\(extDefault) explicit=\(extExplicit) unknown=\(extUnknown) badToken=\(badTokenResp)")
+                 extRoutingOk ? "" : "defaultOk=\(extDefault["ok"] as? Bool == true) explicitOk=\(extExplicit["ok"] as? Bool == true) unknownOk=\(extUnknown["ok"] as? Bool == true) badTokenOk=\(badTokenResp["ok"] as? Bool == true)")
 
     // 7c. Manual Secure Keyboard Entry blocks inspector-read and inspector-send before auto-launching.
     controller.secureKeyboardEntry = true
@@ -566,7 +566,7 @@ func runInspectorTerminalCLIControl() async -> Int32 {
         && ws2.inspectorTerminal == nil
     report.check("manual secureKeyboardEntry blocks inspector-read and inspector-send without auto-launching Inspector",
                  manualSecOk,
-                 manualSecOk ? "" : "read=\(manualSecRead) send=\(manualSecSend) open=\(ws2.inspectorTerminal != nil)")
+                 manualSecOk ? "" : "readOk=\(manualSecRead["ok"] as? Bool == true) sendOk=\(manualSecSend["ok"] as? Bool == true) open=\(ws2.inspectorTerminal != nil)")
 
     // 8. Cold-launch inspector-send and inspector-open with background=true do not reveal a collapsed drawer.
     if controller.model.inspectorVisible { controller.toggleInspector() }
@@ -588,7 +588,7 @@ func runInspectorTerminalCLIControl() async -> Int32 {
         && coldBgSendOutput
     report.check("cold-launch inspector-send with background=true launches and delivers input without revealing",
                  coldBgSendOk,
-                 coldBgSendOk ? "" : "resp=\(coldBgSendResp) visible=\(controller.model.inspectorVisible) output=\(coldBgSendOutput)")
+                 coldBgSendOk ? "" : "respOk=\(coldBgSendResp["ok"] as? Bool == true) visible=\(controller.model.inspectorVisible) output=\(coldBgSendOutput)")
 
     if let existingWs2 = ws2.inspectorTerminal {
         controller.closeInspectorTerminal(existingWs2, restoringFocus: false)
@@ -605,7 +605,7 @@ func runInspectorTerminalCLIControl() async -> Int32 {
         && ws2.inspectorTerminal != nil
     report.check("inspector-open with background=true launches without revealing collapsed Inspector",
                  bgOpenOk,
-                 bgOpenOk ? "" : "bgOpenResp=\(bgOpenResp) inspectorVisible=\(controller.model.inspectorVisible)")
+                 bgOpenOk ? "" : "bgOpenRespOk=\(bgOpenResp["ok"] as? Bool == true) inspectorVisible=\(controller.model.inspectorVisible)")
 
     let bgSendResp = controller.handleControl([
         "cmd": "inspector-send",
@@ -623,7 +623,7 @@ func runInspectorTerminalCLIControl() async -> Int32 {
         && bgSendOutput
     report.check("inspector-send with background=true delivers input without revealing collapsed Inspector",
                  bgSendOk,
-                 bgSendOk ? "" : "bgSendResp=\(bgSendResp) inspectorVisible=\(controller.model.inspectorVisible) output=\(bgSendOutput)")
+                 bgSendOk ? "" : "bgSendRespOk=\(bgSendResp["ok"] as? Bool == true) inspectorVisible=\(controller.model.inspectorVisible) output=\(bgSendOutput)")
 
     // 8b. Background workspace (ws1) default inspector-send while ws2 is selected and collapsed does not reveal ws2's drawer.
     let bgWsSendResp = controller.handleControl([
@@ -641,7 +641,7 @@ func runInspectorTerminalCLIControl() async -> Int32 {
         && bgWsOutput
     report.check("background workspace inspector-send delivers output without revealing selected workspace Inspector",
                  bgWsSendOk,
-                 bgWsSendOk ? "" : "resp=\(bgWsSendResp) inspectorVisible=\(controller.model.inspectorVisible) output=\(bgWsOutput)")
+                 bgWsSendOk ? "" : "respOk=\(bgWsSendResp["ok"] as? Bool == true) inspectorVisible=\(controller.model.inspectorVisible) output=\(bgWsOutput)")
 
     // 8c. Non-background inspector-send against an already-open but collapsed Inspector reveals it without stealing focus.
     controller.ensureFocus()
@@ -662,7 +662,7 @@ func runInspectorTerminalCLIControl() async -> Int32 {
         && revealOpenOutput
     report.check("inspector-send against an already-open collapsed Inspector reveals it without stealing focus",
                  revealOpenSendOk,
-                 revealOpenSendOk ? "" : "resp=\(revealOpenSendResp) visible=\(controller.model.inspectorVisible) tab=\(controller.model.inspectorTab) output=\(revealOpenOutput)")
+                 revealOpenSendOk ? "" : "respOk=\(revealOpenSendResp["ok"] as? Bool == true) visible=\(controller.model.inspectorVisible) terminal=\(controller.model.inspectorTab == .terminal) output=\(revealOpenOutput)")
 
     // 8d. Cold-launching inspector-open when drawer is already visible on .terminal (!needsReveal && launchedNew).
     if let existingWs2 = ws2.inspectorTerminal {
@@ -680,7 +680,7 @@ func runInspectorTerminalCLIControl() async -> Int32 {
         && ws2.inspectorTerminal != nil
     report.check("inspector-open cold-launches and reports visible=true when drawer is already open on terminal tab",
                  coldVisibleOpenOk,
-                 coldVisibleOpenOk ? "" : "resp=\(coldVisibleOpenResp) visible=\(controller.model.inspectorVisible) tab=\(controller.model.inspectorTab)")
+                 coldVisibleOpenOk ? "" : "respOk=\(coldVisibleOpenResp["ok"] as? Bool == true) visible=\(controller.model.inspectorVisible) terminal=\(controller.model.inspectorTab == .terminal)")
 
     // 8e. Existing unattached Inspector terminal (background-launched while drawer is already visible on .terminal)
     //     is attached and reported visible=true on a subsequent non-background inspector-send without stealing focus.
@@ -714,7 +714,7 @@ func runInspectorTerminalCLIControl() async -> Int32 {
         && attachSendOutput
     report.check("inspector-send attaches an existing unattached Inspector terminal and reports visible=true",
                  attachSendOk,
-                 attachSendOk ? "" : "wasUnattached=\(wasUnattached) resp=\(attachSendResp) attached=\(ws2.inspectorTerminal?.window === window) output=\(attachSendOutput)")
+                 attachSendOk ? "" : "wasUnattached=\(wasUnattached) respOk=\(attachSendResp["ok"] as? Bool == true) attached=\(ws2.inspectorTerminal?.window === window) output=\(attachSendOutput)")
 
     // @feature: inspector-read-redaction.feature
     // 9. E2E redaction checks via real Inspector PTY + real lmux CLI binary over control.sock.
@@ -787,7 +787,7 @@ func runInspectorTerminalCLIControl() async -> Int32 {
             && defaultText.contains("connection refused")
         report.check("e2e default inspector read applies hybrid redaction and preserves developer context",
                      hybridE2EOk,
-                     hybridE2EOk ? "" : "ready=\(redactionReady) status=\(defaultJson.status) meta=\(String(describing: defaultMeta)) text=\(defaultText.debugDescription)")
+                     hybridE2EOk ? "" : "ready=\(redactionReady) " + readFailureDetail(defaultJson, defaultMeta))
 
         // @scenario: 指定 --raw 旗標時回傳未脫敏原文
         let rawJson = await runProcess(cli, ["inspector", "read", "--raw", "--lines", "12", "--json"], env: cliEnv)
@@ -801,7 +801,15 @@ func runInspectorTerminalCLIControl() async -> Int32 {
             && rawText.contains("my-super-secret-pass")
         report.check("e2e inspector read --raw returns unredacted output with mode raw",
                      rawE2EOk,
-                     rawE2EOk ? "" : "status=\(rawJson.status) meta=\(String(describing: rawMeta))")
+                     rawE2EOk ? "" : readFailureDetail(rawJson, rawMeta))
+
+        // @feature: inspector-read-redaction.feature
+        // @scenario: 預設讀取時自動以雙層脫敏遮蔽固定格式憑證與語意型個資並保留開發脈絡
+        // @scenario: 指定 --raw 旗標時回傳未脫敏原文
+        let markers = ["PTY_FIXTURE", "CLI_FIXTURE", "RESPONSE_FIXTURE"]
+        let detail = readFailureDetail((1, markers[0], markers[1]), ["mode": markers[2]])
+        report.check("inspector read failure details omit PTY, CLI and response content",
+                     markers.allSatisfy { !detail.contains($0) } && detail.contains("status=1"))
 
         // Degraded mode via real CLI binary (stderr notice in plain-text, clean stderr in --json).
         controller.inspectorRedactor = InspectorOutputRedactor(
@@ -823,7 +831,7 @@ func runInspectorTerminalCLIControl() async -> Int32 {
             && degMeta?["fallbackReason"] as? String == "unavailable"
         report.check("e2e degraded inspector read notifies stderr in plain-text and stays clean in --json",
                      degE2EOk,
-                     degE2EOk ? "" : "plainErr=\(degPlain.err.debugDescription) jsonErr=\(degJson.err.debugDescription) meta=\(String(describing: degMeta))")
+                     degE2EOk ? "" : "plain=\(degPlain.status) notice=\(degPlain.err.contains("regex-only")) json " + readFailureDetail(degJson, degMeta))
 
         // @scenario: 密碼輸入保護期間不論是否指定 --raw 皆拒絕讀取
         controller.setAutomaticSecureInput(true, for: right1)
@@ -842,7 +850,7 @@ func runInspectorTerminalCLIControl() async -> Int32 {
             && secAsyncRaw["text"] == nil
         report.check("e2e password input mode rejects both default and --raw inspector read",
                      secE2EOk,
-                     secE2EOk ? "" : "def=\(secCliDefault.status):\(secCliDefault.err) raw=\(secCliRaw.status):\(secCliRaw.err)")
+                     secE2EOk ? "" : "def=\(secCliDefault.status) raw=\(secCliRaw.status) defaultTextAbsent=\(secAsyncDefault["text"] == nil) rawTextAbsent=\(secAsyncRaw["text"] == nil)")
 
         // @scenario: 非布林的原文讀取要求不能取得原文
         controller.inspectorRedactor = InspectorOutputRedactor(
@@ -864,16 +872,11 @@ func runInspectorTerminalCLIControl() async -> Int32 {
             && boolTrueMeta?["layer1Hits"] as? Int == 0
             && boolTrueMeta?["layer2Hits"] as? Int == 0
 
-        let nonRawCases: [(String, String)] = [
-            ("false", ",\"raw\":false"),
-            ("1", ",\"raw\":1"),
-            ("0", ",\"raw\":0"),
-            ("\"true\"", ",\"raw\":\"true\""),
-            ("null", ",\"raw\":null"),
-            ("omitted", ""),
+        let nonRawCases = [
+            ",\"raw\":false", ",\"raw\":1", ",\"raw\":0", ",\"raw\":\"true\"", ",\"raw\":null", ""
         ]
-        var nonRawFailures: [String] = []
-        for (label, fragment) in nonRawCases {
+        var nonRawFailures = 0
+        for fragment in nonRawCases {
             let resp = await socketRawQuery(fragment)
             let text = resp["text"] as? String ?? ""
             let meta = resp["redaction"] as? [String: Any]
@@ -883,7 +886,7 @@ func runInspectorTerminalCLIControl() async -> Int32 {
                 || mode != "hybrid"
                 || text.contains("AKIAIOSFODNN7EXAMPLE")
                 || !text.contains("[REDACTED_API_KEY]") {
-                nonRawFailures.append("\(label):ok=\(String(describing: resp["ok"])) mode=\(String(describing: mode)) leaked=\(text.contains("AKIAIOSFODNN7EXAMPLE"))")
+                nonRawFailures += 1
             }
         }
         let badTokenObj = await sendControlSocketRawJSON(path: socketPath, line: "{\"cmd\":\"inspector-read\",\"token\":\"bad-tok\",\"raw\":true}\n")
@@ -898,8 +901,8 @@ func runInspectorTerminalCLIControl() async -> Int32 {
             && secKbRawObj["ok"] as? Bool == false && secKbRawObj["text"] == nil
             && secKbDefObj["ok"] as? Bool == false && secKbDefObj["text"] == nil
         report.check("e2e control socket strictly requires JSON boolean true for raw and rejects unauthorized/secure reads without text",
-                     boolTrueOk && nonRawFailures.isEmpty && authGuardsOk,
-                     "boolTrueOk=\(boolTrueOk) meta=\(String(describing: boolTrueMeta)) nonRawFailures=\(nonRawFailures) authGuardsOk=\(authGuardsOk)")
+                     boolTrueOk && nonRawFailures == 0 && authGuardsOk,
+                     "boolTrueOk=\(boolTrueOk) nonRawFailures=\(nonRawFailures) authGuardsOk=\(authGuardsOk)")
 
         // @feature: inspector-read-redaction.feature
         // @scenario: 指定 --raw 旗標時回傳未脫敏原文
@@ -956,7 +959,7 @@ func runInspectorTerminalCLIControl() async -> Int32 {
             && multiByteCut.utf8.count <= 7
         report.check("e2e Task 12 bounded snapshot passes pre-context to Layer 1 for lines without leaking it, handles viewport/all/UTF-8",
                      snapshotWindowOk,
-                     snapshotWindowOk ? "" : "ready=\(midPemReady) def=\(midDefText.debugDescription) raw=\(midRawText.debugDescription) allTail=\(String((midAllRaw["text"] as? String ?? "").suffix(400)).debugDescription) mb=\(multiByteCut.debugDescription)")
+                     snapshotWindowOk ? "" : "ready=\(midPemReady) masked=\(midDefText.contains("[REDACTED_PRIVATE_KEY]")) rawBytes=\(midRawText.utf8.count) allOk=\(midAllRaw["ok"] as? Bool == true) viewportMasked=\(midViewportDefText.contains("[REDACTED_PRIVATE_KEY]")) cutBytes=\(multiByteCut.utf8.count)")
 
         // Task 21: Control socket rejects incomplete Layer 1 results (no text, non-zero CLI exit),
         // while authorized --raw still returns the requested slice and secure password mode rejects both.
@@ -995,7 +998,7 @@ func runInspectorTerminalCLIControl() async -> Int32 {
             && l1FailSecRaw["text"] == nil
         report.check("e2e Task 21 control endpoint fails closed on Layer 1 budget overflow while authorized raw and secure guards hold",
                      l1FailOk,
-                     l1FailOk ? "" : "plain=\(l1FailPlain.status):\(l1FailPlain.out.debugDescription):\(l1FailPlain.err.debugDescription) json=\(l1FailJson.status) sync=\(l1FailSync) async=\(l1FailAsync) raw=\(l1FailRawCli.status):\(String(describing: l1FailRawMeta)) sec=\(l1FailSecRaw)")
+                     l1FailOk ? "" : "plain \(readFailureDetail(l1FailPlain, nil)) json=\(l1FailJson.status) syncTextAbsent=\(l1FailSync["text"] == nil) asyncTextAbsent=\(l1FailAsync["text"] == nil) raw \(readFailureDetail(l1FailRawCli, l1FailRawMeta)) secureTextAbsent=\(l1FailSecRaw["text"] == nil)")
 
         // Task 23: CLI transport regression — app shutdown (gone:true) exits non-zero; legacy missing metadata warns on stderr.
         let goneSock = "/tmp/lmux-e2e-gone-\(getpid())-\(UUID().uuidString.prefix(8)).sock"
@@ -1023,12 +1026,16 @@ func runInspectorTerminalCLIControl() async -> Int32 {
             && legacyCli.err.contains("redaction metadata missing")
         report.check("e2e Task 23 CLI handles gone=true with non-zero exit and warns on missing legacy metadata",
                      task23Ok,
-                     task23Ok ? "" : "gone=\(goneCli.status):\(goneCli.err.debugDescription) legacy=\(legacyCli.status):\(legacyCli.out.debugDescription):\(legacyCli.err.debugDescription)")
+                     task23Ok ? "" : "gone=\(goneCli.status) terminated=\(goneCli.err.contains("terminated")) legacy=\(legacyCli.status) warned=\(legacyCli.err.contains("redaction metadata missing"))")
 
         controller.inspectorRedactor = savedRedactor
     }
 
     return finish(report, controller)
+}
+
+private func readFailureDetail(_ cli: (status: Int32, out: String, err: String), _ metadata: [String: Any]?) -> String {
+    "status=\(cli.status) outBytes=\(cli.out.utf8.count) errBytes=\(cli.err.utf8.count) metadataPresent=\(metadata != nil)"
 }
 
 private func sendControlSocketRawJSON(path: String, line: String) async -> [String: Any] {
