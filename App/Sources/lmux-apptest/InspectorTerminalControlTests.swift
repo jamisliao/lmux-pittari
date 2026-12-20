@@ -985,6 +985,34 @@ func runInspectorTerminalCLIControl() async -> Int32 {
                      l1FailOk,
                      l1FailOk ? "" : "plain=\(l1FailPlain.status):\(l1FailPlain.out.debugDescription):\(l1FailPlain.err.debugDescription) json=\(l1FailJson.status) sync=\(l1FailSync) async=\(l1FailAsync) raw=\(l1FailRawCli.status):\(String(describing: l1FailRawMeta)) sec=\(l1FailSecRaw)")
 
+        // Task 23: CLI transport regression — app shutdown (gone:true) exits non-zero; legacy missing metadata warns on stderr.
+        let goneSock = "/tmp/lmux-e2e-gone-\(getpid())-\(UUID().uuidString.prefix(8)).sock"
+        let goneServer = ControlServer(path: goneSock) { _ in ["ok": true, "gone": true] }
+        try? goneServer.start()
+        var goneEnv = cliEnv
+        goneEnv["LMUX_CONTROL_SOCKET"] = goneSock
+        let goneCli = await runProcess(cli, ["inspector", "read", "--lines", "5"], env: goneEnv)
+        goneServer.stop()
+        unlink(goneSock)
+
+        let legacySock = "/tmp/lmux-e2e-legacy-\(getpid())-\(UUID().uuidString.prefix(8)).sock"
+        let legacyServer = ControlServer(path: legacySock) { _ in ["ok": true, "workspace": "w1", "text": "legacy output"] }
+        try? legacyServer.start()
+        var legacyEnv = cliEnv
+        legacyEnv["LMUX_CONTROL_SOCKET"] = legacySock
+        let legacyCli = await runProcess(cli, ["inspector", "read", "--lines", "5"], env: legacyEnv)
+        legacyServer.stop()
+        unlink(legacySock)
+
+        let task23Ok = goneCli.status != 0
+            && goneCli.err.contains("terminated")
+            && legacyCli.status == 0
+            && legacyCli.out == "legacy output\n"
+            && legacyCli.err.contains("redaction metadata missing")
+        report.check("e2e Task 23 CLI handles gone=true with non-zero exit and warns on missing legacy metadata",
+                     task23Ok,
+                     task23Ok ? "" : "gone=\(goneCli.status):\(goneCli.err.debugDescription) legacy=\(legacyCli.status):\(legacyCli.out.debugDescription):\(legacyCli.err.debugDescription)")
+
         controller.inspectorRedactor = savedRedactor
     }
 
