@@ -63,9 +63,9 @@ T37–39 內部掃描函式簽名皆另加末參數 `shouldStop: () -> Bool = { 
 
 **檔案**：新增 `Layer1Fields.swift`、R。KD-13、14。只產出位置供後續使用。
 
-- [ ] R 加 `fieldBoundaries`，列舉設計表的全部欄名、大小寫、空白、冒號、等號、逗號、LF、CRLF 和同一行多欄。比對切出的原文字串與預期用途。跑 B 確認缺口。
-- [ ] 實作內部 `scanFields(in: String, limit: Int) -> (credentials: [NSRange], identifiers: [NSRange])?`。從不可變快照取 UTF-16 範圍，憑證接受非空純文字。識別碼嚴格驗證完整 40/64 位十六進位 SHA 或 8-4-4-4-12 UUID。加入任一陣列前檢查合計上限。
-- [ ] 跑 B。拒絕把 ctx、短 SHA、無欄名、偽前綴、跨行值、帶引號值或格式錯誤值列為保留區間。檢查每個合法欄位起點，`password api_token=V` 應辨認兩個重疊欄位值。空值不得吞掉下一行。驗證零、恰達及超限。
+- [x] R 加 `fieldBoundaries`，列舉設計表的全部欄名、大小寫、空白、冒號、等號、逗號、LF、CRLF 和同一行多欄。比對切出的原文字串與預期用途。跑 B 確認缺口。
+- [x] 實作內部 `scanFields(in: String, limit: Int) -> (credentials: [NSRange], identifiers: [NSRange])?`。從不可變快照取 UTF-16 範圍，憑證接受非空純文字。識別碼嚴格驗證完整 40/64 位十六進位 SHA 或 8-4-4-4-12 UUID。加入任一陣列前檢查合計上限。
+- [x] 跑 B。拒絕把 ctx、短 SHA、無欄名、偽前綴、跨行值、帶引號值或格式錯誤值列為保留區間。檢查每個合法欄位起點，`password api_token=V` 應辨認兩個重疊欄位值。空值不得吞掉下一行。驗證零、恰達及超限。
 
 ### Task 39: 同次讀取的憑證副本
 

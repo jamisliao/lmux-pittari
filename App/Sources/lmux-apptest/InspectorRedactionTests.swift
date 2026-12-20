@@ -30,6 +30,7 @@ func runInspectorRedaction() async -> Int32 {
     await runTask22PropertyChecks(report)
     await runTask24CancelAndConcurrencyChecks(report)
     await internalHostBoundary(report)
+    runFieldBoundariesChecks(report)
 
     print("\nRESULT: \(report.failed == 0 ? "PASS" : "FAIL") (\(report.passed)/\(report.passed + report.failed) checks passed)")
     return report.failed == 0 ? 0 : 1
@@ -2439,4 +2440,88 @@ private func internalHostBoundary(_ report: Report) async {
     report.check("internalHostBoundary honors shouldStop cancellation hook",
                  stopped == nil,
                  "expected nil when shouldStop returns true")
+}
+
+@MainActor
+private func runFieldBoundariesChecks(_ report: Report) {
+    let sha40 = "0123456789abcdef0123456789abcdef01234567"
+    let sha64 = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+    let uuid = "550e8400-e29b-41d4-a716-446655440000"
+
+    func slice(_ text: String, _ ranges: [NSRange]) -> [String] {
+        let ns = text as NSString
+        return ranges.map { ns.substring(with: $0) }
+    }
+
+    // 1. All design table field names, case variations, separators (space, colon, equals), comma, LF, CRLF, multi-field lines.
+    let sample = [
+        "commit: \(sha40)",
+        "COMMIT = \(sha64)",
+        "Git Commit Sha \(sha40)",
+        "git commit sha: \(sha64), UUID=\(uuid)",
+        "request_id : \(uuid)\tAPI_TOKEN=tok1, access_token: tok2",
+        "password pw123 api_token = tok3",
+        "🚀 café password=密鑰99",
+    ].joined(separator: "\r\n") + "\ncommit \(sha40)"
+
+    guard let parsed = Layer1RegexRedactor.scanFields(in: sample, limit: 20) else {
+        report.check("fieldBoundaries parses all design-table fields", false, "unexpected nil")
+        return
+    }
+    let creds = slice(sample, parsed.credentials)
+    let idents = slice(sample, parsed.identifiers)
+    let expectedCreds = ["tok1", "tok2", "pw123", "tok3", "密鑰99"]
+    let expectedIdents = [sha40, sha64, sha40, sha64, uuid, uuid, sha40]
+    report.check("fieldBoundaries extracts all credential and identifier values across separators and line endings",
+                 creds == expectedCreds && idents == expectedIdents,
+                 "creds=\(creds) idents=\(idents)")
+
+    // 2. Overlapping credential fields: `password api_token=V` yields two overlapping ranges.
+    let overlapLine = "password api_token=V"
+    let overlapParsed = Layer1RegexRedactor.scanFields(in: overlapLine, limit: 10)
+    let overlapCreds = overlapParsed.map { slice(overlapLine, $0.credentials) } ?? []
+    report.check("fieldBoundaries identifies overlapping fields in `password api_token=V`",
+                 overlapCreds == ["api_token=V", "V"] && (overlapParsed?.identifiers.isEmpty ?? false),
+                 "got creds=\(overlapCreds)")
+
+    // 3. Rejects ctx, short SHA, unlabeled, fake prefixes, cross-line values, quoted JSON/shell identifiers, malformed values, empty values.
+    let rejected = [
+        "ctx=\(sha40)",
+        "commit: 0123456789abcdef",
+        "commit: 0123456789abcdef0123456789abcdef0123456", // 39 hex
+        "commit: 0123456789abcdef0123456789abcdef012345678", // 41 hex
+        "commit: z123456789abcdef0123456789abcdef01234567", // non-hex
+        "uuid: 550e8400e29b41d4a716446655440000", // missing hyphens
+        "uuid: 550e8400-e29b-41d4-a716-44665544000g", // non-hex
+        "my_request_id=\(uuid)",
+        "xcommit=\(sha40)",
+        "\"commit\":\"\(sha40)\"",
+        "commit=\"\(sha40)\"",
+        "uuid='\(uuid)'",
+        "commit:\n\(sha40)",
+        "password:   \n\(uuid)",
+        "foo,\(uuid)",
+        sha40,
+        uuid,
+        "git commit sha:   \r\n\(sha40)",
+    ].joined(separator: "\n")
+    let rejectedParsed = Layer1RegexRedactor.scanFields(in: rejected, limit: 50)
+    report.check("fieldBoundaries rejects ctx, short/malformed/quoted/prefixed/cross-line/empty fields",
+                 rejectedParsed?.credentials.isEmpty == true && rejectedParsed?.identifiers.isEmpty == true,
+                 "creds=\(rejectedParsed.map { slice(rejected, $0.credentials) } ?? []) idents=\(rejectedParsed.map { slice(rejected, $0.identifiers) } ?? [])")
+
+    // 4. Limit enforcement: zero, exact, overflow, and shouldStop.
+    let twoFields = "commit: \(sha40)\npassword=abc"
+    let zeroEmpty = Layer1RegexRedactor.scanFields(in: "plain text", limit: 0)
+    let zeroOverflow = Layer1RegexRedactor.scanFields(in: twoFields, limit: 0)
+    let exactTwo = Layer1RegexRedactor.scanFields(in: twoFields, limit: 2)
+    let overflowOne = Layer1RegexRedactor.scanFields(in: twoFields, limit: 1)
+    let stopped = Layer1RegexRedactor.scanFields(in: twoFields, limit: 10, shouldStop: { true })
+    report.check("fieldBoundaries enforces zero, exact, overflow limits and shouldStop",
+                 zeroEmpty?.credentials.isEmpty == true && zeroEmpty?.identifiers.isEmpty == true
+                 && zeroOverflow == nil
+                 && exactTwo?.credentials.count == 1 && exactTwo?.identifiers.count == 1
+                 && overflowOne == nil
+                 && stopped == nil,
+                 "zeroEmpty=\(zeroEmpty != nil) zeroOverflow=\(zeroOverflow == nil) exactTwo=\(exactTwo != nil) overflowOne=\(overflowOne == nil) stopped=\(stopped == nil)")
 }
