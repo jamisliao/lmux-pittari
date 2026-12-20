@@ -160,61 +160,115 @@ public struct InspectorOutputRedactor: Sendable {
         )
     }
 
+    private struct SemanticInterval {
+        let start: Int
+        let end: Int
+        let placeholder: String
+    }
+
     private func applySemanticSpans(_ spans: [SemanticRedactionSpan],
                                     to source: String,
                                     initialProtectedRanges: [Range<String.Index>]) -> (String, Int) {
-        let validSpans = spans.compactMap { span -> SemanticRedactionSpan? in
+        // Deduplicate candidates by exact UTF-16 code units (distinguishing NFC vs NFD).
+        var indexByKey: [[UInt16]: Int] = [:]
+        var validSpans: [SemanticRedactionSpan] = []
+        for span in spans {
             let exact = span.exactText.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard SemanticRedactionParser.isValidExactSpan(exact) else {
-                return nil
-            }
+            guard SemanticRedactionParser.isValidExactSpan(exact) else { continue }
             let placeholder = SemanticRedactionParser.normalizePlaceholder(span.placeholder)
-            return SemanticRedactionSpan(exactText: exact, placeholder: placeholder)
+            let key = Array(exact.utf16)
+            if let idx = indexByKey[key] {
+                if validSpans[idx].placeholder != placeholder {
+                    validSpans[idx] = SemanticRedactionSpan(
+                        exactText: validSpans[idx].exactText,
+                        placeholder: SemanticRedactionParser.genericPlaceholder
+                    )
+                }
+            } else {
+                indexByKey[key] = validSpans.count
+                validSpans.append(SemanticRedactionSpan(exactText: exact, placeholder: placeholder))
+            }
         }
-        .sorted { $0.exactText.count > $1.exactText.count }
+        guard !validSpans.isEmpty, !source.isEmpty else { return (source, 0) }
 
-        guard !validSpans.isEmpty else { return (source, 0) }
-
-        // Operate on UTF-16 integer offsets so protected intervals stay exact across replacements.
-        let nsText = NSMutableString(string: source)
-        var protected: [NSRange] = initialProtectedRanges.map { NSRange($0, in: source) }
-        var totalHits = 0
+        // Keep `source` immutable and collect literal UTF-16 intervals outside Layer 1 protected ranges.
+        let nsSource = source as NSString
+        let totalLen = nsSource.length
+        let protected: [NSRange] = initialProtectedRanges.map { NSRange($0, in: source) }
+        var collected: [SemanticInterval] = []
 
         for span in validSpans {
             let needle = span.exactText
-            let needleLen = (needle as NSString).length
-            let placeholderLen = (span.placeholder as NSString).length
             let requiresWordBoundary = isShortASCII(needle)
             var searchStart = 0
 
-            while searchStart < nsText.length {
-                let found = nsText.range(of: needle, options: [], range: NSRange(location: searchStart, length: nsText.length - searchStart))
-                guard found.location != NSNotFound else { break }
+            while searchStart < totalLen {
+                let found = nsSource.range(
+                    of: needle,
+                    options: [.literal],
+                    range: NSRange(location: searchStart, length: totalLen - searchStart)
+                )
+                guard found.location != NSNotFound, found.length > 0 else { break }
                 let foundEnd = found.location + found.length
+                let nextStart = found.location + 1 // Preserve overlapping start positions (e.g. self-overlap).
 
                 if overlapsProtected(found, protected: protected) {
-                    searchStart = foundEnd
+                    searchStart = nextStart
                     continue
                 }
-                if requiresWordBoundary && !hasIdentifierBoundary(in: nsText, start: found.location, end: foundEnd) {
-                    searchStart = foundEnd
+                if requiresWordBoundary && !hasIdentifierBoundary(in: nsSource, start: found.location, end: foundEnd) {
+                    searchStart = nextStart
                     continue
                 }
-
-                nsText.replaceCharacters(in: found, with: span.placeholder)
-                let delta = placeholderLen - needleLen
-                protected = protected.map { r in
-                    if r.location >= foundEnd {
-                        return NSRange(location: r.location + delta, length: r.length)
-                    }
-                    return r
-                }
-                protected.append(NSRange(location: found.location, length: placeholderLen))
-                totalHits += 1
-                searchStart = found.location + placeholderLen
+                collected.append(SemanticInterval(start: found.location, end: foundEnd, placeholder: span.placeholder))
+                searchStart = nextStart
             }
         }
-        return (nsText as String, totalHits)
+
+        let merged = Self.coalesceSemanticIntervals(collected)
+        guard !merged.isEmpty else { return (source, 0) }
+
+        // Build final output in one forward pass from the immutable source string.
+        var output = ""
+        output.reserveCapacity(source.utf8.count + merged.count * 24)
+        var cursor = 0
+        for item in merged {
+            if item.start > cursor {
+                output.append(nsSource.substring(with: NSRange(location: cursor, length: item.start - cursor)))
+            }
+            output.append(item.placeholder)
+            cursor = item.end
+        }
+        if cursor < totalLen {
+            output.append(nsSource.substring(with: NSRange(location: cursor, length: totalLen - cursor)))
+        }
+        return (output, merged.count)
+    }
+
+    private static func coalesceSemanticIntervals(_ intervals: [SemanticInterval]) -> [SemanticInterval] {
+        guard !intervals.isEmpty else { return [] }
+        let sorted = intervals.sorted {
+            if $0.start != $1.start { return $0.start < $1.start }
+            return $0.end > $1.end
+        }
+        var result: [SemanticInterval] = []
+        result.reserveCapacity(sorted.count)
+        for item in sorted {
+            if let last = result.last, item.start < last.end {
+                // Overlapping (NOT merely adjacent): union extent, downgrade conflicting categories to generic mask.
+                let placeholder = (last.placeholder == item.placeholder)
+                    ? last.placeholder
+                    : SemanticRedactionParser.genericPlaceholder
+                result[result.count - 1] = SemanticInterval(
+                    start: last.start,
+                    end: max(last.end, item.end),
+                    placeholder: placeholder
+                )
+            } else {
+                result.append(item)
+            }
+        }
+        return result
     }
 
     private func isShortASCII(_ s: String) -> Bool {

@@ -21,6 +21,7 @@ func runInspectorRedaction() async -> Int32 {
     runTask14IPv6Checks(report)
     await runTask15FixedCategoryChecks(report)
     await runTask16ChunkedScanChecks(report)
+    await runTask17IntervalUnionChecks(report)
 
     print("\nRESULT: \(report.failed == 0 ? "PASS" : "FAIL") (\(report.passed)/\(report.passed + report.failed) checks passed)")
     return report.failed == 0 ? 0 : 1
@@ -1459,4 +1460,67 @@ private func runTask16ChunkedScanChecks(_ report: Report) async {
     report.check("Task 16 candidate budget allows exact limit and stops subsequent inference on overflow",
                  exactBudgetSpans?.count == 2 && overBudgetDetail == "candidate-budget" && chunkCalls.value == 2,
                  "exact=\(String(describing: exactBudgetSpans?.count)) err=\(String(describing: overBudgetDetail)) calls=\(chunkCalls.value)")
+}
+
+@MainActor
+private func runTask17IntervalUnionChecks(_ report: Report) async {
+    let emptyEnv = LocalEnvironmentSnapshot(homePath: nil, username: nil, kubeContext: nil)
+
+    // @scenario: 部分重疊的敏感文字都受到完整遮蔽
+    let overlapText = "left ABCD1234EFGH right"
+    let overlapRedactor = InspectorOutputRedactor(
+        semanticRedactor: MockSemanticRedactor { _ in
+            [
+                SemanticRedactionSpan(exactText: "ABCD1234", placeholder: "NAME"),
+                SemanticRedactionSpan(exactText: "1234EFGH", placeholder: "CREDENTIAL"),
+            ]
+        },
+        envProvider: { emptyEnv }
+    )
+    let overlapOut = await overlapRedactor.redact(overlapText)
+    report.check("Task 17 partially overlapping spans coalesce to union with generic mask without leaking tail",
+                 overlapOut.text == "left [REDACTED_SENSITIVE] right"
+                 && overlapOut.metadata.layer2Hits == 1,
+                 "out=\(overlapOut.text.debugDescription) meta=\(overlapOut.metadata)")
+
+    // Self-overlap ("ababa" inside "abababa", len 5 > short-ASCII guard) and adjacent non-overlapping ("AAAAA" + "BBBBB").
+    let selfAdjText = "x abababa y AAAAABBBBB z"
+    let selfAdjRedactor = InspectorOutputRedactor(
+        semanticRedactor: MockSemanticRedactor { _ in
+            [
+                SemanticRedactionSpan(exactText: "ababa", placeholder: "NAME"),
+                SemanticRedactionSpan(exactText: "AAAAA", placeholder: "NAME"),
+                SemanticRedactionSpan(exactText: "BBBBB", placeholder: "PII"),
+            ]
+        },
+        envProvider: { emptyEnv }
+    )
+    let selfAdjOut = await selfAdjRedactor.redact(selfAdjText)
+    report.check("Task 17 self-overlapping spans coalesce while adjacent spans remain separate",
+                 selfAdjOut.text == "x [REDACTED_NAME] y [REDACTED_NAME][REDACTED_PII] z"
+                 && selfAdjOut.metadata.layer2Hits == 3,
+                 "out=\(selfAdjOut.text.debugDescription) meta=\(selfAdjOut.metadata)")
+
+    // @scenario: 多語言內容中重複出現的人名不會破壞相鄰文字
+    let nfc = "caf\u{00E9}"
+    let nfd = "cafe\u{0301}"
+    let multiText = "🎉 \(nfc) 王大明 AKIAIOSFODNN7EXAMPLE \(nfd)\n👨‍👩‍👧‍👦 e\u{0301} 王大明 bob my_bob_var\n尾行 王大明!"
+    let multiRedactor = InspectorOutputRedactor(
+        semanticRedactor: MockSemanticRedactor { _ in
+            [
+                SemanticRedactionSpan(exactText: "王大明", placeholder: "NAME"),
+                SemanticRedactionSpan(exactText: nfc, placeholder: "PII"),
+                SemanticRedactionSpan(exactText: nfd, placeholder: "ADDRESS"),
+                SemanticRedactionSpan(exactText: "bob", placeholder: "NAME"),
+            ]
+        },
+        envProvider: { emptyEnv }
+    )
+    let multiOut = await multiRedactor.redact(multiText)
+    let expectedMulti = "🎉 [REDACTED_PII] [REDACTED_NAME] [REDACTED_API_KEY] [REDACTED_ADDRESS]\n👨‍👩‍👧‍👦 e\u{0301} [REDACTED_NAME] [REDACTED_NAME] my_bob_var\n尾行 [REDACTED_NAME]!"
+    report.check("Task 17 repeated multilingual names, NFC/NFD, combining accents, emoji, and Layer 1 masks stay exact",
+                 Array(multiOut.text.utf16) == Array(expectedMulti.utf16)
+                 && multiOut.metadata.layer1Hits == 1
+                 && multiOut.metadata.layer2Hits == 6,
+                 "got=\(multiOut.text.debugDescription) want=\(expectedMulti.debugDescription) meta=\(multiOut.metadata)")
 }

@@ -100,6 +100,7 @@
     而且 回應中不得重現該機敏值
 
   @behavior @edge-case
+  # @covered-by: App/Sources/lmux-apptest/InspectorRedactionTests.swift
   場景: 部分重疊的敏感文字都受到完整遮蔽
     假設 模型指出的兩段機敏文字只有中間部分重疊
     當 預設讀取輸出
@@ -107,6 +108,7 @@
     而且 兩側的一般文字應保持原樣
 
   @behavior @edge-case
+  # @covered-by: App/Sources/lmux-apptest/InspectorRedactionTests.swift
   場景: 多語言內容中重複出現的人名不會破壞相鄰文字
     假設 模型辨識的人名在含有組合重音、表情符號與已遮蔽憑證的多行文字中重複出現
     當 預設讀取輸出
