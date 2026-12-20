@@ -54,9 +54,7 @@ public enum SemanticRedactionParser {
     }
 
     public static func parseSpansStrict(from rawOutput: String) throws -> [SemanticRedactionSpan] {
-        guard let jsonPayload = extractJSONArray(from: rawOutput),
-              let data = jsonPayload.data(using: .utf8),
-              let decoded = try? JSONDecoder().decode([RawSpan].self, from: data) else {
+        guard let decoded = try? JSONDecoder().decode([RawSpan].self, from: Data(rawOutput.utf8)) else {
             throw InspectorSemanticRedactionError.failed("invalid-json")
         }
         var indexByKey: [[UInt16]: Int] = [:]
@@ -113,15 +111,6 @@ public enum SemanticRedactionParser {
             return "[REDACTED_\(core)]"
         }
         return genericPlaceholder
-    }
-
-    private static func extractJSONArray(from raw: String) -> String? {
-        guard let start = raw.firstIndex(of: "["),
-              let end = raw.lastIndex(of: "]"),
-              start <= end else {
-            return nil
-        }
-        return String(raw[start...end])
     }
 }
 

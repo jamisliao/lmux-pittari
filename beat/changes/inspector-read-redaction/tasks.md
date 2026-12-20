@@ -53,10 +53,10 @@ Swift 6、Swift 5 語言模式、macOS 14+。真實模型限可用的 macOS 26+ 
 
 **檔案**：`Layer2SemanticRedactor.swift`、R。S13、14、16 · KD-09。
 
-- [ ] R 新增 `strictWholeResponse`。對 `{"items":[]`、`{"error":[]}`、`[]extra`、`[][]`、包在 Markdown 圍欄的陣列要求拋出 `failed("invalid-json")`。前後只有 JSON 空白的 `[]` 與欄位值內含方括號的合法陣列須成功。
-- [ ] 跑 B，確認錯誤外層仍被接受。
-- [ ] `SemanticRedactionParser.parseSpansStrict(from: String) throws -> [SemanticRedactionSpan]` 直接解碼完整 UTF-8 的 `[RawSpan]`，移除截取陣列的 helper。維持公開非拋錯入口相容，正式模型只走嚴格入口。
-- [ ] 跑 B。首塊成功、次塊外層損壞時，斷言 `text == layer1.finalText && layer2Hits == 0`、`regex-only/error`，合法空陣列仍為 hybrid。核對後提交。
+- [x] R 新增 `strictWholeResponse`。對 `{"items":[]`、`{"error":[]}`、`[]extra`、`[][]`、包在 Markdown 圍欄的陣列要求拋出 `failed("invalid-json")`。前後只有 JSON 空白的 `[]` 與欄位值內含方括號的合法陣列須成功。
+- [x] 跑 B，確認錯誤外層仍被接受。
+- [x] `SemanticRedactionParser.parseSpansStrict(from: String) throws -> [SemanticRedactionSpan]` 直接解碼完整 UTF-8 的 `[RawSpan]`，移除截取陣列的 helper。維持公開非拋錯入口相容，正式模型只走嚴格入口。
+- [x] 跑 B。首塊成功、次塊外層損壞時，斷言 `text == layer1.finalText && layer2Hits == 0`、`regex-only/error`，合法空陣列仍為 hybrid。核對後提交。
 
 ### Task 29: 遮蔽獨立的 IPv6 未指定位址
 

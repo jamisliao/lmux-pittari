@@ -21,6 +21,7 @@ func runInspectorRedaction() async -> Int32 {
     runTask14IPv6Checks(report)
     await runTask15FixedCategoryChecks(report)
     await runTask16ChunkedScanChecks(report)
+    await strictWholeResponse(report)
     await runTask17IntervalUnionChecks(report)
     await runTask18DiagnosticChecks(report)
     await runTask19BudgetChecks(report)
@@ -1349,6 +1350,43 @@ private func runTask15FixedCategoryChecks(_ report: Report) async {
                  && out.text.contains("[REDACTED_SENSITIVE]")
                  && out.metadata.layer2Hits == 1,
                  "out=\(out.text.debugDescription) meta=\(out.metadata)")
+}
+
+// @feature: inspector-read-redaction.feature
+// @scenario: 無法解析的模型回應不能當作查無機敏資料
+@MainActor
+private func strictWholeResponse(_ report: Report) async {
+    let invalid = [#"{"items":[]"#, #"{"error":[]}"#, "[]extra", "[][]", "```json\n[]\n```"]
+    for (index, response) in invalid.enumerated() {
+        var rejected = false
+        do {
+            _ = try SemanticRedactionParser.parseSpansStrict(from: response)
+        } catch InspectorSemanticRedactionError.failed("invalid-json") {
+            rejected = true
+        } catch {}
+        report.check("strictWholeResponse rejects invalid envelope \(index)", rejected)
+    }
+    let empty = try? SemanticRedactionParser.parseSpansStrict(from: " \t\n[]\r ")
+    let span = #"[{"exactText":"Alice [Smith]","placeholder":"NAME"}]"#
+    let parsed = try? SemanticRedactionParser.parseSpansStrict(from: span)
+    report.check("strictWholeResponse accepts JSON whitespace and brackets in values",
+                 empty == [] && parsed == [SemanticRedactionSpan(exactText: "Alice [Smith]", placeholder: "[REDACTED_NAME]")])
+
+    let env = LocalEnvironmentSnapshot(homePath: nil, username: nil, kubeContext: nil)
+    let input = "Alice [Smith]\ntoken=AKIAIOSFODNN7EXAMPLE"
+    let layer1 = Layer1RegexRedactor.redact(input, env: env)
+    let redactor = InspectorOutputRedactor(
+        semanticRedactor: MockSemanticRedactor { sanitized in
+            try await runChunkedSemanticScan(text: sanitized, maxChars: 18) { chunk, _ in
+                try SemanticRedactionParser.parseSpansStrict(from: chunk.contains("Alice") ? span : #"{"error":[]}"#)
+            }
+        },
+        envProvider: { env }
+    )
+    let result = await redactor.redact(input)
+    report.check("strictWholeResponse discards first chunk when second envelope is invalid",
+                 result.text == layer1.finalText && result.metadata.layer2Hits == 0
+                 && result.metadata.mode == .regexOnly && result.metadata.fallbackReason == .error)
 }
 
 @MainActor
