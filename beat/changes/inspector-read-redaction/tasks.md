@@ -17,7 +17,36 @@ If the main assertion is `toHaveBeenCalledWith`, rewrite to assert on the functi
 
 ---
 
-## 本輪修訂（c281761）
+## 本輪修訂（19a9a0a）
+
+**Spec**：[設計 KD-15、KD-16](design.md) 與 [S24、S25](features/inspector-read-redaction.feature)。只執行 T51、T52。下方 T1–50 與舊驗收紀錄保留作歷史。T49 仍豁免。
+
+## Global Constraints
+
+Swift 6、Swift 5 語言模式、macOS 14+。不改公開介面、第二層降級、CRLF、舊場景結構或驗收上限。每項只提交對應檔案和勾選。B = `App/scripts/apptest.sh --inspector-redaction`，E = `App/scripts/apptest.sh --inspector-terminal cli-control`，C = `swift test --package-path Core`。測試資料限合成，報告只存統計。
+
+## Review Focus
+
+檢查未帶標頭的短 JWT、無命中逾時、有命中逾時、純字母金鑰與 Unicode、密集命中拒絕。最後獨立核對 20 個行為與 5 個 E2E 情境。
+
+### Task 51: 第一層交付前保護（S24、S25）
+
+**檔案**：`App/Sources/LmuxUI/Layer1RedactionRules.swift`、`App/Sources/LmuxUI/Layer1RegexRedactor.swift`、`App/Sources/lmux-apptest/InspectorRedactionTests.swift` 及情境追蹤註解。
+
+- [ ] 在既有測試入口加入 S24、S25 雙向註解與測試，跑 B 先確認失敗。驗證獨立 JWT 的兩種輸出與前後文字。用可控期限覆蓋有、無命中最後交付，兩案均確認 budgetExceeded、模型未收到輸入、呼叫端未收到內容，不依賴 sleep。
+- [ ] 只將 JWT 中段下限降至 3。在兩個非空輸入成功出口補 shouldStop，沿用 budgetExceeded。跑 B 確認新案例轉綠，三項計時另交 T52。提交。
+
+### Task 52: 量測並改善第一層共用掃描（KD-16）
+
+**檔案**：`App/Sources/LmuxUI/Layer1RedactionRules.swift`、`App/Sources/lmux-apptest/InspectorRedactionTests.swift`、`beat/changes/inspector-read-redaction/verify.md`。依賴 T51。
+
+- [ ] 以原始三項測試作回歸基準，同機 Debug 單獨跑 B 三次。臨時分段量測 InputFlags、全部規則匹配（另列 API key）及後續處理，移除探針。記錄每次數據、組態和瓶頸，不從單次失敗推斷原因。
+- [ ] 僅改善已證實的熱點，優先沿用既有連續 UTF-8 掃描。先補缺少的等價性測試，保留純字母金鑰、Unicode、取消及上限。三個計時斷言獨立驗證私鑰全遮、標點逐字保留、密集輸入拒絕。不得放寬門檻或特判樣本。
+- [ ] 無探針版本連跑 B 三次，每案每次均須低於 100 ms。記錄結果和未通過項。跑 E、C 回歸 S01–25，提交並交獨立 verify。
+
+---
+
+## 歷史修訂（c281761）
 
 **Spec**：[提案](proposal.md)、[23 個情境](features/inspector-read-redaction.feature)、[設計 KD-12 至 KD-14](design.md)。只執行 T37–50。T1–36 及[原始驗收結果](verify.md)留作歷史，T35 未完成的隔離帳號驗收由 T49 接續。不得用舊勾選狀態或既有替身通過結果抵銷實機失敗。
 
