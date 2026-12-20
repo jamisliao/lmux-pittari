@@ -2,7 +2,22 @@
 
 > 本文件由 `/upbeat:apply` 完成 Task 8–27 後彙整之實測證據，交由 `/upbeat:verify` 獨立驗證。**未覆寫** `status.yaml` 的 `verification` 欄位。
 
-## 測試環境與版本
+## T35 接續 T26 實機驗收（2026-12-20）— S01 FAIL
+
+候選 `a3e263eaa1266e38c1b94940d10f673e6ea97eac`，macOS 27.0.1（26A434）。以專案 SDK 參數建置 Debug `lmux`、`lmux-cli`。一般 App 使用預設 FoundationModels，未注入模型。暫存 HOME、CFFIXED_USER_HOME、設定、工作目錄及狀態目錄隔離，沿用登入 UID，未驗證獨立 macOS 帳號。停用 shell 歷史與 App 輸出紀錄。中央終端以相同 pane 身分及隔離 socket 開啟 Inspector、送入合成資料，先用 `--raw` 在記憶體確認 11/11 原值存在。以下各讀一次，僅留統計。
+
+| 中央終端命令 | 正例命中 | 漏判 | 負例未逐字保留 | 可觀察解析錯誤 | 降級 | 耗時 | exit | 判定 |
+|---|---|---|---|---|---|---|---|---|
+| `lmux inspector read --json` | 6/6 | 0 | 1/5（SHA） | 0 | 0 | 2930.7 ms | 0 | FAIL |
+| `lmux inspector read` | 5/6 | 內部主機 | 2/5（SHA、UUID） | 0 | 0 | 3428.8 ms | 0 | FAIL |
+
+兩次都遮住 HOME、固定憑證、姓名、地址與帳密，保留檔名、版本、一般錯誤。JSON 為 hybrid，無 fallbackReason，layer1Hits 2、layer2Hits 5 與 7 個遮罩相符，含多出的 PII。純文字有 7 個遮罩。兩次 stderr 皆空。純文字無結構化中繼資料，依輸出及警告判讀。單次結果無法推估長期召回率。
+
+**S03 降級對照**。同版另一個隔離 workspace 使用 `LMUX_HEADLESS=1`。依 `InspectorOutputRedactor.default(headless:)` 此模式固定停用模型。JSON 為 regex-only，fallbackReason unavailable，layer1Hits 2、layer2Hits 0，stderr 空。純文字降級提示只在 stderr。兩次均命中 2/6、漏全部 4 個語意項、誤判 0/5、無可觀察解析錯誤、exit 0，JSON 15.7 ms、純文字 6.4 ms。此對照不計入真實模型結果。
+
+## 歷史紀錄（T8–27，以下 NOT_RUN 為當時狀態）
+
+### 測試環境與版本
 
 - **起始 SHA（Task 8 基準）**：`6bdd43f`（前次設計修訂 `d321830`，前次驗證對象 `b45813d` issues-found=9，嚴格解析已於 `21dd855` 加入）
 - **隔離主線基準 SHA**：`1d6748d`（`/Users/jamisliao/projects/lmux`，`main`）

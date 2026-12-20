@@ -110,10 +110,10 @@ Swift 6、Swift 5 語言模式、macOS 14+。真實模型限可用的 macOS 26+ 
 
 **檔案**：`verify.md`、本計畫 T26。S01、03 · KD-09。依賴 T28–34。
 
-- [ ] T34 結束時固定 T35、36 共用的候選 SHA。使用此版未注入模型的 App 及相符 CLI，在隔離 workspace 放入合成姓名、地址、內部主機、帳密和固定憑證。另用隔離帳號在 App 實際取得的 $HOME 下的合成路徑，避免私人路徑。加入檔名、SHA、UUID、版本、一般錯誤作負例。確認模型可用，停用任何原文輸出紀錄。
-- [ ] 從同一 workspace 的中央終端執行 `lmux inspector read --json` 及 `lmux inspector read`。在本機記憶體比對預期。分報命中、漏判、誤判、解析錯誤、降級、兩種輸出的延遲與退出碼。
-- [ ] 兩次獨立判定。完整成功須路徑、憑證及語意原值皆消失，開發資訊逐字保留。JSON 須 hybrid、無 fallbackReason、命中數符合遮罩。降級時另驗 regex-only、原因為 unavailable、timeout 或 error、layer2Hits 為零。純文字降級提示只可到 stderr。
-- [ ] 只提交去識別統計。未能執行則標 NOT_RUN 並保留 T26 未勾選。完成實測才勾選執行項，漏判照列，不能以 hybrid 或先前獨立探測 1/4 宣告 S01 通過。
+- [ ] T34 結束時固定 T35、36 共用的候選 SHA。使用此版未注入模型的 App 及相符 CLI，在隔離 workspace 放入合成姓名、地址、內部主機、帳密和固定憑證。另用隔離帳號在 App 實際取得的 $HOME 下的合成路徑，避免私人路徑。加入檔名、SHA、UUID、版本、一般錯誤作負例。確認模型可用，停用任何原文輸出紀錄。（已完成環境與資料隔離，未另建 macOS 帳號，故此項保留未勾選。）
+- [x] 從同一 workspace 的中央終端執行 `lmux inspector read --json` 及 `lmux inspector read`。在本機記憶體比對預期。分報命中、漏判、誤判、解析錯誤、降級、兩種輸出的延遲與退出碼。
+- [x] 兩次獨立判定。完整成功須路徑、憑證及語意原值皆消失，開發資訊逐字保留。JSON 須 hybrid、無 fallbackReason、命中數符合遮罩。降級時另驗 regex-only、原因為 unavailable、timeout 或 error、layer2Hits 為零。純文字降級提示只可到 stderr。
+- [x] 只提交去識別統計。未能執行則標 NOT_RUN 並保留 T26 未勾選。完成實測才勾選執行項，漏判照列，不能以 hybrid 或先前獨立探測 1/4 宣告 S01 通過。
 
 ### Task 36: 回歸對照與驗證交接
 
@@ -325,7 +325,7 @@ Swift 6、Swift 5 語言模式、macOS 14+。真實模型限可用的 macOS 26+ 
 **檔案**：verify.md（證據）。**依據**：INV-04、05、08 · 依賴 23–25。
 
 - [x] 記錄 macOS、Apple Intelligence 可用性及模型路徑。用隔離測試 workspace 和合成人名、地址、憑證、檔名與版本，禁止使用私人資料。
-- [ ] 使用未注入 mock 的 App，在同一 workspace 執行 lmux inspector read --json 與純文字讀取，對照合成標註，僅記統計。
+- [x] 使用未注入 mock 的 App，在同一 workspace 執行 lmux inspector read --json 與純文字讀取，對照合成標註，僅記統計。
 - [x] 分報漏判、誤判、解析錯誤、降級與延遲。不可用標 NOT_RUN，mock 成功不算實機通過。
 - [x] 核對成果與退出碼，依共通規則提交。
 
