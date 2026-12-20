@@ -175,12 +175,14 @@
     而且 語意命中數只計實際輸出的人名遮罩
 
   @behavior @error-handling
+  # @covered-by: App/Sources/lmux-apptest/InspectorRedactionTests.swift
   場景: 外觀相同的請求識別碼和存取權杖依用途分別處理
     假設 請求識別碼和存取權杖是不同的 UUID
     當 本機模型不可用且呼叫端預設讀取
     那麼 請求識別碼應逐字保留，存取權杖應完整遮蔽
 
   @behavior @edge-case
+  # @covered-by: App/Sources/lmux-apptest/InspectorRedactionTests.swift
   場景: 同一個值同時用作請求識別碼與憑證時遮蔽所有副本
     假設 同一個 UUID 先出現在請求識別碼，後用作存取權杖，又出現在一般訊息中
     而且 另一個不同的 UUID 只用作請求識別碼
@@ -189,6 +191,7 @@
     而且 另一個請求識別碼應逐字保留
 
   @behavior @edge-case
+  # @covered-by: App/Sources/lmux-apptest/InspectorRedactionTests.swift
   場景: 憑證先出現時也不能從後續提交資訊取回相同的值
     假設 存取權杖與後續 Git 提交雜湊逐字相同
     當 語意掃描完成且沒有命中

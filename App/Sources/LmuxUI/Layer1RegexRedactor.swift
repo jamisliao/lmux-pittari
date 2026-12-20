@@ -130,6 +130,21 @@ public enum Layer1RegexRedactor {
             intervals.append(contentsOf: hostMatches)
         }
 
+        // 6. Inline credential fields and all verbatim copies in this snapshot (KD-13 / KD-14).
+        guard let fields = scanFields(in: text, limit: maxIntervals) else {
+            return .failure(.budgetExceeded)
+        }
+        if !fields.credentials.isEmpty {
+            guard let copyMatches = findCredentialCopies(
+                in: text,
+                credentials: fields.credentials,
+                remainingBudget: maxIntervals - intervals.count
+            ) else {
+                return .failure(.budgetExceeded)
+            }
+            intervals.append(contentsOf: copyMatches)
+        }
+
         let merged = mergeNonOverlapping(intervals)
         let windowed: [MatchInterval] = merged.compactMap { item in
             let s = max(item.start, reqStart)

@@ -71,9 +71,9 @@ T37–39 內部掃描函式簽名皆另加末參數 `shouldStop: () -> Bool = { 
 
 **檔案**：新增 `Layer1CredentialCopies.swift`、修改 `Layer1RegexRedactor.swift`、R。依賴 T38。S20–22、S08、S16 · KD-14。
 
-- [ ] R 加 `credentialCopies`。不同 UUID 且模型不可用只遮權杖。S21 停用模型，同 UUID 依序為 request_id、api_token、一般文字，三處皆遮且同一輸入中另一個不同的 request_id 逐字保留。先有 access_token 再有相同 commit，模型回空陣列時 `layer1Hits == 2 && layer2Hits == 0`。跑 B 重現。
-- [ ] 在合併前呼叫 T38 一次。以 `findCredentialCopies(in: String, credentials: [NSRange], remainingBudget: Int) -> [MatchInterval]?` 找出全部逐字副本，固定 CREDENTIAL 遮罩。以原始 UTF-16 單元去重，採有界多模式搜尋，避免每值重掃全文。索引配置前限制總長與節點數，命中先查剩餘預算，失敗傳 budgetExceeded。
-- [ ] 跑 B。驗證 T38 的重疊欄位及其獨立副本都遮蔽。交換順序，涵蓋前文才有欄名、相鄰、重疊、嵌入、共同前綴、大小寫差異、NFC/NFD 及舊遮罩重疊。原值不進模型或回應，僅計請求內合併結果。不同讀取不繼承，超限不得輸出部分文字。
+- [x] R 加 `credentialCopies`。不同 UUID 且模型不可用只遮權杖。S21 停用模型，同 UUID 依序為 request_id、api_token、一般文字，三處皆遮且同一輸入中另一個不同的 request_id 逐字保留。先有 access_token 再有相同 commit，模型回空陣列時 `layer1Hits == 2 && layer2Hits == 0`。跑 B 重現。
+- [x] 在合併前呼叫 T38 一次。以 `findCredentialCopies(in: String, credentials: [NSRange], remainingBudget: Int) -> [MatchInterval]?` 找出全部逐字副本，固定 CREDENTIAL 遮罩。以原始 UTF-16 單元去重，採有界多模式搜尋，避免每值重掃全文。索引配置前限制總長與節點數，命中先查剩餘預算，失敗傳 budgetExceeded。
+- [x] 跑 B。驗證 T38 的重疊欄位及其獨立副本都遮蔽。交換順序，涵蓋前文才有欄名、相鄰、重疊、嵌入、共同前綴、大小寫差異、NFC/NFD 及舊遮罩重疊。原值不進模型或回應，僅計請求內合併結果。不同讀取不繼承，超限不得輸出部分文字。
 
 ### Task 40: 將保留位置映射到第一層輸出
 

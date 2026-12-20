@@ -31,6 +31,7 @@ func runInspectorRedaction() async -> Int32 {
     await runTask24CancelAndConcurrencyChecks(report)
     await internalHostBoundary(report)
     runFieldBoundariesChecks(report)
+    await runCredentialCopiesChecks(report)
 
     print("\nRESULT: \(report.failed == 0 ? "PASS" : "FAIL") (\(report.passed)/\(report.passed + report.failed) checks passed)")
     return report.failed == 0 ? 0 : 1
@@ -2524,4 +2525,144 @@ private func runFieldBoundariesChecks(_ report: Report) {
                  && overflowOne == nil
                  && stopped == nil,
                  "zeroEmpty=\(zeroEmpty != nil) zeroOverflow=\(zeroOverflow == nil) exactTwo=\(exactTwo != nil) overflowOne=\(overflowOne == nil) stopped=\(stopped == nil)")
+}
+
+// @feature: inspector-read-redaction.feature
+// @scenario: 外觀相同的請求識別碼和存取權杖依用途分別處理
+// @scenario: 同一個值同時用作請求識別碼與憑證時遮蔽所有副本
+// @scenario: 憑證先出現時也不能從後續提交資訊取回相同的值
+@MainActor
+private func runCredentialCopiesChecks(_ report: Report) async {
+    let emptyEnv = LocalEnvironmentSnapshot(homePath: nil, username: nil, kubeContext: nil)
+    let unavailRedactor = InspectorOutputRedactor(
+        semanticRedactor: UnavailableSemanticRedactor(),
+        envProvider: { emptyEnv },
+        logSink: { _ in }
+    )
+    let emptyModelRedactor = InspectorOutputRedactor(
+        semanticRedactor: MockSemanticRedactor { _ in [] },
+        envProvider: { emptyEnv },
+        logSink: { _ in }
+    )
+
+    let uuidA = "550e8400-e29b-41d4-a716-446655440000"
+    let uuidB = "6ba7b810-9dad-11d1-80b4-00c04fd430c8"
+    let sha = "0123456789abcdef0123456789abcdef01234567"
+
+    // 1. S20: Distinct UUIDs for request_id and access_token when model is unavailable.
+    let s20Input = "request_id=\(uuidA)\naccess_token=\(uuidB)"
+    let s20Out = await unavailRedactor.redact(s20Input)
+    report.check("credentialCopies keeps distinct request_id while redacting access_token when unavailable (S20)",
+                 s20Out.text == "request_id=\(uuidA)\naccess_token=[REDACTED_CREDENTIAL]"
+                 && s20Out.metadata.mode == .regexOnly
+                 && s20Out.metadata.fallbackReason == .unavailable
+                 && s20Out.metadata.layer1Hits == 1
+                 && s20Out.metadata.layer2Hits == 0,
+                 "out=\(s20Out.text.debugDescription) meta=\(s20Out.metadata)")
+
+    // 2. S21: Same UUID appears as request_id, then api_token, then plain text; distinct request_id kept.
+    let s21Input = "request_id=\(uuidA)\napi_token=\(uuidA)\nmsg \(uuidA)\nrequest_id=\(uuidB)"
+    let s21Out = await unavailRedactor.redact(s21Input)
+    report.check("credentialCopies redacts all copies of shared UUID and preserves distinct request_id (S21)",
+                 s21Out.text == "request_id=[REDACTED_CREDENTIAL]\napi_token=[REDACTED_CREDENTIAL]\nmsg [REDACTED_CREDENTIAL]\nrequest_id=\(uuidB)"
+                 && !s21Out.text.contains(uuidA)
+                 && s21Out.metadata.layer1Hits == 3
+                 && s21Out.metadata.layer2Hits == 0,
+                 "out=\(s21Out.text.debugDescription) meta=\(s21Out.metadata)")
+
+    // 3. S22: Credential appears first, followed by identical commit SHA; model returns empty array.
+    let s22Input = "access_token=\(sha)\ncommit=\(sha)"
+    let s22Out = await emptyModelRedactor.redact(s22Input)
+    report.check("credentialCopies redacts commit SHA matching earlier access_token with layer1Hits==2 (S22)",
+                 s22Out.text == "access_token=[REDACTED_CREDENTIAL]\ncommit=[REDACTED_CREDENTIAL]"
+                 && s22Out.metadata.mode == .hybrid
+                 && s22Out.metadata.layer1Hits == 2
+                 && s22Out.metadata.layer2Hits == 0,
+                 "out=\(s22Out.text.debugDescription) meta=\(s22Out.metadata)")
+
+    // 4. Overlapping credential fields and their independent copies.
+    let overlapInput = "password api_token=VAL99\ncopy1 api_token=VAL99\ncopy2 VAL99"
+    let overlapOut = Layer1RegexRedactor.redact(overlapInput, env: emptyEnv)
+    report.check("credentialCopies redacts overlapping credential fields and their independent copies",
+                 !overlapOut.finalText.contains("VAL99")
+                 && overlapOut.finalText == "password [REDACTED_CREDENTIAL]\ncopy1 [REDACTED_CREDENTIAL]\ncopy2 [REDACTED_CREDENTIAL]"
+                 && overlapOut.hitCount == 3,
+                 "hits=\(overlapOut.hitCount) out=\(overlapOut.finalText.debugDescription)")
+
+    // 5. Credential field only in scrollback before requestedRange; model sees only ***; no cross-request leak.
+    let withPrefix = "api_token=PRETOK42\n---window---\nlog=PRETOK42 ok"
+    let winStart = withPrefix.range(of: "log=")!.lowerBound
+    let seenBox = LogCollector()
+    let spyRedactor = InspectorOutputRedactor(
+        semanticRedactor: MockSemanticRedactor { text in
+            seenBox.append(text)
+            return []
+        },
+        envProvider: { emptyEnv },
+        logSink: { _ in }
+    )
+    let sliced = await spyRedactor.redact(withPrefix, requestedRange: winStart..<withPrefix.endIndex)
+    let secondRead = await spyRedactor.redact("next request PRETOK42")
+    report.check("credentialCopies uses scrollback context without leaking prefix, hides value from model, and does not persist across reads",
+                 sliced.text == "log=[REDACTED_CREDENTIAL] ok"
+                 && sliced.metadata.layer1Hits == 1
+                 && seenBox.lines.first == "log=*** ok"
+                 && !(seenBox.lines.first ?? "").contains("PRETOK42")
+                 && secondRead.text == "next request PRETOK42"
+                 && secondRead.metadata.layer1Hits == 0,
+                 "sliced=\(sliced.text.debugDescription) llm=\(String(describing: seenBox.lines.first)) second=\(secondRead.text.debugDescription)")
+
+    // 6. Case sensitivity, NFC vs NFD, adjacent, overlapping, embedded, common prefix.
+    let nfc = "caf\u{00E9}"
+    let nfd = "cafe\u{0301}"
+    let edgeInput = [
+        "password=\(nfc)",
+        "nfc=\(nfc) nfd=\(nfd)",
+        "password=Abc",
+        "case=abc embed=xAbcy adj=AbcAbc prefix=Ab",
+        "password=aa",
+        "ov=aaa",
+    ].joined(separator: "\n")
+    let edgeOut = Layer1RegexRedactor.redact(edgeInput, env: emptyEnv)
+    report.check("credentialCopies distinguishes case and NFC/NFD while redacting adjacent, embedded, and overlapping copies",
+                 edgeOut.finalText.contains("nfc=[REDACTED_CREDENTIAL] nfd=\(nfd)")
+                 && edgeOut.finalText.contains("case=abc embed=x[REDACTED_CREDENTIAL]y adj=[REDACTED_CREDENTIAL][REDACTED_CREDENTIAL] prefix=Ab")
+                 && edgeOut.finalText.contains("ov=[REDACTED_CREDENTIAL]"),
+                 "out=\(edgeOut.finalText.debugDescription)")
+
+    // 7. Overlap with existing Layer 1 mask (email) coalesces without leaking either value.
+    let mailOverlap = "password=alice@corp\ncontact alice@corp.example"
+    let mailOut = Layer1RegexRedactor.redact(mailOverlap, env: emptyEnv)
+    report.check("credentialCopies coalesces overlap with existing Layer 1 email mask",
+                 !mailOut.finalText.contains("alice@corp")
+                 && !mailOut.finalText.contains("example")
+                 && mailOut.finalText == "password=[REDACTED_CREDENTIAL]\ncontact [REDACTED_EMAIL]",
+                 "out=\(mailOut.finalText.debugDescription)")
+
+    // 8. Budget overflow fails closed with no partial text; shouldStop aborts cleanly.
+    let budgetInput = "password=x\n" + String(repeating: "x", count: 20)
+    let budgetRes = Layer1RegexRedactor.redactBounded(budgetInput, env: emptyEnv, maxIntervals: 5)
+    let directStopped = Layer1RegexRedactor.findCredentialCopies(
+        in: "password=tok\ntok",
+        credentials: [NSRange(location: 9, length: 3)],
+        remainingBudget: 10,
+        shouldStop: { true }
+    )
+    let directTrieOverflow = Layer1RegexRedactor.findCredentialCopies(
+        in: "password=abcdef\nabcdef",
+        credentials: [NSRange(location: 9, length: 6)],
+        remainingBudget: 10,
+        maxTrieNodes: 3
+    )
+    let directUnitOverflow = Layer1RegexRedactor.findCredentialCopies(
+        in: "password=abcdef\nabcdef",
+        credentials: [NSRange(location: 9, length: 6)],
+        remainingBudget: 10,
+        maxPatternUTF16Units: 4
+    )
+    var isBudgetExceeded = false
+    if case .failure(.budgetExceeded) = budgetRes { isBudgetExceeded = true }
+    report.check("credentialCopies fails closed on match, node, and pattern-unit budgets and honors shouldStop",
+                 isBudgetExceeded && directStopped == nil && directTrieOverflow == nil && directUnitOverflow == nil,
+                 "budget=\(isBudgetExceeded) stopped=\(directStopped == nil) trie=\(directTrieOverflow == nil) units=\(directUnitOverflow == nil)")
 }
