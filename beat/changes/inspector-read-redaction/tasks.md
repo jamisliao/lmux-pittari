@@ -62,9 +62,9 @@ Swift 6、Swift 5 語言模式、macOS 14+。真實模型限可用的 macOS 26+ 
 
 **檔案**：`Layer1Scanners.swift`、`Layer1RedactionRules.swift`、R。S09 · KD-10。
 
-- [ ] 修改 T14 反例並跑 B。要求 `bare=:: [::] Foo::Bar` 產生 `bare=[REDACTED_IP] [[REDACTED_IP]] Foo::Bar`，恰好兩次命中。確認舊版漏判。
-- [ ] `findIPv6Addresses(in:remainingBudget:)` 放行長度 2 的候選，`isValidIPv6(_:)` 移除硬編碼排除。保留邊界、系統解析器及區間上限。
-- [ ] 跑 B。另驗證 `::1`、全字母地址仍遮蔽，時間、`:::` 及識別字保持原樣。核對後提交。
+- [x] 修改 T14 反例並跑 B。要求 `bare=:: [::] Foo::Bar` 產生 `bare=[REDACTED_IP] [[REDACTED_IP]] Foo::Bar`，恰好兩次命中。確認舊版漏判。
+- [x] `findIPv6Addresses(in:remainingBudget:)` 放行長度 2 的候選，`isValidIPv6(_:)` 移除硬編碼排除。保留邊界、系統解析器及區間上限。
+- [x] 跑 B。另驗證 `::1`、全字母地址仍遮蔽，時間、`:::` 及識別字保持原樣。核對後提交。
 
 ### Task 30: 在 Inspector 快照入口限制行數
 

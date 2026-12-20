@@ -1275,13 +1275,22 @@ private func runTask14IPv6Checks(_ report: Report) {
                  && validOut.hitCount == 6,
                  "final=\(validOut.finalText.debugDescription) hits=\(validOut.hitCount)")
 
+    // @feature: inspector-read-redaction.feature
+    // @scenario: 完整與壓縮形式的 IPv6 地址受到相同保護
+    let unspecified = Layer1RegexRedactor.redact("bare=:: [::] Foo::Bar", env: emptyEnv)
+    report.check("Task 29 standalone unspecified IPv6 addresses redacted twice",
+                 unspecified.finalText == "bare=[REDACTED_IP] [[REDACTED_IP]] Foo::Bar"
+                 && unspecified.llmText == "bare=*** [***] Foo::Bar"
+                 && unspecified.hitCount == 2,
+                 "hits=\(unspecified.hitCount)")
+
     let negativeInput = [
         "sym=Foo::Bar::baz",
         "time=12:34:56",
         "tooMany=1:2:3:4:5:6:7:8:9",
         "badHex=2001:db8::zzzz",
         "doubleCompress=2001::db8::1",
-        "bare=::"
+        "invalid=:::"
     ].joined(separator: "\n")
     let negOut = Layer1RegexRedactor.redact(negativeInput, env: emptyEnv)
     report.check("Task 14 invalid IPv6 candidates and code symbols preserved verbatim",

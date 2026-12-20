@@ -70,7 +70,7 @@ extension Layer1RegexRedactor {
                     utf16 &+= 1
                 }
                 let tokenLen = i - startByte
-                guard colons >= 2, tokenLen >= 3, tokenLen <= 45 else { continue }
+                guard colons >= 2, tokenLen <= 45 else { continue }
                 if startByte > 0 && isIPv6BoundaryRejectByte(bytes[startByte - 1]) { continue }
                 if i < len && isIPv6BoundaryRejectByte(bytes[i]) { continue }
                 let candidate = String(decoding: UnsafeBufferPointer(rebasing: bytes[startByte..<i]), as: UTF8.self)

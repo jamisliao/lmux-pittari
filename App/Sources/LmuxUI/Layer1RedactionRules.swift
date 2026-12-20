@@ -106,7 +106,7 @@ extension Layer1RegexRedactor {
     }
 
     static func isValidIPv6(_ raw: String) -> Bool {
-        guard raw != "::", raw.contains(":") else { return false }
+        guard raw.contains(":") else { return false }
         var addr = in6_addr()
         return raw.withCString { cstr in
             inet_pton(AF_INET6, cstr, &addr) == 1
