@@ -141,11 +141,11 @@ Swift 6、Swift 5 語言模式、macOS 14+。真實模型限可用的 macOS 26+ 
 
 **檔案**：Layer2SemanticRedactor.swift、R。**依據**：S10 · INV-04、08 · KD-06。
 
-- [ ] 逐一測五種分類、完整舊標籤、未知英數機敏值、空分類及標點，並驗證虛構命中不會新增文字。
-- [ ] 執行 B，確認缺陷或記錄已有保護。
-- [ ] normalizePlaceholder 只映射 CREDENTIAL、NAME、ADDRESS、PII、INTERNAL_HOST 及固定包裝。其他字串回 [REDACTED_SENSITIVE]。同一規則用於模型與注入結果。
-- [ ] 執行 B。原值和任意分類文字均不可經標籤回填。通用遮罩重複正規化仍一致。
-- [ ] 核對成果與退出碼，依共通規則提交。
+- [x] 逐一測五種分類、完整舊標籤、未知英數機敏值、空分類及標點，並驗證虛構命中不會新增文字。
+- [x] 執行 B，確認缺陷或記錄已有保護。
+- [x] normalizePlaceholder 只映射 CREDENTIAL、NAME、ADDRESS、PII、INTERNAL_HOST 及固定包裝。其他字串回 [REDACTED_SENSITIVE]。同一規則用於模型與注入結果。
+- [x] 執行 B。原值和任意分類文字均不可經標籤回填。通用遮罩重複正規化仍一致。
+- [x] 核對成果與退出碼，依共通規則提交。
 
 ### Task 16: 分塊解析與整層提交
 

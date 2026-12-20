@@ -92,6 +92,7 @@
 
   # 語意結果與輸出完整性
   @behavior @error-handling
+  # @covered-by: App/Sources/lmux-apptest/InspectorRedactionTests.swift
   場景: 模型將機敏值誤填為未知分類
     假設 模型正確指出機敏文字，卻把該值填入未知分類
     當 預設讀取輸出

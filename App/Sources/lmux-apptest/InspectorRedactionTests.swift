@@ -19,6 +19,7 @@ func runInspectorRedaction() async -> Int32 {
     runTask11WindowSlicingChecks(report)
     runTask13HeaderChecks(report)
     runTask14IPv6Checks(report)
+    await runTask15FixedCategoryChecks(report)
 
     print("\nRESULT: \(report.failed == 0 ? "PASS" : "FAIL") (\(report.passed)/\(report.passed + report.failed) checks passed)")
     return report.failed == 0 ? 0 : 1
@@ -647,7 +648,7 @@ private func runTask4HybridChecks(_ report: Report) async {
                  && hybridOut.text.contains("[REDACTED_PHONE]")
                  && hybridOut.text.contains("[REDACTED_API_KEY]")
                  && hybridOut.text.contains("my_foo_bar")
-                 && hybridOut.text.contains("[REDACTED_SUB] ok"),
+                 && hybridOut.text.contains("[REDACTED_SENSITIVE] ok"),
                  "out=\(hybridOut.text.debugDescription) meta=\(hybridOut.metadata)")
 
     // Synchronous Layer 1-only helper.
@@ -1256,4 +1257,67 @@ private func runTask14IPv6Checks(_ report: Report) {
     report.check("Task 14 invalid IPv6 candidates and code symbols preserved verbatim",
                  negOut.finalText == negativeInput && negOut.hitCount == 0,
                  "final=\(negOut.finalText.debugDescription) hits=\(negOut.hitCount)")
+}
+
+@MainActor
+private func runTask15FixedCategoryChecks(_ report: Report) async {
+    let emptyEnv = LocalEnvironmentSnapshot(homePath: nil, username: nil, kubeContext: nil)
+
+    // @scenario: 模型將機敏值誤填為未知分類
+    let secretText = "secretValue987"
+    let json = """
+        [
+          {"exactText": "alphaCred", "placeholder": "CREDENTIAL"},
+          {"exactText": "betaName", "placeholder": "[REDACTED_NAME]"},
+          {"exactText": "gammaAddr", "placeholder": "redacted_address"},
+          {"exactText": "deltaPii", "placeholder": "[pii]"},
+          {"exactText": "epsilonHost", "placeholder": "[REDACTED_INTERNAL_HOST]"},
+          {"exactText": "\(secretText)", "placeholder": "\(secretText)"},
+          {"exactText": "emptyCat", "placeholder": ""},
+          {"exactText": "punctCat", "placeholder": "!!!"},
+          {"exactText": "alreadyGeneric", "placeholder": "[REDACTED_SENSITIVE]"},
+          {"exactText": "notPresentInInput", "placeholder": "NAME"}
+        ]
+        """
+    let parsed = (try? SemanticRedactionParser.parseSpansStrict(from: json)) ?? []
+    let expectedPlaceholders: [String: String] = [
+        "alphaCred": "[REDACTED_CREDENTIAL]",
+        "betaName": "[REDACTED_NAME]",
+        "gammaAddr": "[REDACTED_ADDRESS]",
+        "deltaPii": "[REDACTED_PII]",
+        "epsilonHost": "[REDACTED_INTERNAL_HOST]",
+        secretText: "[REDACTED_SENSITIVE]",
+        "emptyCat": "[REDACTED_SENSITIVE]",
+        "punctCat": "[REDACTED_SENSITIVE]",
+        "alreadyGeneric": "[REDACTED_SENSITIVE]",
+    ]
+    var mapOk = parsed.count == 10
+    for span in parsed {
+        if let want = expectedPlaceholders[span.exactText], span.placeholder != want {
+            mapOk = false
+        }
+    }
+    let normalizedTwice = SemanticRedactionParser.normalizePlaceholder("[REDACTED_SENSITIVE]")
+    report.check("Task 15 normalizePlaceholder maps only 5 fixed categories and falls back to [REDACTED_SENSITIVE]",
+                 mapOk && normalizedTwice == "[REDACTED_SENSITIVE]",
+                 "parsed=\(parsed) twice=\(String(describing: normalizedTwice))")
+
+    let input = "alphaCred betaName gammaAddr deltaPii epsilonHost \(secretText) emptyCat punctCat alreadyGeneric"
+    let redactor = InspectorOutputRedactor(
+        semanticRedactor: MockSemanticRedactor { _ in
+            [
+                SemanticRedactionSpan(exactText: secretText, placeholder: secretText),
+                SemanticRedactionSpan(exactText: "notPresentInInput", placeholder: "NAME"),
+            ]
+        },
+        envProvider: { emptyEnv }
+    )
+    let out = await redactor.redact(input)
+    report.check("Task 15 unknown category from injected model result becomes [REDACTED_SENSITIVE] without echoing secret or phantom span",
+                 !out.text.contains(secretText)
+                 && !out.text.contains("REDACTED_SECRETVALUE987")
+                 && !out.text.contains("notPresentInInput")
+                 && out.text.contains("[REDACTED_SENSITIVE]")
+                 && out.metadata.layer2Hits == 1,
+                 "out=\(out.text.debugDescription) meta=\(out.metadata)")
 }

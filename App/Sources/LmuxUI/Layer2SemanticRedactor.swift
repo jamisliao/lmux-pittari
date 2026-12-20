@@ -63,16 +63,21 @@ public enum SemanticRedactionParser {
         var results: [SemanticRedactionSpan] = []
         for item in decoded {
             let exact = item.exactText.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard isValidExactSpan(exact),
-                  let placeholder = normalizePlaceholder(item.placeholder) else {
+            guard isValidExactSpan(exact) else {
                 continue
             }
+            let placeholder = normalizePlaceholder(item.placeholder)
             if seen.insert(exact).inserted {
                 results.append(SemanticRedactionSpan(exactText: exact, placeholder: placeholder))
             }
         }
         return results
     }
+
+    static let genericPlaceholder = "[REDACTED_SENSITIVE]"
+    private static let allowedCategories: Set<String> = [
+        "CREDENTIAL", "NAME", "ADDRESS", "PII", "INTERNAL_HOST"
+    ]
 
     static func isValidExactSpan(_ exact: String) -> Bool {
         guard !exact.isEmpty, !exact.contains("***") else { return false }
@@ -89,7 +94,7 @@ public enum SemanticRedactionParser {
         return exact.count >= 3
     }
 
-    static func normalizePlaceholder(_ raw: String) -> String? {
+    static func normalizePlaceholder(_ raw: String) -> String {
         var core = raw.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
         if core.hasPrefix("[") && core.hasSuffix("]") {
             core = String(core.dropFirst().dropLast())
@@ -97,14 +102,10 @@ public enum SemanticRedactionParser {
         if core.hasPrefix("REDACTED_") {
             core = String(core.dropFirst("REDACTED_".count))
         }
-        let cleaned = core.map { ch -> Character in
-            (ch.isASCII && (ch.isLetter || ch.isNumber)) ? ch : "_"
+        if allowedCategories.contains(core) {
+            return "[REDACTED_\(core)]"
         }
-        let collapsed = String(cleaned)
-            .split(separator: "_", omittingEmptySubsequences: true)
-            .joined(separator: "_")
-        guard !collapsed.isEmpty else { return nil }
-        return "[REDACTED_\(collapsed)]"
+        return genericPlaceholder
     }
 
     private static func extractJSONArray(from raw: String) -> String? {

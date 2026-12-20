@@ -165,10 +165,10 @@ public struct InspectorOutputRedactor: Sendable {
                                     initialProtectedRanges: [Range<String.Index>]) -> (String, Int) {
         let validSpans = spans.compactMap { span -> SemanticRedactionSpan? in
             let exact = span.exactText.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard SemanticRedactionParser.isValidExactSpan(exact),
-                  let placeholder = SemanticRedactionParser.normalizePlaceholder(span.placeholder) else {
+            guard SemanticRedactionParser.isValidExactSpan(exact) else {
                 return nil
             }
+            let placeholder = SemanticRedactionParser.normalizePlaceholder(span.placeholder)
             return SemanticRedactionSpan(exactText: exact, placeholder: placeholder)
         }
         .sorted { $0.exactText.count > $1.exactText.count }
