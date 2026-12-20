@@ -178,6 +178,21 @@ public struct UnavailableSemanticRedactor: InspectorSemanticRedactor {
     }
 }
 
+private let closingTagRegex = try! NSRegularExpression(
+    pattern: #"</\s*TERMINAL_OUTPUT\s*>"#,
+    options: [.caseInsensitive]
+)
+
+func makeRedactionPrompt(_ chunk: String) -> String {
+    let nsChunk = chunk as NSString
+    let safeChunk = closingTagRegex.stringByReplacingMatches(
+        in: chunk,
+        range: NSRange(location: 0, length: nsChunk.length),
+        withTemplate: NSRegularExpression.escapedTemplate(for: "<\\/TERMINAL_OUTPUT>")
+    )
+    return "<TERMINAL_OUTPUT>\n\(safeChunk)\n</TERMINAL_OUTPUT>"
+}
+
 #if canImport(FoundationModels)
 @available(macOS 26.0, *)
 public struct AppleSemanticRedactor: InspectorSemanticRedactor {
@@ -204,11 +219,6 @@ public struct AppleSemanticRedactor: InspectorSemanticRedactor {
         return false
     }
 
-    private static let closingTagRegex = try! NSRegularExpression(
-        pattern: #"</\s*TERMINAL_OUTPUT\s*>"#,
-        options: [.caseInsensitive]
-    )
-
     public func detectSensitiveSpans(in sanitizedText: String) async throws -> [SemanticRedactionSpan] {
         try await detectSensitiveSpans(
             in: sanitizedText,
@@ -234,13 +244,7 @@ public struct AppleSemanticRedactor: InspectorSemanticRedactor {
             try await Self.gate.run(timeout: budget) {
                 do {
                     let session = LanguageModelSession(instructions: Self.instructions)
-                    let nsChunk = chunk as NSString
-                    let safeChunk = Self.closingTagRegex.stringByReplacingMatches(
-                        in: chunk,
-                        range: NSRange(location: 0, length: nsChunk.length),
-                        withTemplate: "<\\/TERMINAL_OUTPUT>"
-                    )
-                    let prompt = "<TERMINAL_OUTPUT>\n\(safeChunk)\n</TERMINAL_OUTPUT>"
+                    let prompt = makeRedactionPrompt(chunk)
                     let response = try await session.respond(
                         to: prompt,
                         options: GenerationOptions(maximumResponseTokens: 400)

@@ -86,9 +86,9 @@ Swift 6、Swift 5 語言模式、macOS 14+。真實模型限可用的 macOS 26+ 
 
 **檔案**：`Layer2SemanticRedactor.swift`、R。S04、16 · INV-04、08。
 
-- [ ] R 新增 `promptDelimiter`。輸入重複及混合大小寫的結束標籤、反斜線與換行。以正式組字路徑斷言忽略大小寫後只有一個真正結束標籤且位於末尾。跑 B 重現。
-- [ ] 抽出內部純函式 `makeRedactionPrompt(_ chunk: String) -> String`，由正式 session 使用。用 `NSRegularExpression.escapedTemplate(for:)` 保留替換字面值中的反斜線。只改模型輸入。
-- [ ] 跑 B。逐字比對完整提示，保留標籤兩側姓名、反斜線、換行與中繼遮罩。替身回報標籤後的人名，驗證最終文字遮蔽姓名且保留原標籤，錯誤紀錄無 prompt。核對後提交。
+- [x] R 新增 `promptDelimiter`。輸入重複及混合大小寫的結束標籤、反斜線與換行。以正式組字路徑斷言忽略大小寫後只有一個真正結束標籤且位於末尾。跑 B 重現。
+- [x] 抽出內部純函式 `makeRedactionPrompt(_ chunk: String) -> String`，由正式 session 使用。用 `NSRegularExpression.escapedTemplate(for:)` 保留替換字面值中的反斜線。只改模型輸入。
+- [x] 跑 B。逐字比對完整提示，保留標籤兩側姓名、反斜線、換行與中繼遮罩。替身回報標籤後的人名，驗證最終文字遮蔽姓名且保留原標籤，錯誤紀錄無 prompt。核對後提交。
 
 ### Task 33: 限制測試失敗輸出
 
