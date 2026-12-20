@@ -78,9 +78,9 @@ Swift 6、Swift 5 語言模式、macOS 14+。真實模型限可用的 macOS 26+ 
 
 **檔案**：`Layer1Scanners.swift`、R。S07 · KD-05、11。
 
-- [ ] R 新增 `denseHeaders`。先以小樣本量測倍增成本，再測同一行反覆出現 Cookie、Set-Cookie、Authorization 及多組獨立帶引號的 shell 參數。逐字比對 finalText 和 llmText，所有值含尾端皆遮蔽，參數間、行尾的一般參數及下一行完整保留。
-- [ ] 跑 B 記錄基準。在 `findHTTPHeaderValues(in:nsText:fullRange:remainingBudget:)` 重用行尾，跳過已完整覆蓋的內部標頭，保留外層引號後的獨立參數。先檢查可用區間再加入結果。
-- [ ] 跑 B。修正前後同機比較相同倍增樣本，分開量單一值內重複標頭、未超限的多組引號參數。若仍呈平方成長須查明原因。另擴至 1 MiB，分報密集樣本時間、峰值記憶體與超限拒絕。保留 T25 兩個各低於 100 ms 的測試，禁止用放寬預算消除失敗。核對後提交。
+- [x] R 新增 `denseHeaders`。先以小樣本量測倍增成本，再測同一行反覆出現 Cookie、Set-Cookie、Authorization 及多組獨立帶引號的 shell 參數。逐字比對 finalText 和 llmText，所有值含尾端皆遮蔽，參數間、行尾的一般參數及下一行完整保留。
+- [x] 跑 B 記錄基準。在 `findHTTPHeaderValues(in:nsText:fullRange:remainingBudget:)` 重用行尾，跳過已完整覆蓋的內部標頭，保留外層引號後的獨立參數。先檢查可用區間再加入結果。
+- [x] 跑 B。修正前後同機比較相同倍增樣本，分開量單一值內重複標頭、未超限的多組引號參數。若仍呈平方成長須查明原因。另擴至 1 MiB，分報密集樣本時間、峰值記憶體與超限拒絕。保留 T25 兩個各低於 100 ms 的測試，禁止用放寬預算消除失敗。核對後提交。
 
 ### Task 32: 保護模型提示區塊
 

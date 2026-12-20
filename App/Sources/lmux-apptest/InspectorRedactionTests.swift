@@ -1234,6 +1234,31 @@ private func runTask11WindowSlicingChecks(_ report: Report) {
 private func runTask13HeaderChecks(_ report: Report) {
     let emptyEnv = LocalEnvironmentSnapshot(homePath: nil, username: nil, kubeContext: nil)
 
+    // @feature: inspector-read-redaction.feature
+    // @scenario: 超長標頭不殘留憑證尾端
+    let nested = "Cookie: a Set-Cookie: b Authorization: c "
+    let quoted = #"-H 'Cookie: a' --one -H "Set-Cookie: b" --two -H 'Authorization: c' "#
+    let denseHeaders = "curl -H 'Cookie: " + String(repeating: nested, count: 256) + "tail' "
+    let suffix = "--verbose\nSAFE_NEXT"
+    let input = denseHeaders + String(repeating: quoted, count: 128) + suffix
+    let expectedGroup = #"-H 'Cookie: [REDACTED_COOKIE]' --one -H "Set-Cookie: [REDACTED_COOKIE]" --two -H 'Authorization: [REDACTED_AUTH_HEADER]' "#
+    let modelGroup = #"-H 'Cookie: ***' --one -H "Set-Cookie: ***" --two -H 'Authorization: ***' "#
+    let output = try? Layer1RegexRedactor.redactBounded(input, env: emptyEnv, maxIntervals: 385).get()
+    report.check("T31 denseHeaders counts only independent values and preserves shell arguments",
+                 output?.finalText == "curl -H 'Cookie: [REDACTED_COOKIE]' " + String(repeating: expectedGroup, count: 128) + suffix
+                 && output?.llmText == "curl -H 'Cookie: ***' " + String(repeating: modelGroup, count: 128) + suffix,
+                 "hits=\(output?.hitCount ?? -1)")
+
+    let plain = String(repeating: nested, count: 256) + "tail\nSAFE_NEXT"
+    let single = try? Layer1RegexRedactor.redactBounded(plain, env: emptyEnv, maxIntervals: 1).get()
+    report.check("T31 repeated prefixes inside one unquoted value consume one interval",
+                 single?.finalText == "Cookie: [REDACTED_COOKIE]\nSAFE_NEXT"
+                 && single?.llmText == "Cookie: ***\nSAFE_NEXT",
+                 "hits=\(single?.hitCount ?? -1)")
+    report.check("T31 excess independent headers fail closed",
+                 Layer1RegexRedactor.redactBounded(input, env: emptyEnv, maxIntervals: 384) == .failure(.budgetExceeded),
+                 "limit=384")
+
     // @scenario: 超長標頭不殘留憑證尾端
     let longTail = "ENDSECRET999"
     let longAuthVal = "AUTHSTART_" + String(repeating: "a", count: 10_240) + "_" + longTail

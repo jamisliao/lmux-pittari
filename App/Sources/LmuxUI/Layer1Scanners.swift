@@ -105,17 +105,22 @@ extension Layer1RegexRedactor {
                                      remainingBudget: Int) -> [MatchInterval]? {
         var results: [MatchInterval] = []
         var exceeded = false
+        var contentEnd = 0
         headerPrefixRegex.enumerateMatches(in: text, options: [], range: fullRange) { match, _, stop in
             guard let match else { return }
             let mRange = match.range
             let matchStart = mRange.location
+            // A prefix inside the preceding value cannot start a separate shell argument.
+            if let last = results.last, matchStart < last.end { return }
             let matchEnd = matchStart + mRange.length
             let firstChar = nsText.character(at: matchStart)
             let placeholder = (firstChar == 0x61 || firstChar == 0x41)
                 ? "[REDACTED_AUTH_HEADER]"
                 : "[REDACTED_COOKIE]"
 
-            let (contentEnd, _) = scanLineBounds(in: nsText, from: matchEnd)
+            if matchEnd > contentEnd {
+                contentEnd = scanLineBounds(in: nsText, from: matchEnd).contentEnd
+            }
             var valueStart = matchEnd
             while valueStart < contentEnd {
                 let u = nsText.character(at: valueStart)
