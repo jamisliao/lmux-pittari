@@ -36,6 +36,8 @@ T31 修正後 1 MiB 單值 1 區間 50.70 ms，多組引號 17,670 區間 63.39 
 | 候選 D | 125 | 15 | 1 | 74.8 s |
 | 主線 D | 125 | 15 | 1 | 86.2 s |
 | 候選 F | 3,392 | 16 | 1 | 1,252.3 s |
+| 候選 telemetry 單跑 | 105 | 1 | 1 | 27.0 s |
+| 主線 telemetry 單跑 | 105 | 1 | 1 | 31.4 s |
 | T35 實機 S01 | 0 | 2 次讀取 | 均為 0 | 見 T35 |
 
 D 兩邊失敗名稱交集 15，候選新增 0，主線獨有 0。逐名比對與下方歷史 T27 第 1 節完整清單相同，新增、消失均為 0。每版 D 各跑一次，無法排除偶發失敗。
@@ -43,7 +45,7 @@ D 兩邊失敗名稱交集 15，候選新增 0，主線獨有 0。逐名比對�
 F 依帶套件名的 PASS、FAIL 計數，另有 3 項 hygiene 通過，排除 1 行 harness 失敗摘要。B、E 在 F 內也各通過 117、52 項。D 與 F 去重後共 16 項失敗。
 
 - F 的 Digest 失敗與 D 同名，兩次候選執行間未見差異。完整 15 項沿用下方「兩邊皆失敗」清單。
-- F 另有 `[liquid-glass-telemetry] the mounted Trace and Git footer clear when switching to a non-Git workspace without an agent`（105/106），與歷史相同，主線未跑 F，無法判定是否為候選引入。
+- F 另有 `[liquid-glass-telemetry] the mounted Trace and Git footer clear when switching to a non-Git workspace without an agent`（105/106），與歷史相同。追加 `App/scripts/apptest.sh --liquid-glass-telemetry` 單跑，兩版開始與結束時均未鎖屏，唯一失敗名稱皆與 F 相同。主線未跑完整 F。
 - 歷史 `[scrollback] a plain shell pane reaches its prompt (shell integration: nothing running)` 本次未重現（16/16，restore 10/10）。跨輪結果不同，原因未確認。
 
 T35 的 JSON 未逐字保留 SHA，純文字漏判內部主機且未逐字保留 SHA 與 UUID。實機驗收仍失敗。
