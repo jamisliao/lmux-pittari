@@ -205,6 +205,9 @@ public enum Layer1RegexRedactor {
         result.reserveCapacity(sorted.count)
         for item in sorted {
             if let last = result.last, item.start < last.end {
+                if item.end > last.end {
+                    result[result.count - 1] = MatchInterval(start: last.start, end: item.end, placeholder: last.placeholder)
+                }
                 continue
             }
             result.append(item)

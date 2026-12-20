@@ -145,7 +145,7 @@ public struct LocalEnvironmentSnapshot: Sendable, Equatable {
         let postMtime = postAttrs?[.modificationDate] as? Date
         let postSize = (postAttrs?[.size] as? NSNumber)?.uint64Value
         let parsed = parseKubeCurrentContext(from: content)
-        if postMtime == mtime && postSize == size {
+        if let mtime, let size, postMtime == mtime, postSize == size {
             cacheLock.lock()
             kubeCache = KubeCacheEntry(path: configPath, mtime: mtime, size: size, context: parsed)
             cacheLock.unlock()

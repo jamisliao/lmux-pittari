@@ -11,7 +11,7 @@
 
   背景:
     假設 目前的 **workspace** 已在中央開啟一個 **終端機 tab**
-    而且 同一個 **workspace** 的 **Inspector 終端機** 處於開啟且非密碼輸入保護狀態
+    而且 同一個 **workspace** 的 **Inspector 終端機** 處於開啟狀態
 
   @e2e @happy-path
   # @covered-by: App/Sources/lmux-apptest/InspectorTerminalControlTests.swift

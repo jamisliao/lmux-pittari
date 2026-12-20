@@ -253,6 +253,25 @@ private func runTask2Layer1Checks(_ report: Report) {
                  rangesValid,
                  "ranges=\(localOut.protectedRanges.map { String(localOut.finalText[$0]) })")
 
+    // Digit-free API keys must not be skipped by pre-filters.
+    let digitFreeKeys = "aws=AKIAABCDEFGHIJKLMNOP gh=ghp_abcdefghijklmnopqrstuvwxyz"
+    let digitFreeOut = Layer1RegexRedactor.redact(digitFreeKeys, env: LocalEnvironmentSnapshot(homePath: nil, username: nil, kubeContext: nil))
+    report.check("Layer 1 redacts digit-free API keys",
+                 digitFreeOut.hitCount == 2
+                 && !digitFreeOut.finalText.contains("AKIAABCDEFGHIJKLMNOP")
+                 && !digitFreeOut.finalText.contains("ghp_abcdefghijklmnopqrstuvwxyz"),
+                 "got \(digitFreeOut.finalText.debugDescription) hits=\(digitFreeOut.hitCount)")
+
+    // Partially overlapping secrets must coalesce instead of leaking the second secret's tail.
+    let overlapEnv = LocalEnvironmentSnapshot(homePath: nil, username: nil, kubeContext: "corp.com:6443/prod-secret")
+    let overlapOut = Layer1RegexRedactor.redact("contact admin@corp.com:6443/prod-secret now", env: overlapEnv)
+    report.check("Layer 1 coalesces partially overlapping secrets without leaking trailing fragment",
+                 !overlapOut.finalText.contains("admin@corp.com")
+                 && !overlapOut.finalText.contains("prod-secret")
+                 && overlapOut.finalText.hasPrefix("contact [REDACTED_")
+                 && overlapOut.finalText.hasSuffix(" now"),
+                 "got \(overlapOut.finalText.debugDescription)")
+
     // Developer context & negative cases (zero false positives).
     let shortUserEnv = LocalEnvironmentSnapshot(homePath: nil, username: "ab", kubeContext: nil)
     let devContext = """

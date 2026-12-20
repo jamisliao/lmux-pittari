@@ -253,7 +253,8 @@ public struct AppleSemanticRedactor: InspectorSemanticRedactor {
             try await Self.gate.run(timeout: budget) {
                 do {
                     let session = LanguageModelSession(instructions: Self.instructions)
-                    let prompt = "<TERMINAL_OUTPUT>\n\(chunk)\n</TERMINAL_OUTPUT>"
+                    let safeChunk = chunk.replacingOccurrences(of: "</TERMINAL_OUTPUT>", with: "<\\/TERMINAL_OUTPUT>")
+                    let prompt = "<TERMINAL_OUTPUT>\n\(safeChunk)\n</TERMINAL_OUTPUT>"
                     let response = try await session.respond(
                         to: prompt,
                         options: GenerationOptions(maximumResponseTokens: 400)
@@ -280,8 +281,7 @@ public struct AppleSemanticRedactor: InspectorSemanticRedactor {
 public func makeDefaultSemanticRedactor() -> any InspectorSemanticRedactor {
     #if canImport(FoundationModels)
     if #available(macOS 26.0, *) {
-        let model = AppleSemanticRedactor()
-        if model.isAvailable { return model }
+        return AppleSemanticRedactor()
     }
     #endif
     return UnavailableSemanticRedactor()

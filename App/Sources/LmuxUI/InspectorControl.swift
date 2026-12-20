@@ -198,20 +198,21 @@ extension LmuxController {
         ]
     }
 
+    private static func rawResult(for prepared: PreparedInspectorRead) -> InspectorRedactionResult {
+        InspectorRedactionResult(
+            text: prepared.boundedText,
+            metadata: InspectorRedactionMetadata(mode: .raw, fallbackReason: nil, layer1Hits: 0, layer2Hits: 0)
+        )
+    }
+
     func handleInspectorRead(_ req: [String: Any]) -> [String: Any] {
         switch prepareInspectorRead(req) {
         case .error(let msg):
             return ["ok": false, "error": msg]
         case .ok(let prepared):
-            let result: InspectorRedactionResult
-            if prepared.raw {
-                result = InspectorRedactionResult(
-                    text: prepared.boundedText,
-                    metadata: InspectorRedactionMetadata(mode: .raw, fallbackReason: nil, layer1Hits: 0, layer2Hits: 0)
-                )
-            } else {
-                result = inspectorRedactor.redactLayer1Only(prepared.boundedText, fallbackReason: .unavailable)
-            }
+            let result = prepared.raw
+                ? Self.rawResult(for: prepared)
+                : inspectorRedactor.redactLayer1Only(prepared.boundedText, fallbackReason: .unavailable)
             return Self.inspectorReadResponse(prepared, result: result)
         }
     }
@@ -222,11 +223,7 @@ extension LmuxController {
             return ["ok": false, "error": msg]
         case .ok(let prepared):
             if prepared.raw {
-                let result = InspectorRedactionResult(
-                    text: prepared.boundedText,
-                    metadata: InspectorRedactionMetadata(mode: .raw, fallbackReason: nil, layer1Hits: 0, layer2Hits: 0)
-                )
-                return Self.inspectorReadResponse(prepared, result: result)
+                return Self.inspectorReadResponse(prepared, result: Self.rawResult(for: prepared))
             }
             let redactor = inspectorRedactor
             let result = await redactor.redact(prepared.boundedText)
@@ -241,11 +238,7 @@ extension LmuxController {
             return {}
         case .ok(let prepared):
             if prepared.raw {
-                let result = InspectorRedactionResult(
-                    text: prepared.boundedText,
-                    metadata: InspectorRedactionMetadata(mode: .raw, fallbackReason: nil, layer1Hits: 0, layer2Hits: 0)
-                )
-                reply(Self.inspectorReadResponse(prepared, result: result))
+                reply(Self.inspectorReadResponse(prepared, result: Self.rawResult(for: prepared)))
                 return {}
             }
             let redactor = inspectorRedactor

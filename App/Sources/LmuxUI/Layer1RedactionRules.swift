@@ -59,10 +59,9 @@ extension Layer1RegexRedactor {
         Rule(#"\beyJ[A-Za-z0-9_\-]{4,2048}\.[A-Za-z0-9_\-]{4,4096}\.[A-Za-z0-9_\-]{4,1024}\b"#,
              placeholder: "[REDACTED_JWT]",
              requires: { $0.hasDot }),
-        // Cloud / SaaS API keys
+        // Cloud / SaaS API keys (no pre-filter: valid keys may be letter-only without digits or "--")
         Rule(#"\b(?:sk-ant-[A-Za-z0-9_\-]{16,200}|sk-(?:proj-|live-|test-)?[A-Za-z0-9_\-]{20,200}|AKIA[0-9A-Z]{16}|ASIA[0-9A-Z]{16}|gh[pousr]_[A-Za-z0-9]{20,200}|github_pat_[A-Za-z0-9_]{20,255}|xox[baprs]-[A-Za-z0-9\-]{10,200}|AIza[0-9A-Za-z_\-]{30,50})\b"#,
-             placeholder: "[REDACTED_API_KEY]",
-             requires: { $0.hasDigit || $0.hasBeginPEM }),
+             placeholder: "[REDACTED_API_KEY]"),
         // Case-insensitive HTTP Authorization header (line-start or inline e.g. curl -H "Authorization: Bearer ...")
         Rule(#"\bauthorization\s*:\s*([^\r\n"'`]{6,512})"#,
              placeholder: "[REDACTED_AUTH_HEADER]", options: [.caseInsensitive], captureGroup: 1,
