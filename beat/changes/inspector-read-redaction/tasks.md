@@ -111,11 +111,11 @@ Swift 6、Swift 5 語言模式、macOS 14+。真實模型限可用的 macOS 26+ 
 
 **檔案**：InspectorControl.swift、InspectorOutputRedactor.swift、E。**依據**：S01、02、08 · INV-01、03、06 · 依賴 11。
 
-- [ ] PTY 上分別用 lines、all、viewport 讀取。比對 raw 與預設可見範圍。加入 byte 上限落在多位元字元中、捲動後的視窗及重複相同行。
-- [ ] 執行 E，確認缺陷或記錄已有保護。
-- [ ] PreparedInspectorRead 攜帶同一有界快照及請求範圍。同步、非同步及 startInspectorRead 共用 T11，raw 僅回請求切片。viewport 無法可靠對齊時以實際可見快照為界，不猜測相同行。
-- [ ] 執行 E。不超過 10,000 行及 1 MiB，無多傳前文或切壞 UTF-8。可辨識尾段被遮蔽。無兩端線索的片段依 KD-04 記錄限制。
-- [ ] 核對成果與退出碼，依共通規則提交。
+- [x] PTY 上分別用 lines、all、viewport 讀取。比對 raw 與預設可見範圍。加入 byte 上限落在多位元字元中、捲動後的視窗及重複相同行。
+- [x] 執行 E，確認缺陷或記錄已有保護。
+- [x] PreparedInspectorRead 攜帶同一有界快照及請求範圍。同步、非同步及 startInspectorRead 共用 T11，raw 僅回請求切片。viewport 無法可靠對齊時以實際可見快照為界，不猜測相同行。
+- [x] 執行 E。不超過 10,000 行及 1 MiB，無多傳前文或切壞 UTF-8。可辨識尾段被遮蔽。無兩端線索的片段依 KD-04 記錄限制。
+- [x] 核對成果與退出碼，依共通規則提交。
 
 ### Task 13: 標頭值邊界
 

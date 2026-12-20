@@ -27,8 +27,10 @@ public struct InspectorOutputRedactor: Sendable {
     }
 
     public func redactLayer1Only(_ text: String,
+                                 requestedRange: Range<String.Index>? = nil,
                                  fallbackReason: InspectorRedactionFallbackReason) -> InspectorRedactionResult {
-        let layer1 = Layer1RegexRedactor.redact(text, env: envProvider())
+        let range = requestedRange ?? text.startIndex..<text.endIndex
+        let layer1 = Layer1RegexRedactor.redact(text, requestedRange: range, env: envProvider())
         return InspectorRedactionResult(
             text: layer1.finalText,
             metadata: InspectorRedactionMetadata(
@@ -40,10 +42,12 @@ public struct InspectorOutputRedactor: Sendable {
         )
     }
 
-    public func redact(_ text: String) async -> InspectorRedactionResult {
-        let inBytes = text.utf8.count
+    public func redact(_ text: String,
+                       requestedRange: Range<String.Index>? = nil) async -> InspectorRedactionResult {
+        let range = requestedRange ?? text.startIndex..<text.endIndex
+        let inBytes = text[range].utf8.count
         let l1Start = ContinuousClock.now
-        let layer1 = Layer1RegexRedactor.redact(text, env: envProvider())
+        let layer1 = Layer1RegexRedactor.redact(text, requestedRange: range, env: envProvider())
         let l1Ms = Self.elapsedMilliseconds(since: l1Start)
         let llmChars = layer1.llmText.count
         let chunkCount = layer1.llmText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty

@@ -137,7 +137,8 @@ extension LmuxController {
 
     private struct PreparedInspectorRead: Sendable {
         let workspaceID: String
-        let boundedText: String
+        let snapshot: String
+        let requestedRange: Range<String.Index>
         let running: String
         let visible: Bool
         let raw: Bool
@@ -160,25 +161,30 @@ extension LmuxController {
                 return .error(Self.inspectorSecureInputError)
             }
             let mode = req["mode"] as? String ?? "lines"
-            let rawText: String
+            let snapshot: String
+            let requestedRange: Range<String.Index>
             switch mode {
             case "viewport":
-                rawText = terminal.readText(viewportOnly: true)
+                snapshot = Self.tailUTF8(terminal.readText(viewportOnly: true), maxBytes: Self.maxInspectorReadBytes)
+                requestedRange = snapshot.startIndex..<snapshot.endIndex
             case "all":
-                rawText = terminal.screenText(rows: Self.maxInspectorReadLines)
+                snapshot = Self.tailUTF8(terminal.screenText(rows: Self.maxInspectorReadLines), maxBytes: Self.maxInspectorReadBytes)
+                requestedRange = snapshot.startIndex..<snapshot.endIndex
             default:
                 let requested = req["lines"] as? Int ?? Self.defaultInspectorReadLines
                 let clamped = max(1, min(requested, Self.maxInspectorReadLines))
                 let viewportRows = Int(terminal.scrollbar?.len ?? 0)
-                let buffer = terminal.screenText(rows: clamped + max(viewportRows, 100))
-                rawText = Self.tailLines(buffer, count: clamped)
+                let fetchRows = min(Self.maxInspectorReadLines, clamped + max(viewportRows, 100))
+                let buffer = terminal.screenText(rows: fetchRows)
+                snapshot = Self.tailUTF8(buffer, maxBytes: Self.maxInspectorReadBytes)
+                requestedRange = Self.tailLinesRange(in: snapshot, count: clamped)
             }
-            let boundedText = Self.tailUTF8(rawText, maxBytes: Self.maxInspectorReadBytes)
             let running = inspectorTerminalRunningProcess(terminal) ?? ""
             let raw = Self.isStrictJSONTrue(req["raw"])
             return .ok(PreparedInspectorRead(
                 workspaceID: workspace.id,
-                boundedText: boundedText,
+                snapshot: snapshot,
+                requestedRange: requestedRange,
                 running: running,
                 visible: terminal === visibleInspectorTerminal,
                 raw: raw
@@ -208,7 +214,7 @@ extension LmuxController {
 
     private static func rawResult(for prepared: PreparedInspectorRead) -> InspectorRedactionResult {
         InspectorRedactionResult(
-            text: prepared.boundedText,
+            text: String(prepared.snapshot[prepared.requestedRange]),
             metadata: InspectorRedactionMetadata(mode: .raw, fallbackReason: nil, layer1Hits: 0, layer2Hits: 0)
         )
     }
@@ -220,7 +226,9 @@ extension LmuxController {
         case .ok(let prepared):
             let result = prepared.raw
                 ? Self.rawResult(for: prepared)
-                : inspectorRedactor.redactLayer1Only(prepared.boundedText, fallbackReason: .unavailable)
+                : inspectorRedactor.redactLayer1Only(prepared.snapshot,
+                                                     requestedRange: prepared.requestedRange,
+                                                     fallbackReason: .unavailable)
             return Self.inspectorReadResponse(prepared, result: result)
         }
     }
@@ -234,7 +242,7 @@ extension LmuxController {
                 return Self.inspectorReadResponse(prepared, result: Self.rawResult(for: prepared))
             }
             let redactor = inspectorRedactor
-            let result = await redactor.redact(prepared.boundedText)
+            let result = await redactor.redact(prepared.snapshot, requestedRange: prepared.requestedRange)
             return Self.inspectorReadResponse(prepared, result: result)
         }
     }
@@ -251,7 +259,7 @@ extension LmuxController {
             }
             let redactor = inspectorRedactor
             let task = Task {
-                let result = await redactor.redact(prepared.boundedText)
+                let result = await redactor.redact(prepared.snapshot, requestedRange: prepared.requestedRange)
                 await MainActor.run {
                     guard !Task.isCancelled else { return }
                     reply(Self.inspectorReadResponse(prepared, result: result))
@@ -261,12 +269,28 @@ extension LmuxController {
         }
     }
 
-    private static func tailLines(_ text: String, count: Int) -> String {
-        var lines = text.split(separator: "\n", omittingEmptySubsequences: false)
-        while let last = lines.last, last.trimmingCharacters(in: .whitespaces).isEmpty {
+    private static func tailLinesRange(in text: String, count: Int) -> Range<String.Index> {
+        guard count > 0, !text.isEmpty else { return text.startIndex..<text.startIndex }
+        let utf8 = text.utf8
+        var lines: [Range<String.Index>] = []
+        var lineStart = utf8.startIndex
+        var idx = utf8.startIndex
+        while idx < utf8.endIndex {
+            if utf8[idx] == UInt8(ascii: "\n") {
+                lines.append(lineStart..<idx)
+                idx = utf8.index(after: idx)
+                lineStart = idx
+            } else {
+                idx = utf8.index(after: idx)
+            }
+        }
+        lines.append(lineStart..<utf8.endIndex)
+        while let last = lines.last, text[last].trimmingCharacters(in: .whitespaces).isEmpty {
             lines.removeLast()
         }
-        return lines.suffix(count).joined(separator: "\n")
+        guard !lines.isEmpty else { return text.startIndex..<text.startIndex }
+        let startLine = max(0, lines.count - count)
+        return lines[startLine].lowerBound..<lines[lines.count - 1].upperBound
     }
 
     static func tailUTF8(_ text: String, maxBytes: Int) -> String {

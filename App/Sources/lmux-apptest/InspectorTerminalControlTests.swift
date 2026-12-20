@@ -901,6 +901,51 @@ func runInspectorTerminalCLIControl() async -> Int32 {
                      boolTrueOk && nonRawFailures.isEmpty && authGuardsOk,
                      "boolTrueOk=\(boolTrueOk) meta=\(String(describing: boolTrueMeta)) nonRawFailures=\(nonRawFailures) authGuardsOk=\(authGuardsOk)")
 
+        // Task 12: Bounded snapshot with requestedRange (lines starting mid-truncated-PEM with NO END, viewport, all, duplicate lines, UTF-8).
+        let midPemCmd = [
+            "printf 'PRE_CONTEXT_SECRET=%s\\n' 'AKIAIOSFODNN7EXAMPLE'",
+            "printf '%s\\n' '-----BEGIN RSA PRIVATE KEY-----'",
+            "printf 'MidWindowKeyBodyAAA111\\n'",
+            "printf 'MidWindowKeyBodyBBB222==\\n'",
+            "printf 'MidWindowKeyBodyCCC333==\\n'",
+            "printf 'MidWindowKeyBodyDDD444==\\n'",
+            "printf 'TAIL_MARKER_漢\\n'",
+            "printf 'DUPLICATE_ROW\\n'",
+            "printf 'DUPLICATE_ROW\\n'"
+        ].joined(separator: "; ") + "\n"
+        _ = controller.handleControl(["cmd": "inspector-send", "token": token1, "text": midPemCmd])
+        let midPemReady = await waitFor(5) {
+            let r = controller.handleControl(["cmd": "inspector-read", "token": token1, "raw": true, "mode": "lines", "lines": 20])
+            return r["ok"] as? Bool == true && (r["text"] as? String ?? "").contains("DUPLICATE_ROW")
+        }
+        // lines: 5 captures only DDD444 (no BEGIN, no END!), TAIL_MARKER_漢, 2x DUPLICATE_ROW, and prompt.
+        let midLinesDefault = await controller.handleInspectorReadAsync(["token": token1, "mode": "lines", "lines": 5])
+        let midLinesRaw = await controller.handleInspectorReadAsync(["token": token1, "mode": "lines", "lines": 5, "raw": true])
+        let midAllRaw = await controller.handleInspectorReadAsync(["token": token1, "mode": "all", "raw": true])
+        let midViewportDefault = await controller.handleInspectorReadAsync(["token": token1, "mode": "viewport"])
+        let midViewportRaw = await controller.handleInspectorReadAsync(["token": token1, "mode": "viewport", "raw": true])
+        let midDefText = midLinesDefault["text"] as? String ?? ""
+        let midRawText = midLinesRaw["text"] as? String ?? ""
+        let multiByteCut = LmuxController.tailUTF8("abc漢漢漢", maxBytes: 7)
+        let snapshotWindowOk = midPemReady
+            && midLinesDefault["ok"] as? Bool == true
+            && !midDefText.contains("PRE_CONTEXT_SECRET")
+            && !midDefText.contains("MidWindowKeyBodyDDD444")
+            && midDefText.contains("[REDACTED_PRIVATE_KEY]")
+            && midDefText.contains("TAIL_MARKER_漢")
+            && midDefText.contains("DUPLICATE_ROW")
+            && !midRawText.contains("PRE_CONTEXT_SECRET")
+            && midRawText.contains("MidWindowKeyBodyDDD444")
+            && midRawText.contains("TAIL_MARKER_漢")
+            && (midAllRaw["text"] as? String ?? "").contains("PRE_CONTEXT_SECRET")
+            && midViewportDefault["ok"] as? Bool == true
+            && midViewportRaw["ok"] as? Bool == true
+            && !multiByteCut.contains("\u{FFFD}")
+            && multiByteCut.utf8.count <= 7
+        report.check("e2e Task 12 bounded snapshot passes pre-context to Layer 1 for lines without leaking it, handles viewport/all/UTF-8",
+                     snapshotWindowOk,
+                     snapshotWindowOk ? "" : "ready=\(midPemReady) def=\(midDefText.debugDescription) raw=\(midRawText.debugDescription) allTail=\(String((midAllRaw["text"] as? String ?? "").suffix(400)).debugDescription) mb=\(multiByteCut.debugDescription)")
+
         controller.inspectorRedactor = savedRedactor
     }
 
