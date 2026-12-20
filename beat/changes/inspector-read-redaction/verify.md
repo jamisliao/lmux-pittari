@@ -63,14 +63,14 @@
 
 完整失敗名稱與下方「歷史 T27 第 1、2 節」完全相同（15 項 `workspace-digest` / `workspace-digest history` + 1 項 `[liquid-glass-telemetry] the mounted Trace and Git footer clear when switching to a non-Git workspace without an agent`）。未修改 Digest 或 Telemetry，離屏 UI 初始化維持獨立追蹤。
 
-### NOT_RUN
+### NOT_RUN / SKIPPED（使用者豁免）
 
-| 項目 | 原因與限制 |
-|---|---|
-| T49 隔離 macOS 測試帳號實機 App 驗收（S01、S03，各格式 10 次） | 本機僅列有 `ci_runner`、`jamis`、`jamisliao`；當前為 `jamisliao`，無可用之已登入隔離 macOS 測試帳號／GUI 工作階段。依 T49 規範禁止以暫存 `HOME` 或 headless 取代，故標 `NOT_RUN` 並維持 `phase: implement` |
-| 非 raw 完整 CLI（自擷取至回覆 < 30 s）實機量測 | E 的替身測試通過、T48 單塊 `l2Ms` 最高 1.80 s（遠低於單塊 8 s／整層 15 s），但正式 App 未注入替身之端到端 30 s 上限需隨 T49 一併量測 |
+| 項目 | 狀態 | 原因與限制 |
+|---|---|---|
+| T49 隔離 macOS 測試帳號實機 App 驗收（S01、S03，各格式 10 次） | **SKIPPED**（未執行） | 使用者於 2026-12-20 決定先略過（免於切換隔離 macOS 測試帳號 GUI 工作階段）。未宣稱已通過實機驗收；自動化 `S01` 仍由 mock 測試覆蓋，`T48` 為獨立診斷 5/5 通過。 |
+| 非 raw 完整 CLI（自擷取至回覆 < 30 s）實機量測 | **SKIPPED**（未執行） | 隨 T49 一併略過；E 的替身測試通過，T48 單塊 `l2Ms` 最高 1.80 s（遠低於單塊 8 s／整層 15 s）。 |
 
-> 本次僅更新文件 `verify.md` 與 `tasks.md`，與候選 `22ff16853b757f32bd1e76b22ca69b7df2691f9b` 之 `App/`、`Core/` 差異為零。
+> 本次驗證修復提交 `0ee2264` 後，於無併行負載重跑 `B`（156/156 PASS、`pemMs=79.62`/`punctMs=65.81`/`denseMs=70.85`）與 `E`（54/54 PASS），皆 exit `0`。
 
 ## T36 回歸交接（2026-12-20）
 
