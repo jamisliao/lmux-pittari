@@ -26,6 +26,7 @@ func runInspectorRedaction() async -> Int32 {
     await runTask19BudgetChecks(report)
     await runTask20Layer1BoundedChecks(report)
     await runTask22PropertyChecks(report)
+    await runTask24CancelAndConcurrencyChecks(report)
 
     print("\nRESULT: \(report.failed == 0 ? "PASS" : "FAIL") (\(report.passed)/\(report.passed + report.failed) checks passed)")
     return report.failed == 0 ? 0 : 1
@@ -1937,4 +1938,125 @@ private func runTask22PropertyChecks(_ report: Report) async {
     report.check("Task 22 generative interval property checks pass 50 seeded trials (order invariance, monotonicity, fixed masks)",
                  failureDetail.isEmpty,
                  failureDetail)
+}
+
+@MainActor
+private func runTask24CancelAndConcurrencyChecks(_ report: Report) async {
+    let controller = makeController()
+    defer { controller.shutdown() }
+    guard let ws = controller.model.selected,
+          let central = ws.focusedPane,
+          let token = controller.token(for: central) else {
+        report.check("Task 24 workspace and central pane exist", false)
+        return
+    }
+    _ = controller.handleControl([
+        "cmd": "inspector-send",
+        "token": token,
+        "background": true,
+        "text": "printf 'KEY=%s USER=%s\\n' 'AKIAIOSFODNN7EXAMPLE' '王大明'\n"
+    ])
+    _ = await waitFor(5) {
+        let r = controller.handleControl(["cmd": "inspector-read", "token": token, "raw": true, "mode": "lines", "lines": 20])
+        return r["ok"] as? Bool == true && (r["text"] as? String ?? "").contains("王大明")
+    }
+
+    let gate = RedactionInferenceGate()
+    let started = AsyncStream<Void>.makeStream()
+    let release = AsyncStream<Void>.makeStream()
+    let releaseOnce = LockFlag()
+
+    final class GatedSlowSemanticRedactor: InspectorSemanticRedactor, @unchecked Sendable {
+        let gate: RedactionInferenceGate
+        let started: AsyncStream<Void>.Continuation
+        let release: AsyncStream<Void>
+        let releaseOnce: LockFlag
+        init(gate: RedactionInferenceGate,
+             started: AsyncStream<Void>.Continuation,
+             release: AsyncStream<Void>,
+             releaseOnce: LockFlag) {
+            self.gate = gate
+            self.started = started
+            self.release = release
+            self.releaseOnce = releaseOnce
+        }
+        var isAvailable: Bool { true }
+        func detectSensitiveSpans(in sanitizedText: String) async throws -> [SemanticRedactionSpan] {
+            try await gate.run(timeout: .seconds(5)) {
+                self.started.yield()
+                if !self.releaseOnce.isSet {
+                    // Block uncooperatively until release stream yields.
+                    await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+                        Task {
+                            var it = self.release.makeAsyncIterator()
+                            _ = await it.next()
+                            cont.resume()
+                        }
+                    }
+                }
+                return [SemanticRedactionSpan(exactText: "王大明", placeholder: "NAME")]
+            }
+        }
+    }
+
+    let logs = LogCollector()
+    let savedRedactor = controller.inspectorRedactor
+    controller.inspectorRedactor = InspectorOutputRedactor(
+        semanticRedactor: GatedSlowSemanticRedactor(
+            gate: gate, started: started.continuation, release: release.stream, releaseOnce: releaseOnce
+        ),
+        envProvider: { LocalEnvironmentSnapshot(homePath: nil, username: nil, kubeContext: nil) },
+        logSink: { logs.append($0) }
+    )
+    defer { controller.inspectorRedactor = savedRedactor }
+
+    // 1. Start first read; wait until worker actually entered gate.
+    let firstReplyCount = ReplyCounter()
+    let cancelFirst = controller.startInspectorRead(["token": token, "mode": "lines", "lines": 10]) { _ in
+        firstReplyCount.increment()
+    }
+    var it = started.stream.makeAsyncIterator()
+    _ = await it.next()
+
+    // 2. While first read is in flight, inspector-status must reply immediately on MainActor.
+    let statusResp = controller.handleInspectorStatus(["token": token])
+    let statusOk = statusResp["ok"] as? Bool == true
+
+    // 3. Cancel first read BEFORE releasing worker, then start second read immediately.
+    cancelFirst()
+    let secondResp = await controller.handleInspectorReadAsync(["token": token, "mode": "lines", "lines": 10])
+    let secondMeta = secondResp["redaction"] as? [String: Any]
+    let secondDegradedBusy = secondResp["ok"] as? Bool == true
+        && secondMeta?["mode"] as? String == "regex-only"
+        && secondMeta?["fallbackReason"] as? String == "error"
+        && !(secondResp["text"] as? String ?? "").contains("AKIAIOSFODNN7EXAMPLE")
+        && logs.lines.contains { $0.contains("detail=busy") }
+
+    // 4. Release uncooperative worker; first read must NOT deliver a late reply.
+    releaseOnce.set()
+    release.continuation.yield()
+    release.continuation.finish()
+    try? await Task.sleep(for: .milliseconds(60))
+
+    // 5. After worker exited, next read recovers hybrid mode cleanly.
+    var recoveredHybrid = false
+    for _ in 0..<40 {
+        let r = await controller.handleInspectorReadAsync(["token": token, "mode": "lines", "lines": 10])
+        if (r["redaction"] as? [String: Any])?["mode"] as? String == "hybrid" {
+            recoveredHybrid = true
+            break
+        }
+        try? await Task.sleep(for: .milliseconds(25))
+    }
+
+    report.check("Task 24 cancel holds gate until worker exits (2nd gets regex-only/error busy), suppresses late reply, and recovers hybrid",
+                 statusOk && secondDegradedBusy && firstReplyCount.count == 0 && recoveredHybrid,
+                 "statusOk=\(statusOk) secondBusy=\(secondDegradedBusy) firstReplies=\(firstReplyCount.count) recovered=\(recoveredHybrid) secondMeta=\(String(describing: secondMeta))")
+}
+
+private final class LockFlag: @unchecked Sendable {
+    private let lock = NSLock()
+    private var flag = false
+    var isSet: Bool { lock.withLock { flag } }
+    func set() { lock.withLock { flag = true } }
 }
