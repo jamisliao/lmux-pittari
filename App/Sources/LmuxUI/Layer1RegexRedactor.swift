@@ -89,7 +89,9 @@ public enum Layer1RegexRedactor {
 
         // 1. Linear-time PEM/SSH private key scanner with early budget enforcement.
         if flags.hasBeginPEM {
-            guard let pemMatches = findPEMPrivateKeys(in: nsText, remainingBudget: maxIntervals - intervals.count) else {
+            guard let pemMatches = findPEMPrivateKeys(in: nsText,
+                                                      remainingBudget: maxIntervals - intervals.count,
+                                                      shouldStop: shouldStop) else {
                 return .failure(.budgetExceeded)
             }
             intervals.append(contentsOf: pemMatches)
@@ -99,11 +101,14 @@ public enum Layer1RegexRedactor {
         let fullRange = NSRange(location: 0, length: fullLength)
         if flags.hasColon {
             guard let headerMatches = findHTTPHeaderValues(in: text, nsText: nsText, fullRange: fullRange,
-                                                           remainingBudget: maxIntervals - intervals.count) else {
+                                                           remainingBudget: maxIntervals - intervals.count,
+                                                           shouldStop: shouldStop) else {
                 return .failure(.budgetExceeded)
             }
             intervals.append(contentsOf: headerMatches)
-            guard let ipv6Matches = findIPv6Addresses(in: text, remainingBudget: maxIntervals - intervals.count) else {
+            guard let ipv6Matches = findIPv6Addresses(in: text,
+                                                      remainingBudget: maxIntervals - intervals.count,
+                                                      shouldStop: shouldStop) else {
                 return .failure(.budgetExceeded)
             }
             intervals.append(contentsOf: ipv6Matches)
@@ -134,22 +139,14 @@ public enum Layer1RegexRedactor {
         // 4. Local environment literals with early budget enforcement.
         if shouldStop() { return .failure(.budgetExceeded) }
         guard let envMatches = findLocalEnvMatches(in: nsText, env: env,
-                                                   remainingBudget: maxIntervals - intervals.count) else {
+                                                   remainingBudget: maxIntervals - intervals.count,
+                                                   shouldStop: shouldStop) else {
             return .failure(.budgetExceeded)
         }
         intervals.append(contentsOf: envMatches)
 
-        // 5. Explicit `.internal` hostnames (KD-12).
-        if flags.hasDot {
-            guard let hostMatches = findInternalHosts(in: text,
-                                                      remainingBudget: maxIntervals - intervals.count,
-                                                      shouldStop: shouldStop) else {
-                return .failure(.budgetExceeded)
-            }
-            intervals.append(contentsOf: hostMatches)
-        }
-
-        // 6. Inline credential fields and all verbatim copies in this snapshot (KD-13 / KD-14).
+        // 5. Inline credential fields and all verbatim copies in this snapshot (KD-13 / KD-14).
+        // Run before `.internal` hosts so equal-range ties (e.g. `api_token=foo.internal`) keep [REDACTED_CREDENTIAL].
         guard let fields = scanFields(in: text, limit: maxIntervals, shouldStop: shouldStop) else {
             return .failure(.budgetExceeded)
         }
@@ -163,6 +160,16 @@ public enum Layer1RegexRedactor {
                 return .failure(.budgetExceeded)
             }
             intervals.append(contentsOf: copyMatches)
+        }
+
+        // 6. Explicit `.internal` hostnames (KD-12).
+        if flags.hasDot {
+            guard let hostMatches = findInternalHosts(in: text,
+                                                      remainingBudget: maxIntervals - intervals.count,
+                                                      shouldStop: shouldStop) else {
+                return .failure(.budgetExceeded)
+            }
+            intervals.append(contentsOf: hostMatches)
         }
         if shouldStop() { return .failure(.budgetExceeded) }
 
@@ -216,7 +223,10 @@ public enum Layer1RegexRedactor {
         llmRaw.reserveCapacity(windowText.utf8.count)
 
         var cursor = 0
+        var outIters = 0
         for item in windowed {
+            outIters &+= 1
+            if (outIters & 0xFF) == 0 && shouldStop() { return .failure(.budgetExceeded) }
             if item.start > cursor {
                 let plain = nsWindow.substring(with: NSRange(location: cursor, length: item.start - cursor))
                 finalText.append(plain)

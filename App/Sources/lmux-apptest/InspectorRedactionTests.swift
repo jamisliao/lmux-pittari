@@ -2937,13 +2937,33 @@ private func runScanDeadlineChecks(_ report: Report) async {
                  normalOk,
                  "normalOk=\(normalOk)")
 
-    // 5. Direct redactBounded shouldStop parameter rejects with budgetExceeded.
+    // 5. Direct redactBounded shouldStop parameter rejects with budgetExceeded,
+    //    and Layer 1 deadline diagnostics emit detail=timeout (not layer1-budget).
     let directStop = Layer1RegexRedactor.redactBounded(longNoHit, env: emptyEnv, shouldStop: { true })
     var directRejected = false
     if case .failure(.budgetExceeded) = directStop { directRejected = true }
-    report.check("scanDeadline direct Layer1RegexRedactor.redactBounded honors shouldStop",
-                 directRejected,
-                 "directRejected=\(directRejected)")
+    let timeoutLogs = LogCollector()
+    let expiredL1 = await InspectorOutputRedactor(
+        semanticRedactor: MockSemanticRedactor { _ in [] },
+        envProvider: { emptyEnv },
+        logSink: { timeoutLogs.append($0) },
+        budgets: InspectorRedactionBudgets(totalDeadline: .seconds(10)),
+        clock: { base.advanced(by: .seconds(60)) }
+    ).redactBounded(longNoHit, deadline: base.advanced(by: .seconds(10)))
+    var expiredRejected = false
+    if case .failure(.budgetExceeded) = expiredL1 { expiredRejected = true }
+    let pemStopped = Layer1RegexRedactor.findPEMPrivateKeys(in: "-----BEGIN RSA PRIVATE KEY-----\nabc\n" as NSString, remainingBudget: 10, shouldStop: { true })
+    let hdrStopped = Layer1RegexRedactor.findHTTPHeaderValues(in: "Authorization: Bearer tok", nsText: "Authorization: Bearer tok" as NSString, fullRange: NSRange(location: 0, length: 25), remainingBudget: 10, shouldStop: { true })
+    let ip6Stopped = Layer1RegexRedactor.findIPv6Addresses(in: "::1", remainingBudget: 10, shouldStop: { true })
+    let envStopped = Layer1RegexRedactor.findLocalEnvMatches(in: "/Users/alice" as NSString, env: LocalEnvironmentSnapshot(homePath: "/Users/alice", username: "alice", kubeContext: nil), remainingBudget: 10, shouldStop: { true })
+    let credTieOut = Layer1RegexRedactor.redact("api_token=foo.internal", env: emptyEnv)
+    report.check("scanDeadline honors shouldStop across all Layer 1 scanners, logs timeout detail, and prefers credential label on equal-range host tie",
+                 directRejected
+                 && expiredRejected
+                 && timeoutLogs.lines.contains { $0.contains("detail=timeout") }
+                 && pemStopped == nil && hdrStopped == nil && ip6Stopped == nil && envStopped == nil
+                 && credTieOut.finalText == "api_token=[REDACTED_CREDENTIAL]",
+                 "direct=\(directRejected) exp=\(expiredRejected) logs=\(timeoutLogs.lines) tie=\(credTieOut.finalText)")
 }
 
 @MainActor
@@ -3282,14 +3302,24 @@ private func runTask46SyntheticReplayChecks(_ report: Report) async {
         && replayOut.metadata.layer2Hits == 2
         && allPosMasked && allNegKept
 
-    // 5. Distinct LLM-input canary never leaks into slow-hybrid diagnostic log.
+    // 5. Distinct LLM-input canary enters the mock, triggers a genuine slow-hybrid diagnostic log,
+    //    and never leaks into either slow-hybrid or parse-failure logs.
     let canaryLLM = "CANARY_LLM_46_QRS"
     let base = ContinuousClock.now
-    let slowClock = TickClock(base: base, expireAt: 3)
+    final class ManualClock: @unchecked Sendable {
+        private let lock = NSLock()
+        private var current: ContinuousClock.Instant
+        init(_ initial: ContinuousClock.Instant) { self.current = initial }
+        func now() -> ContinuousClock.Instant { lock.withLock { current } }
+        func advance(by duration: Duration) { lock.withLock { current = current.advanced(by: duration) } }
+    }
+    let slowClock = ManualClock(base)
+    let sawLLMCanary = LockFlag()
     let slowLogs = LogCollector()
     _ = await InspectorOutputRedactor(
         semanticRedactor: MockSemanticRedactor { text in
-            _ = text.contains(canaryLLM)
+            if text.contains(canaryLLM) { sawLLMCanary.set() }
+            slowClock.advance(by: .milliseconds(3_000))
             return [SemanticRedactionSpan(exactText: personName, placeholder: "NAME")]
         },
         envProvider: { synthEnv },
@@ -3298,12 +3328,14 @@ private func runTask46SyntheticReplayChecks(_ report: Report) async {
         clock: { slowClock.now() }
     ).redact(sample + "\n" + canaryLLM, deadline: base.advanced(by: .seconds(120)))
     let slowLogText = slowLogs.lines.joined(separator: "\n")
-    let diagClean = !slowLogText.contains(canaryTerm)
+    let diagClean = sawLLMCanary.isSet
+        && slowLogText.contains("detail=slow")
+        && !slowLogText.contains(canaryTerm)
         && !slowLogText.contains(canaryLLM)
         && !slowLogText.contains(canaryReply)
         && !parseLogText.contains(canaryLLM)
 
     report.check("Task 46 synthetic T35-class replay separates miss, parse error, verbatim filter, and identifier preservation with zero-canary diagnostics",
                  missOk && parseOk && filterOk && replayOk && diagClean,
-                 "miss=\(missOk) parse=\(parseOk) filter=\(filterOk) replay=\(replayOk) pos=\(allPosMasked) neg=\(allNegKept) l1=\(replayOut.metadata.layer1Hits) l2=\(replayOut.metadata.layer2Hits) diagClean=\(diagClean)")
+                 "miss=\(missOk) parse=\(parseOk) filter=\(filterOk) replay=\(replayOk) pos=\(allPosMasked) neg=\(allNegKept) l1=\(replayOut.metadata.layer1Hits) l2=\(replayOut.metadata.layer2Hits) sawLLM=\(sawLLMCanary.isSet) hasSlow=\(slowLogText.contains("detail=slow")) diagClean=\(diagClean)")
 }

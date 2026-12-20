@@ -36,15 +36,24 @@ extension Layer1RegexRedactor {
         return bytes
     }
 
-    /// Scans IPv6 candidates linearly without digit pre-filtering, returning `nil` immediately on budget overflow.
-    static func findIPv6Addresses(in text: String, remainingBudget: Int) -> [MatchInterval]? {
+    /// Scans IPv6 candidates linearly without digit pre-filtering, returning `nil` immediately on budget overflow or stop signal.
+    static func findIPv6Addresses(in text: String,
+                                  remainingBudget: Int,
+                                  shouldStop: () -> Bool = { Task.isCancelled }) -> [MatchInterval]? {
+        if shouldStop() { return nil }
         var results: [MatchInterval] = []
         var exceeded = false
-        let scan: (UnsafeBufferPointer<UInt8>) -> Void = { bytes in
+        func scan(_ bytes: UnsafeBufferPointer<UInt8>) {
             let len = bytes.count
             var i = 0
             var utf16 = 0
+            var iterations = 0
             while i < len {
+                iterations &+= 1
+                if (iterations & 0xFF) == 0 && shouldStop() {
+                    exceeded = true
+                    return
+                }
                 let b = bytes[i]
                 let isStart = b == 0x3A || b == 0x2E || (b >= 0x30 && b <= 0x39)
                     || (b >= 0x41 && b <= 0x46) || (b >= 0x61 && b <= 0x66)
@@ -75,7 +84,7 @@ extension Layer1RegexRedactor {
                 if i < len && isIPv6BoundaryRejectByte(bytes[i]) { continue }
                 let candidate = String(decoding: UnsafeBufferPointer(rebasing: bytes[startByte..<i]), as: UTF8.self)
                 if isValidIPv6(candidate) {
-                    if results.count >= remainingBudget {
+                    if shouldStop() || results.count >= remainingBudget {
                         exceeded = true
                         return
                     }
@@ -102,11 +111,18 @@ extension Layer1RegexRedactor {
     static func findHTTPHeaderValues(in text: String,
                                      nsText: NSString,
                                      fullRange: NSRange,
-                                     remainingBudget: Int) -> [MatchInterval]? {
+                                     remainingBudget: Int,
+                                     shouldStop: () -> Bool = { Task.isCancelled }) -> [MatchInterval]? {
+        if shouldStop() { return nil }
         var results: [MatchInterval] = []
         var exceeded = false
         var contentEnd = 0
         headerPrefixRegex.enumerateMatches(in: text, options: [], range: fullRange) { match, _, stop in
+            if shouldStop() {
+                exceeded = true
+                stop.pointee = true
+                return
+            }
             guard let match else { return }
             let mRange = match.range
             let matchStart = mRange.location
@@ -172,7 +188,10 @@ extension Layer1RegexRedactor {
     }
 
     /// Linear-time PEM/SSH private key scanner handling encrypted header blank lines, CRLF, adjacent BEGIN, and orphan END.
-    static func findPEMPrivateKeys(in nsText: NSString, remainingBudget: Int) -> [MatchInterval]? {
+    static func findPEMPrivateKeys(in nsText: NSString,
+                                   remainingBudget: Int,
+                                   shouldStop: () -> Bool = { Task.isCancelled }) -> [MatchInterval]? {
+        if shouldStop() { return nil }
         enum State {
             case outside(orphanBodyStart: Int?)
             case inHeader(start: Int, lastContentEnd: Int)
@@ -188,9 +207,12 @@ extension Layer1RegexRedactor {
 
         let len = nsText.length
         var pos = 0
+        var iterations = 0
         var state: State = .outside(orphanBodyStart: nil)
 
         while pos < len {
+            iterations &+= 1
+            if (iterations & 0xFF) == 0 && shouldStop() { return nil }
             let lineStart = pos
             let (contentEnd, nextPos) = scanLineBounds(in: nsText, from: pos)
             let (trimStart, trimEnd) = trimWhitespaceBounds(in: nsText, start: lineStart, end: contentEnd)
@@ -262,7 +284,9 @@ extension Layer1RegexRedactor {
 
     static func findLocalEnvMatches(in nsText: NSString,
                                     env: LocalEnvironmentSnapshot,
-                                    remainingBudget: Int) -> [MatchInterval]? {
+                                    remainingBudget: Int,
+                                    shouldStop: () -> Bool = { Task.isCancelled }) -> [MatchInterval]? {
+        if shouldStop() { return nil }
         var candidates: [(String, String, Bool)] = []
         if let home = env.homePath, home.count >= 2 {
             candidates.append((home, "[REDACTED_HOME]", false))
@@ -277,14 +301,18 @@ extension Layer1RegexRedactor {
 
         let total = nsText.length
         var found: [MatchInterval] = []
+        var iterations = 0
         for (needle, placeholder, requireWordBoundary) in candidates {
+            if shouldStop() { return nil }
             var searchStart = 0
             while searchStart < total {
+                iterations &+= 1
+                if (iterations & 0xFF) == 0 && shouldStop() { return nil }
                 let r = nsText.range(of: needle, options: [], range: NSRange(location: searchStart, length: total - searchStart))
                 guard r.location != NSNotFound else { break }
                 let end = r.location + r.length
                 if !requireWordBoundary || hasIdentifierBoundary(in: nsText, start: r.location, end: end) {
-                    if found.count >= remainingBudget { return nil }
+                    if shouldStop() || found.count >= remainingBudget { return nil }
                     found.append(MatchInterval(start: r.location, end: end, placeholder: placeholder))
                 }
                 searchStart = max(end, r.location + 1)

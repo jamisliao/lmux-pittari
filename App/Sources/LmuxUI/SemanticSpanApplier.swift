@@ -207,7 +207,7 @@ enum SemanticSpanApplier {
         guard !ranges.isEmpty else { return [] }
         let clamped: [NSRange] = ranges.compactMap { r in
             guard r.length > 0, r.location >= 0, r.location < maxLength else { return nil }
-            let end = min(maxLength, r.location + r.length)
+            let end = r.length >= maxLength - r.location ? maxLength : r.location + r.length
             guard end > r.location else { return nil }
             return NSRange(location: r.location, length: end - r.location)
         }.sorted {

@@ -100,10 +100,11 @@ public struct InspectorOutputRedactor: Sendable {
 
     public func redactLayer1OnlyBounded(_ text: String,
                                         requestedRange: Range<String.Index>? = nil,
-                                        fallbackReason: InspectorRedactionFallbackReason) -> Result<InspectorRedactionResult, Layer1RedactionError> {
+                                        fallbackReason: InspectorRedactionFallbackReason,
+                                        deadline: ContinuousClock.Instant? = nil) -> Result<InspectorRedactionResult, Layer1RedactionError> {
         let range = requestedRange ?? text.startIndex..<text.endIndex
-        let deadline = clock().advanced(by: budgets.totalDeadline)
-        let shouldStop: () -> Bool = { Task.isCancelled || self.clock() >= deadline }
+        let effectiveDeadline = deadline ?? clock().advanced(by: budgets.totalDeadline)
+        let shouldStop: () -> Bool = { Task.isCancelled || self.clock() >= effectiveDeadline }
         switch Layer1RegexRedactor.redactBounded(text,
                                                  requestedRange: range,
                                                  env: envProvider(),
@@ -111,7 +112,8 @@ public struct InspectorOutputRedactor: Sendable {
                                                  maxOutputBytes: budgets.maxLayer1OutputBytes,
                                                  shouldStop: shouldStop) {
         case .failure(let err):
-            emitDiagnostic(mode: .regexOnly, reason: .error, detail: "layer1-budget",
+            let detail = Task.isCancelled ? "cancelled" : (clock() >= effectiveDeadline ? "timeout" : "layer1-budget")
+            emitDiagnostic(mode: .regexOnly, reason: .error, detail: detail,
                            inBytes: text[range].utf8.count, llmChars: 0, chunks: 0,
                            l1Ms: 0, l2Ms: 0, l1Hits: 0, l2Hits: 0)
             return .failure(err)
@@ -158,8 +160,10 @@ public struct InspectorOutputRedactor: Sendable {
                                                  maxOutputBytes: budgets.maxLayer1OutputBytes,
                                                  shouldStop: shouldStop) {
         case .failure(let err):
-            let l1Ms = Self.elapsedMilliseconds(since: l1Start, now: clock())
-            emitDiagnostic(mode: .regexOnly, reason: .error, detail: "layer1-budget",
+            let now = clock()
+            let l1Ms = Self.elapsedMilliseconds(since: l1Start, now: now)
+            let detail = Task.isCancelled ? "cancelled" : (now >= effectiveDeadline ? "timeout" : "layer1-budget")
+            emitDiagnostic(mode: .regexOnly, reason: .error, detail: detail,
                            inBytes: inBytes, llmChars: 0, chunks: 0,
                            l1Ms: l1Ms, l2Ms: 0, l1Hits: 0, l2Hits: 0)
             return .failure(err)

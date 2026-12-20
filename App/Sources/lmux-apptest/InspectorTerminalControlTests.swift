@@ -1235,13 +1235,23 @@ func runInspectorTerminalCLIControl() async -> Int32 {
                 "ok": true, "workspace": "w1", "text": "alpha [REDACTED_INTERNAL_HOST]\n",
                 "redaction": ["mode": "regex-only", "fallbackReason": "timeout", "layer1Hits": 1, "layer2Hits": 0]
             ], "semantic redaction degraded (regex-only: timeout)"),
+            ("regex-only-error-no-lf", [
+                "ok": true, "workspace": "w1", "text": "alpha [REDACTED_INTERNAL_HOST]",
+                "redaction": ["mode": "regex-only", "fallbackReason": "error", "layer1Hits": 1, "layer2Hits": 0]
+            ], "semantic redaction degraded (regex-only: error)"),
         ]
         var sameReplyOk = true
         var sameReplyDetail = ""
         for item in replayCases {
             let replaySock = "/tmp/lmux-e2e-replay-\(getpid())-\(UUID().uuidString.prefix(8)).sock"
             let replayServer = ControlServer(path: replaySock) { _ in item.response }
-            try? replayServer.start()
+            do {
+                try replayServer.start()
+            } catch {
+                sameReplyOk = false
+                sameReplyDetail += "[\(item.label): bindFailed=true] "
+                continue
+            }
             var replayEnv = cliEnv
             replayEnv["LMUX_CONTROL_SOCKET"] = replaySock
             let jCli = await runProcess(cli, ["inspector", "read", "--lines", "5", "--json"], env: replayEnv)

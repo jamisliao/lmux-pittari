@@ -233,7 +233,8 @@ extension LmuxController {
             }
             switch inspectorRedactor.redactLayer1OnlyBounded(prepared.snapshot,
                                                              requestedRange: prepared.requestedRange,
-                                                             fallbackReason: .unavailable) {
+                                                             fallbackReason: .unavailable,
+                                                             deadline: prepared.deadline) {
             case .success(let result):
                 return Self.inspectorReadResponse(prepared, result: result)
             case .failure:
