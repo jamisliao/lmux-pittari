@@ -322,8 +322,21 @@ private func runTask2Layer1Checks(_ report: Report) {
                  && shortUserOut.hitCount == 0,
                  "hits=\(devOut.hitCount) shortHits=\(shortUserOut.hitCount) final=\(devOut.finalText)")
 
+    let letters = Layer1RegexRedactor.redact("前💡 AKIAABCDEFGHIJKLMNOP 後", env: env)
+    report.check("Layer 1 preserves Unicode around a letter-only API key",
+                 letters.finalText == "前💡 [REDACTED_API_KEY] 後" && letters.llmText == "前💡 *** 後",
+                 "hits=\(letters.hitCount)")
+    let mixed = Layer1RegexRedactor.redact("前 abcd:efab:cdef:abcd:efab:cdef:192.0.2.1 後", env: env)
+    report.check("Layer 1 masks all six groups and IPv4 tail of an uncompressed IPv6 address",
+                 mixed.finalText == "前 [REDACTED_IP] 後" && mixed.llmText == "前 *** 後", "hits=\(mixed.hitCount)")
+    let body = String(repeating: "ABCD", count: 240_000)
+    let pem = Layer1RegexRedactor.redact("-----BEGIN PRIVATE KEY-----\n" + body, env: env)
+    report.check("Layer 1 fully masks an unclosed private key with a long Base64 body",
+                 pem.finalText == "[REDACTED_PRIVATE_KEY]" && pem.llmText.isEmpty, "hits=\(pem.hitCount)")
+
     // Adversarial ReDoS performance guard on 1 MiB pathological inputs (< 100 ms each).
-    let unclosedPem = "-----BEGIN PRIVATE KEY-----\n" + String(repeating: "!not-base64!", count: 80_000)
+    let nonKeyLine = String(repeating: "!not-base64!", count: 80_000)
+    let unclosedPem = "-----BEGIN PRIVATE KEY-----\n" + nonKeyLine
     let repetitivePunct = String(repeating: "@.:!@.:!@:", count: 100_000)
     let denseEmails = String(repeating: "a@b.c:d:e:", count: 100_000)
     let t0 = ContinuousClock.now
@@ -347,10 +360,12 @@ private func runTask2Layer1Checks(_ report: Report) {
     getrusage(RUSAGE_SELF, &usage)
     let maxRSSMB = Double(usage.ru_maxrss) / (1024.0 * 1024.0)
     report.check("Layer 1 completes 1 MiB unclosed PEM without ReDoS (< 100ms)",
-                 pemMs < 100.0 && redos1.finalText.contains("[REDACTED_PRIVATE_KEY]"),
+                 pemMs < 100.0 && redos1.finalText == "[REDACTED_PRIVATE_KEY]\n" + nonKeyLine
+                 && redos1.llmText == nonKeyLine,
                  String(format: "pemMs=%.2f rssMB=%.1f", pemMs, maxRSSMB))
     report.check("Layer 1 completes 1 MiB repetitive punctuation without ReDoS (< 100ms)",
-                 punctMs < 100.0 && redos2.hitCount == 0 && !redos2.finalText.isEmpty,
+                 punctMs < 100.0 && redos2.hitCount == 0 && redos2.finalText == repetitivePunct
+                 && redos2.llmText == repetitivePunct,
                  String(format: "punctMs=%.2f rssMB=%.1f", punctMs, maxRSSMB))
     report.check("Layer 1 bounded mode rejects 100k-hit 1 MiB dense input promptly (< 100ms)",
                  denseFailedClosed && denseMs < 100.0,

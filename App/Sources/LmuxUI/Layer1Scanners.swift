@@ -67,9 +67,11 @@ extension Layer1RegexRedactor {
                 let startByte = i
                 let startUTF16 = utf16
                 var colons = 0
+                var compressed = false
                 while i < len {
                     let c = bytes[i]
                     if c == 0x3A {
+                        if i > startByte && bytes[i - 1] == 0x3A { compressed = true }
                         colons &+= 1
                     } else if !(c == 0x2E || (c >= 0x30 && c <= 0x39)
                                 || (c >= 0x41 && c <= 0x46) || (c >= 0x61 && c <= 0x66)) {
@@ -79,7 +81,8 @@ extension Layer1RegexRedactor {
                     utf16 &+= 1
                 }
                 let tokenLen = i - startByte
-                guard colons >= 2, tokenLen <= 45 else { continue }
+                // Without :: even the mixed IPv4 form needs six colons. Avoid allocating invalid candidates.
+                guard compressed || colons >= 6, tokenLen <= 45 else { continue }
                 if startByte > 0 && isIPv6BoundaryRejectByte(bytes[startByte - 1]) { continue }
                 if i < len && isIPv6BoundaryRejectByte(bytes[i]) { continue }
                 let candidate = String(decoding: UnsafeBufferPointer(rebasing: bytes[startByte..<i]), as: UTF8.self)

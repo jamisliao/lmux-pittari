@@ -40,9 +40,9 @@ Swift 6、Swift 5 語言模式、macOS 14+。不改公開介面、第二層降�
 
 **檔案**：`App/Sources/LmuxUI/Layer1RedactionRules.swift`、`App/Sources/lmux-apptest/InspectorRedactionTests.swift`、`beat/changes/inspector-read-redaction/verify.md`。依賴 T51。
 
-- [ ] 以原始三項測試作回歸基準，同機 Debug 單獨跑 B 三次。臨時分段量測 InputFlags、全部規則匹配（另列 API key）及後續處理，移除探針。記錄每次數據、組態和瓶頸，不從單次失敗推斷原因。
-- [ ] 僅改善已證實的熱點，優先沿用既有連續 UTF-8 掃描。先補缺少的等價性測試，保留純字母金鑰、Unicode、取消及上限。三個計時斷言獨立驗證私鑰全遮、標點逐字保留、密集輸入拒絕。不得放寬門檻或特判樣本。
-- [ ] 無探針版本連跑 B 三次，每案每次均須低於 100 ms。記錄結果和未通過項。跑 E、C 回歸 S01–25，提交並交獨立 verify。
+- [x] 以原始三項測試作回歸基準，同機 Debug 單獨跑 B 三次。臨時分段量測 InputFlags、全部規則匹配（另列 API key）及後續處理，移除探針。記錄每次數據、組態和瓶頸，不從單次失敗推斷原因。
+- [x] 僅改善已證實的熱點，優先沿用既有連續 UTF-8 掃描。先補缺少的等價性測試，保留純字母金鑰、Unicode、取消及上限。三個計時斷言獨立驗證私鑰全遮、標點逐字保留、密集輸入拒絕。不得放寬門檻或特判樣本。
+- [x] 無探針版本連跑 B 三次，每案每次均須低於 100 ms。記錄結果和未通過項。跑 E、C 回歸 S01–25，提交並交獨立 verify。
 
 ---
 

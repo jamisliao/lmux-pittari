@@ -12,21 +12,27 @@ extension Layer1RegexRedactor {
         var hasBeginPEM = false
 
         init(_ text: String) {
-            var prev: UInt8 = 0
-            for byte in text.utf8 {
-                switch byte {
-                case 64: hasAt = true                       // @
-                case 58:                                    // :
-                    if prev == 58 { hasDoubleColon = true }
-                    hasColon = true
-                case 46: hasDot = true                      // .
-                case 47: hasSlash = true                    // /
-                case 48...57: hasDigit = true               // 0-9
-                case 45:                                    // -
-                    if prev == 45 { hasBeginPEM = true }
-                default: break
+            var input = text
+            input.withUTF8 { bytes in
+                var prev: UInt8 = 0
+                var i = 0
+                while i < bytes.count {
+                    let byte = bytes[i]
+                    i &+= 1
+                    switch byte {
+                    case 64: hasAt = true                       // @
+                    case 58:                                    // :
+                        if prev == 58 { hasDoubleColon = true }
+                        hasColon = true
+                    case 46: hasDot = true                      // .
+                    case 47: hasSlash = true                    // /
+                    case 48...57: hasDigit = true               // 0-9
+                    case 45:                                    // -
+                        if prev == 45 { hasBeginPEM = true }
+                    default: break
+                    }
+                    prev = byte
                 }
-                prev = byte
             }
         }
     }
