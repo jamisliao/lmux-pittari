@@ -187,7 +187,7 @@ public enum Layer1RegexRedactor {
             windowed: windowed
         )
         if windowed.isEmpty {
-            if windowText.utf8.count > maxOutputBytes { return .failure(.budgetExceeded) }
+            if windowText.utf8.count > maxOutputBytes || shouldStop() { return .failure(.budgetExceeded) }
             return .success(Layer1Output(finalText: windowText,
                                          llmText: windowText,
                                          hitCount: 0,
@@ -246,6 +246,7 @@ public enum Layer1RegexRedactor {
         }
 
         let llmFiltered = filterPureMaskLines(llmRaw)
+        if shouldStop() { return .failure(.budgetExceeded) }
         return .success(Layer1Output(finalText: finalText, llmText: llmFiltered,
                                      hitCount: windowed.count, protectedRanges: protectedRanges,
                                      preservedUTF16: preservedUTF16))

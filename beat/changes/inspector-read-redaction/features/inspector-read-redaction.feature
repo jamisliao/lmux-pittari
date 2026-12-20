@@ -208,6 +208,7 @@
     那麼 該值應完整遮蔽
 
   @behavior @edge-case
+  # @covered-by: App/Sources/lmux-apptest/InspectorRedactionTests.swift
   場景: 單獨顯示的空聲明 JWT 仍須遮蔽
     假設 終端機在一般文字之間輸出一枚聲明集為空物件的 JWT
     當 第一層完成脫敏
@@ -215,6 +216,7 @@
     而且 前後的一般文字應保留
 
   @behavior @error-handling
+  # @covered-by: App/Sources/lmux-apptest/InspectorRedactionTests.swift
   場景: 第一層在交付結果前逾時就拒絕讀取
     假設 第一層已掃描完畢但在交付結果前超過期限
     當 呼叫端等待讀取結果

@@ -189,6 +189,13 @@ private func runTask2Layer1Checks(_ report: Report) {
                  && truncPemOut.finalText.contains("normal error after blank line"),
                  "final=\(truncPemOut.finalText.debugDescription)")
 
+    // @feature: inspector-read-redaction.feature
+    // @scenario: 單獨顯示的空聲明 JWT 仍須遮蔽
+    let shortJWT = Layer1RegexRedactor.redact("before eyJhbGciOiJIUzI1NiJ9.e30.abcdefgh after", env: env)
+    report.check("S24 masks standalone empty-claims JWT in both outputs",
+                 shortJWT.finalText == "before [REDACTED_JWT] after" && shortJWT.llmText == "before *** after",
+                 "hits=\(shortJWT.hitCount)")
+
     // Credentials: JWT, API keys, webhooks, inline case-insensitive HTTP headers.
     let jwtValue = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.dozjgNryP4J3jVmNHl0w5N_XgL0n3I9PlFUP0THsR8U"
     let openaiValue = "sk-proj-1234567890abcdefghijklmnopqrstuvwxyz1234"
@@ -2874,6 +2881,26 @@ private final class TickClock: @unchecked Sendable {
 private func runScanDeadlineChecks(_ report: Report) async {
     let emptyEnv = LocalEnvironmentSnapshot(homePath: nil, username: nil, kubeContext: nil)
     let base = ContinuousClock.now
+
+    // @feature: inspector-read-redaction.feature
+    // @scenario: 第一層在交付結果前逾時就拒絕讀取
+    for (label, input) in [("no hit", "plain text"), ("hit", "before alice@example.com after")] {
+        // A zero-byte limit stops after scanning. Add one start tick and the final delivery check.
+        var scanTicks = 0
+        _ = Layer1RegexRedactor.redactBounded(input, env: emptyEnv, maxOutputBytes: 0) {
+            scanTicks += 1
+            return false
+        }
+        let clock = TickClock(base: base, expireAt: scanTicks + 2)
+        let model = MockSemanticRedactor { _ in [] }
+        let result = await InspectorOutputRedactor(
+            semanticRedactor: model, envProvider: { emptyEnv }, logSink: { _ in }, clock: { clock.now() }
+        ).redactBounded(input, deadline: base.advanced(by: .seconds(10)))
+        var rejected = false
+        if case .failure(.budgetExceeded) = result { rejected = true }
+        report.check("S25 rejects expired Layer 1 delivery (\(label))",
+                     rejected && model.inputs.isEmpty, "rejected=\(rejected) inputs=\(model.inputs.count)")
+    }
 
     // 1. Long text with no hits expires during Layer 1 scanning: rejects and skips Layer 2.
     let longNoHit = String(repeating: "plain_segment_no_hit ", count: 2000)

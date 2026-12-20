@@ -33,8 +33,8 @@ Swift 6、Swift 5 語言模式、macOS 14+。不改公開介面、第二層降�
 
 **檔案**：`App/Sources/LmuxUI/Layer1RedactionRules.swift`、`App/Sources/LmuxUI/Layer1RegexRedactor.swift`、`App/Sources/lmux-apptest/InspectorRedactionTests.swift` 及情境追蹤註解。
 
-- [ ] 在既有測試入口加入 S24、S25 雙向註解與測試，跑 B 先確認失敗。驗證獨立 JWT 的兩種輸出與前後文字。用可控期限覆蓋有、無命中最後交付，兩案均確認 budgetExceeded、模型未收到輸入、呼叫端未收到內容，不依賴 sleep。
-- [ ] 只將 JWT 中段下限降至 3。在兩個非空輸入成功出口補 shouldStop，沿用 budgetExceeded。跑 B 確認新案例轉綠，三項計時另交 T52。提交。
+- [x] 在既有測試入口加入 S24、S25 雙向註解與測試，跑 B 先確認失敗。驗證獨立 JWT 的兩種輸出與前後文字。用可控期限覆蓋有、無命中最後交付，兩案均確認 budgetExceeded、模型未收到輸入、呼叫端未收到內容，不依賴 sleep。
+- [x] 只將 JWT 中段下限降至 3。在兩個非空輸入成功出口補 shouldStop，沿用 budgetExceeded。跑 B 確認新案例轉綠，三項計時另交 T52。提交。
 
 ### Task 52: 量測並改善第一層共用掃描（KD-16）
 

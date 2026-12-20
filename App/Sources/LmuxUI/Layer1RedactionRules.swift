@@ -57,7 +57,7 @@ extension Layer1RegexRedactor {
              placeholder: "[REDACTED_WEBHOOK]", options: [.caseInsensitive],
              requires: { $0.hasColon && $0.hasSlash && $0.hasDot }),
         // JWT (3 dot-separated base64url segments starting with eyJ)
-        Rule(#"\beyJ[A-Za-z0-9_\-]{4,2048}\.[A-Za-z0-9_\-]{4,4096}\.[A-Za-z0-9_\-]{4,1024}\b"#,
+        Rule(#"\beyJ[A-Za-z0-9_\-]{4,2048}\.[A-Za-z0-9_\-]{3,4096}\.[A-Za-z0-9_\-]{4,1024}\b"#,
              placeholder: "[REDACTED_JWT]",
              requires: { $0.hasDot }),
         // Cloud / SaaS API keys (no pre-filter: valid keys may be letter-only without digits or "--")
