@@ -118,6 +118,12 @@ extension Layer1RegexRedactor {
     }
 
     private static func matchFieldSpec(_ bytes: UnsafeBufferPointer<UInt8>, at start: Int) -> FieldSpec? {
+        var first = bytes[start]
+        if first >= 0x41 && first <= 0x5A { first &+= 32 }
+        switch first {
+        case 0x61, 0x63, 0x67, 0x70, 0x72, 0x75: break // a, c, g, p, r, u
+        default: return nil
+        }
         let len = bytes.count
         for spec in fieldSpecs {
             let name = spec.nameLowerUTF8

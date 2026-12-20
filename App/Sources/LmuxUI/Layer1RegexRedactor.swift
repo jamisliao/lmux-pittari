@@ -56,7 +56,9 @@ public enum Layer1RegexRedactor {
                                      requestedRange: Range<String.Index>? = nil,
                                      env: LocalEnvironmentSnapshot = .current(),
                                      maxIntervals: Int = 20_000,
-                                     maxOutputBytes: Int = 4 * 1024 * 1024) -> Result<Layer1Output, Layer1RedactionError> {
+                                     maxOutputBytes: Int = 4 * 1024 * 1024,
+                                     shouldStop: () -> Bool = { Task.isCancelled }) -> Result<Layer1Output, Layer1RedactionError> {
+        if shouldStop() { return .failure(.budgetExceeded) }
         let range = requestedRange ?? text.startIndex..<text.endIndex
         let clampedLower = max(text.startIndex, min(range.lowerBound, text.endIndex))
         let clampedUpper = max(clampedLower, min(range.upperBound, text.endIndex))
@@ -118,7 +120,7 @@ public enum Layer1RegexRedactor {
                 if let validator = rule.validator, let swiftRange = Range(nsRange, in: text) {
                     guard validator(text[swiftRange]) else { return }
                 }
-                if intervals.count >= maxIntervals {
+                if shouldStop() || intervals.count >= maxIntervals {
                     hitBudgetExceeded = true
                     stop.pointee = true
                     return
@@ -126,10 +128,11 @@ public enum Layer1RegexRedactor {
                 intervals.append(MatchInterval(start: nsRange.location, end: nsRange.location + nsRange.length,
                                                placeholder: rule.placeholder))
             }
-            if hitBudgetExceeded { return .failure(.budgetExceeded) }
+            if hitBudgetExceeded || shouldStop() { return .failure(.budgetExceeded) }
         }
 
         // 4. Local environment literals with early budget enforcement.
+        if shouldStop() { return .failure(.budgetExceeded) }
         guard let envMatches = findLocalEnvMatches(in: nsText, env: env,
                                                    remainingBudget: maxIntervals - intervals.count) else {
             return .failure(.budgetExceeded)
@@ -138,26 +141,30 @@ public enum Layer1RegexRedactor {
 
         // 5. Explicit `.internal` hostnames (KD-12).
         if flags.hasDot {
-            guard let hostMatches = findInternalHosts(in: text, remainingBudget: maxIntervals - intervals.count) else {
+            guard let hostMatches = findInternalHosts(in: text,
+                                                      remainingBudget: maxIntervals - intervals.count,
+                                                      shouldStop: shouldStop) else {
                 return .failure(.budgetExceeded)
             }
             intervals.append(contentsOf: hostMatches)
         }
 
         // 6. Inline credential fields and all verbatim copies in this snapshot (KD-13 / KD-14).
-        guard let fields = scanFields(in: text, limit: maxIntervals) else {
+        guard let fields = scanFields(in: text, limit: maxIntervals, shouldStop: shouldStop) else {
             return .failure(.budgetExceeded)
         }
         if !fields.credentials.isEmpty {
             guard let copyMatches = findCredentialCopies(
                 in: text,
                 credentials: fields.credentials,
-                remainingBudget: maxIntervals - intervals.count
+                remainingBudget: maxIntervals - intervals.count,
+                shouldStop: shouldStop
             ) else {
                 return .failure(.budgetExceeded)
             }
             intervals.append(contentsOf: copyMatches)
         }
+        if shouldStop() { return .failure(.budgetExceeded) }
 
         let merged = mergeNonOverlapping(intervals)
         let windowed: [MatchInterval] = merged.compactMap { item in

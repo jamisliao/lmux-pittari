@@ -34,6 +34,7 @@ func runInspectorRedaction() async -> Int32 {
     await runCredentialCopiesChecks(report)
     runMappedIdentifiersChecks(report)
     await runIdentifierReplayChecks(report)
+    await runScanDeadlineChecks(report)
 
     print("\nRESULT: \(report.failed == 0 ? "PASS" : "FAIL") (\(report.passed)/\(report.passed + report.failed) checks passed)")
     return report.failed == 0 ? 0 : 1
@@ -2846,4 +2847,98 @@ private func runIdentifierReplayChecks(_ report: Report) async {
                  && overflowOut.metadata.layer2Hits == 0
                  && gotTimeout,
                  "overflowMeta=\(overflowOut.metadata) gotTimeout=\(gotTimeout)")
+}
+
+private final class TickClock: @unchecked Sendable {
+    private let lock = NSLock()
+    private let base: ContinuousClock.Instant
+    private var ticks = 0
+    private let expireAt: Int
+    init(base: ContinuousClock.Instant, expireAt: Int) {
+        self.base = base
+        self.expireAt = expireAt
+    }
+    func now() -> ContinuousClock.Instant {
+        lock.withLock {
+            ticks += 1
+            return ticks >= expireAt ? base.advanced(by: .seconds(60)) : base
+        }
+    }
+    var count: Int { lock.withLock { ticks } }
+}
+
+@MainActor
+private func runScanDeadlineChecks(_ report: Report) async {
+    let emptyEnv = LocalEnvironmentSnapshot(homePath: nil, username: nil, kubeContext: nil)
+    let base = ContinuousClock.now
+
+    // 1. Long text with no hits expires during Layer 1 scanning: rejects and skips Layer 2.
+    let longNoHit = String(repeating: "plain_segment_no_hit ", count: 2000)
+    let l2Called1 = LockFlag()
+    let clock1 = TickClock(base: base, expireAt: 3)
+    let redactor1 = InspectorOutputRedactor(
+        semanticRedactor: MockSemanticRedactor { _ in l2Called1.set(); return [] },
+        envProvider: { emptyEnv },
+        logSink: { _ in },
+        budgets: InspectorRedactionBudgets(totalDeadline: .seconds(10)),
+        clock: { clock1.now() }
+    )
+    let res1 = await redactor1.redactBounded(longNoHit, deadline: base.advanced(by: .seconds(10)))
+    var rejected1 = false
+    if case .failure(.budgetExceeded) = res1 { rejected1 = true }
+    report.check("scanDeadline rejects long no-hit scan when shared deadline expires without calling Layer 2",
+                 rejected1 && !l2Called1.isSet,
+                 "rejected=\(rejected1) l2Called=\(l2Called1.isSet) ticks=\(clock1.count)")
+
+    // 2. Deadline expires during credential trie build.
+    let manyCreds = (0..<300).map { "api_token=UNIQUE_TOKEN_\($0)_\(String(repeating: "x", count: 8))" }.joined(separator: "\n")
+    let fields = Layer1RegexRedactor.scanFields(in: manyCreds, limit: 1000)!
+    let trieClock = TickClock(base: base, expireAt: 4)
+    let trieAborted = Layer1RegexRedactor.findCredentialCopies(
+        in: manyCreds,
+        credentials: fields.credentials,
+        remainingBudget: 5000,
+        shouldStop: { trieClock.now() >= base.advanced(by: .seconds(10)) }
+    )
+    report.check("scanDeadline aborts credential trie construction when deadline expires",
+                 trieAborted == nil,
+                 "aborted=\(trieAborted == nil) ticks=\(trieClock.count)")
+
+    // 3. Deadline expires during credential copy lookup scan over a long text.
+    let lookupText = "api_token=MY_SECRET_TOK\n" + String(repeating: "normal log line without token\n", count: 1500)
+    let lookupFields = Layer1RegexRedactor.scanFields(in: lookupText, limit: 100)!
+    let lookupClock = TickClock(base: base, expireAt: 10)
+    let lookupAborted = Layer1RegexRedactor.findCredentialCopies(
+        in: lookupText,
+        credentials: lookupFields.credentials,
+        remainingBudget: 1000,
+        shouldStop: { lookupClock.now() >= base.advanced(by: .seconds(10)) }
+    )
+    report.check("scanDeadline aborts credential copy lookup scan when deadline expires",
+                 lookupAborted == nil,
+                 "aborted=\(lookupAborted == nil) ticks=\(lookupClock.count)")
+
+    // 4. Subsequent normal read succeeds cleanly after a cancelled/expired read.
+    let l2Called4 = LockFlag()
+    let redactor4 = InspectorOutputRedactor(
+        semanticRedactor: MockSemanticRedactor { _ in l2Called4.set(); return [] },
+        envProvider: { emptyEnv },
+        logSink: { _ in }
+    )
+    let normalRes = await redactor4.redactBounded("commit=0123456789abcdef0123456789abcdef01234567 ok")
+    var normalOk = false
+    if case .success(let out) = normalRes {
+        normalOk = out.metadata.mode == .hybrid && l2Called4.isSet
+    }
+    report.check("scanDeadline leaves subsequent normal reads unaffected",
+                 normalOk,
+                 "normalOk=\(normalOk)")
+
+    // 5. Direct redactBounded shouldStop parameter rejects with budgetExceeded.
+    let directStop = Layer1RegexRedactor.redactBounded(longNoHit, env: emptyEnv, shouldStop: { true })
+    var directRejected = false
+    if case .failure(.budgetExceeded) = directStop { directRejected = true }
+    report.check("scanDeadline direct Layer1RegexRedactor.redactBounded honors shouldStop",
+                 directRejected,
+                 "directRejected=\(directRejected)")
 }
