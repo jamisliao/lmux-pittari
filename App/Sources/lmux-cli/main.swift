@@ -502,11 +502,11 @@ func inspector(_ args: ArraySlice<String>) -> Never {
         if let redaction = r["redaction"] as? [String: Any],
            let mode = redaction["mode"] as? String {
             if mode == "regex-only" {
-                let reason = (redaction["fallbackReason"] as? String).flatMap { $0.isEmpty ? nil : $0 }
+                let reason = (redaction["fallbackReason"] as? String).flatMap { $0.isEmpty ? nil : clean($0) }
                 let detail = reason.map { "regex-only: \($0)" } ?? "regex-only"
                 FileHandle.standardError.write(Data("lmux: semantic redaction degraded (\(detail))\n".utf8))
             } else if !rawRequested && mode != "hybrid" {
-                FileHandle.standardError.write(Data("lmux: warning: unexpected redaction mode (\(mode))\n".utf8))
+                FileHandle.standardError.write(Data("lmux: warning: unexpected redaction mode (\(clean(mode)))\n".utf8))
             }
         } else if !rawRequested {
             FileHandle.standardError.write(Data("lmux: warning: redaction metadata missing from inspector read response\n".utf8))

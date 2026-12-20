@@ -70,6 +70,19 @@ public enum InspectorSemanticRedactionError: Error, Sendable, Equatable {
 public protocol InspectorSemanticRedactor: Sendable {
     var isAvailable: Bool { get }
     func detectSensitiveSpans(in sanitizedText: String) async throws -> [SemanticRedactionSpan]
+    func detectSensitiveSpans(in sanitizedText: String,
+                              maxCandidates: Int,
+                              maxCandidateBytes: Int,
+                              totalTimeout: Duration) async throws -> [SemanticRedactionSpan]
+}
+
+public extension InspectorSemanticRedactor {
+    func detectSensitiveSpans(in sanitizedText: String,
+                              maxCandidates: Int,
+                              maxCandidateBytes: Int,
+                              totalTimeout: Duration) async throws -> [SemanticRedactionSpan] {
+        try await detectSensitiveSpans(in: sanitizedText)
+    }
 }
 
 public struct LocalEnvironmentSnapshot: Sendable, Equatable {

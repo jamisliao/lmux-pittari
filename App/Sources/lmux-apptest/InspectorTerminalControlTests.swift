@@ -927,6 +927,8 @@ func runInspectorTerminalCLIControl() async -> Int32 {
         let midDefText = midLinesDefault["text"] as? String ?? ""
         let midRawText = midLinesRaw["text"] as? String ?? ""
         let multiByteCut = LmuxController.tailUTF8("abc漢漢漢", maxBytes: 7)
+        let midViewportDefText = midViewportDefault["text"] as? String ?? ""
+        let midViewportRawText = midViewportRaw["text"] as? String ?? ""
         let snapshotWindowOk = midPemReady
             && midLinesDefault["ok"] as? Bool == true
             && !midDefText.contains("PRE_CONTEXT_SECRET")
@@ -939,7 +941,13 @@ func runInspectorTerminalCLIControl() async -> Int32 {
             && midRawText.contains("TAIL_MARKER_漢")
             && (midAllRaw["text"] as? String ?? "").contains("PRE_CONTEXT_SECRET")
             && midViewportDefault["ok"] as? Bool == true
+            && !midViewportDefText.contains("AKIAIOSFODNN7EXAMPLE")
+            && midViewportDefText.contains("[REDACTED_API_KEY]")
+            && midViewportDefText.contains("[REDACTED_PRIVATE_KEY]")
+            && midViewportDefText.contains("TAIL_MARKER_漢")
             && midViewportRaw["ok"] as? Bool == true
+            && midViewportRawText.contains("AKIAIOSFODNN7EXAMPLE")
+            && midViewportRawText.contains("TAIL_MARKER_漢")
             && !multiByteCut.contains("\u{FFFD}")
             && multiByteCut.utf8.count <= 7
         report.check("e2e Task 12 bounded snapshot passes pre-context to Layer 1 for lines without leaking it, handles viewport/all/UTF-8",

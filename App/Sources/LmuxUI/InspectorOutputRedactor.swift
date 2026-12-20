@@ -8,6 +8,7 @@ public struct InspectorRedactionBudgets: Sendable, Equatable {
     public let maxSemanticIntervals: Int
     public let maxOutputBytes: Int
     public let totalDeadline: Duration
+    public let semanticTotalTimeout: Duration
 
     public init(maxLayer1Intervals: Int = 20_000,
                 maxLayer1OutputBytes: Int = 4 * 1024 * 1024,
@@ -15,7 +16,8 @@ public struct InspectorRedactionBudgets: Sendable, Equatable {
                 maxSemanticCandidateBytes: Int = 64 * 1024,
                 maxSemanticIntervals: Int = 20_000,
                 maxOutputBytes: Int = 4 * 1024 * 1024,
-                totalDeadline: Duration = .seconds(25)) {
+                totalDeadline: Duration = .seconds(25),
+                semanticTotalTimeout: Duration = .seconds(15)) {
         self.maxLayer1Intervals = maxLayer1Intervals
         self.maxLayer1OutputBytes = maxLayer1OutputBytes
         self.maxSemanticCandidates = maxSemanticCandidates
@@ -23,6 +25,7 @@ public struct InspectorRedactionBudgets: Sendable, Equatable {
         self.maxSemanticIntervals = maxSemanticIntervals
         self.maxOutputBytes = maxOutputBytes
         self.totalDeadline = totalDeadline
+        self.semanticTotalTimeout = semanticTotalTimeout
     }
 
     public static let `default` = InspectorRedactionBudgets()
@@ -160,17 +163,18 @@ public struct InspectorOutputRedactor: Sendable {
         }
         let l1Ms = Self.elapsedMilliseconds(since: l1Start, now: clock())
         let llmChars = layer1.llmText.count
-        let chunkCount = layer1.llmText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-            ? 0
-            : SemanticRedactionChunker.chunk(layer1.llmText).count
 
+        // Skip eager chunking of up to 1 MiB when semantic redaction is unavailable.
         guard semanticRedactor.isAvailable else {
             emitDiagnostic(mode: .regexOnly, reason: .unavailable, detail: "model-unavailable",
-                           inBytes: inBytes, llmChars: llmChars, chunks: chunkCount,
+                           inBytes: inBytes, llmChars: llmChars, chunks: 0,
                            l1Ms: l1Ms, l2Ms: 0, l1Hits: layer1.hitCount, l2Hits: 0)
             return .success(fallbackResult(layer1: layer1, reason: .unavailable))
         }
 
+        let chunkCount = layer1.llmText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            ? 0
+            : SemanticRedactionChunker.chunk(layer1.llmText).count
         if chunkCount == 0 {
             return .success(InspectorRedactionResult(
                 text: layer1.finalText,
@@ -183,42 +187,33 @@ public struct InspectorOutputRedactor: Sendable {
             ))
         }
 
-        if clock() >= effectiveDeadline {
+        let remainingBudget = clock().duration(to: effectiveDeadline)
+        guard remainingBudget > .zero else {
             emitDiagnostic(mode: .regexOnly, reason: .timeout, detail: "timeout",
                            inBytes: inBytes, llmChars: llmChars, chunks: chunkCount,
                            l1Ms: l1Ms, l2Ms: 0, l1Hits: layer1.hitCount, l2Hits: 0)
             return .success(fallbackResult(layer1: layer1, reason: .timeout))
         }
+        let semanticTimeout = min(remainingBudget, budgets.semanticTotalTimeout)
 
         let l2Start = clock()
         let rawSpans: [SemanticRedactionSpan]
         do {
-            rawSpans = try await semanticRedactor.detectSensitiveSpans(in: layer1.llmText)
+            rawSpans = try await semanticRedactor.detectSensitiveSpans(
+                in: layer1.llmText,
+                maxCandidates: budgets.maxSemanticCandidates,
+                maxCandidateBytes: budgets.maxSemanticCandidateBytes,
+                totalTimeout: semanticTimeout
+            )
         } catch InspectorSemanticRedactionError.unavailable {
-            let l2Ms = Self.elapsedMilliseconds(since: l2Start, now: clock())
-            emitDiagnostic(mode: .regexOnly, reason: .unavailable, detail: "assets-unavailable",
-                           inBytes: inBytes, llmChars: llmChars, chunks: chunkCount,
-                           l1Ms: l1Ms, l2Ms: l2Ms, l1Hits: layer1.hitCount, l2Hits: 0)
-            return .success(fallbackResult(layer1: layer1, reason: .unavailable))
+            return .success(logAndFallback(layer1, .unavailable, "assets-unavailable", inBytes, llmChars, chunkCount, l1Ms, l2Start))
         } catch InspectorSemanticRedactionError.timeout {
-            let l2Ms = Self.elapsedMilliseconds(since: l2Start, now: clock())
-            emitDiagnostic(mode: .regexOnly, reason: .timeout, detail: "timeout",
-                           inBytes: inBytes, llmChars: llmChars, chunks: chunkCount,
-                           l1Ms: l1Ms, l2Ms: l2Ms, l1Hits: layer1.hitCount, l2Hits: 0)
-            return .success(fallbackResult(layer1: layer1, reason: .timeout))
+            return .success(logAndFallback(layer1, .timeout, "timeout", inBytes, llmChars, chunkCount, l1Ms, l2Start))
         } catch InspectorSemanticRedactionError.failed(let detail) {
-            let l2Ms = Self.elapsedMilliseconds(since: l2Start, now: clock())
-            emitDiagnostic(mode: .regexOnly, reason: .error, detail: detail,
-                           inBytes: inBytes, llmChars: llmChars, chunks: chunkCount,
-                           l1Ms: l1Ms, l2Ms: l2Ms, l1Hits: layer1.hitCount, l2Hits: 0)
-            return .success(fallbackResult(layer1: layer1, reason: .error))
+            return .success(logAndFallback(layer1, .error, detail, inBytes, llmChars, chunkCount, l1Ms, l2Start))
         } catch {
-            let l2Ms = Self.elapsedMilliseconds(since: l2Start, now: clock())
             let detail = (error is CancellationError) ? "cancelled" : "unexpected-error"
-            emitDiagnostic(mode: .regexOnly, reason: .error, detail: detail,
-                           inBytes: inBytes, llmChars: llmChars, chunks: chunkCount,
-                           l1Ms: l1Ms, l2Ms: l2Ms, l1Hits: layer1.hitCount, l2Hits: 0)
-            return .success(fallbackResult(layer1: layer1, reason: .error))
+            return .success(logAndFallback(layer1, .error, detail, inBytes, llmChars, chunkCount, l1Ms, l2Start))
         }
         let l2Ms = Self.elapsedMilliseconds(since: l2Start, now: clock())
 
@@ -235,11 +230,13 @@ public struct InspectorOutputRedactor: Sendable {
             return .success(fallbackResult(layer1: layer1, reason: .timeout))
         }
 
-        let applied = applySemanticSpans(
+        let applied = SemanticSpanApplier.apply(
             rawSpans,
             to: layer1.finalText,
             initialProtectedRanges: layer1.protectedRanges,
-            deadline: effectiveDeadline
+            budgets: budgets,
+            deadline: effectiveDeadline,
+            clock: clock
         )
         let finalText: String
         let layer2Hits: Int
@@ -247,20 +244,11 @@ public struct InspectorOutputRedactor: Sendable {
         case .success(let pair):
             (finalText, layer2Hits) = pair
         case .failure(.timeout):
-            emitDiagnostic(mode: .regexOnly, reason: .timeout, detail: "timeout",
-                           inBytes: inBytes, llmChars: llmChars, chunks: chunkCount,
-                           l1Ms: l1Ms, l2Ms: l2Ms, l1Hits: layer1.hitCount, l2Hits: 0)
-            return .success(fallbackResult(layer1: layer1, reason: .timeout))
+            return .success(logAndFallback(layer1, .timeout, "timeout", inBytes, llmChars, chunkCount, l1Ms, l2Start))
         case .failure(.budget(let detail)):
-            emitDiagnostic(mode: .regexOnly, reason: .error, detail: detail,
-                           inBytes: inBytes, llmChars: llmChars, chunks: chunkCount,
-                           l1Ms: l1Ms, l2Ms: l2Ms, l1Hits: layer1.hitCount, l2Hits: 0)
-            return .success(fallbackResult(layer1: layer1, reason: .error))
+            return .success(logAndFallback(layer1, .error, detail, inBytes, llmChars, chunkCount, l1Ms, l2Start))
         case .failure(.cancelled):
-            emitDiagnostic(mode: .regexOnly, reason: .error, detail: "cancelled",
-                           inBytes: inBytes, llmChars: llmChars, chunks: chunkCount,
-                           l1Ms: l1Ms, l2Ms: l2Ms, l1Hits: layer1.hitCount, l2Hits: 0)
-            return .success(fallbackResult(layer1: layer1, reason: .error))
+            return .success(logAndFallback(layer1, .error, "cancelled", inBytes, llmChars, chunkCount, l1Ms, l2Start))
         }
 
         if l2Ms >= Self.slowHybridLogThresholdMs {
@@ -277,6 +265,21 @@ public struct InspectorOutputRedactor: Sendable {
                 layer2Hits: layer2Hits
             )
         ))
+    }
+
+    private func logAndFallback(_ layer1: Layer1Output,
+                                _ reason: InspectorRedactionFallbackReason,
+                                _ detail: String,
+                                _ inBytes: Int,
+                                _ llmChars: Int,
+                                _ chunks: Int,
+                                _ l1Ms: Int,
+                                _ l2Start: ContinuousClock.Instant) -> InspectorRedactionResult {
+        let l2Ms = Self.elapsedMilliseconds(since: l2Start, now: clock())
+        emitDiagnostic(mode: .regexOnly, reason: reason, detail: detail,
+                       inBytes: inBytes, llmChars: llmChars, chunks: chunks,
+                       l1Ms: l1Ms, l2Ms: l2Ms, l1Hits: layer1.hitCount, l2Hits: 0)
+        return fallbackResult(layer1: layer1, reason: reason)
     }
 
     private func emitDiagnostic(mode: InspectorRedactionMode,
@@ -301,12 +304,6 @@ public struct InspectorOutputRedactor: Sendable {
         return Int(c.seconds * 1000) + Int(c.attoseconds / 1_000_000_000_000_000)
     }
 
-    private enum SemanticApplyError: Error {
-        case timeout
-        case cancelled
-        case budget(String)
-    }
-
     private func fallbackResult(layer1: Layer1Output,
                                 reason: InspectorRedactionFallbackReason) -> InspectorRedactionResult {
         InspectorRedactionResult(
@@ -318,183 +315,5 @@ public struct InspectorOutputRedactor: Sendable {
                 layer2Hits: 0
             )
         )
-    }
-
-    private struct SemanticInterval {
-        let start: Int
-        let end: Int
-        let placeholder: String
-    }
-
-    private func applySemanticSpans(_ spans: [SemanticRedactionSpan],
-                                    to source: String,
-                                    initialProtectedRanges: [Range<String.Index>],
-                                    deadline: ContinuousClock.Instant) -> Result<(String, Int), SemanticApplyError> {
-        // Deduplicate candidates by exact UTF-16 code units (distinguishing NFC vs NFD) with budget enforcement.
-        var indexByKey: [[UInt16]: Int] = [:]
-        var validSpans: [SemanticRedactionSpan] = []
-        var candidateBytes = 0
-        for span in spans {
-            if Task.isCancelled { return .failure(.cancelled) }
-            if clock() >= deadline { return .failure(.timeout) }
-            let exact = span.exactText.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard SemanticRedactionParser.isValidExactSpan(exact) else { continue }
-            let placeholder = SemanticRedactionParser.normalizePlaceholder(span.placeholder)
-            let key = Array(exact.utf16)
-            if let idx = indexByKey[key] {
-                if validSpans[idx].placeholder != placeholder {
-                    validSpans[idx] = SemanticRedactionSpan(
-                        exactText: validSpans[idx].exactText,
-                        placeholder: SemanticRedactionParser.genericPlaceholder
-                    )
-                }
-            } else {
-                let exactBytes = exact.utf8.count
-                guard validSpans.count < budgets.maxSemanticCandidates,
-                      candidateBytes + exactBytes <= budgets.maxSemanticCandidateBytes else {
-                    return .failure(.budget("candidate-budget"))
-                }
-                indexByKey[key] = validSpans.count
-                validSpans.append(SemanticRedactionSpan(exactText: exact, placeholder: placeholder))
-                candidateBytes += exactBytes
-            }
-        }
-        guard !validSpans.isEmpty, !source.isEmpty else { return .success((source, 0)) }
-
-        // Keep `source` immutable and collect literal UTF-16 intervals outside Layer 1 protected ranges.
-        let nsSource = source as NSString
-        let totalLen = nsSource.length
-        let protected: [NSRange] = initialProtectedRanges.map { NSRange($0, in: source) }
-        var collected: [SemanticInterval] = []
-        var iterations = 0
-
-        for span in validSpans {
-            if Task.isCancelled { return .failure(.cancelled) }
-            if clock() >= deadline { return .failure(.timeout) }
-            let needle = span.exactText
-            let requiresWordBoundary = isShortASCII(needle)
-            var searchStart = 0
-
-            while searchStart < totalLen {
-                iterations &+= 1
-                if (iterations & 0xFF) == 0 {
-                    if Task.isCancelled { return .failure(.cancelled) }
-                    if clock() >= deadline { return .failure(.timeout) }
-                }
-                let found = nsSource.range(
-                    of: needle,
-                    options: [.literal],
-                    range: NSRange(location: searchStart, length: totalLen - searchStart)
-                )
-                guard found.location != NSNotFound, found.length > 0 else { break }
-                let foundEnd = found.location + found.length
-                let nextStart = found.location + 1 // Preserve overlapping start positions (e.g. self-overlap).
-
-                if overlapsProtected(found, protected: protected) {
-                    searchStart = nextStart
-                    continue
-                }
-                if requiresWordBoundary && !hasIdentifierBoundary(in: nsSource, start: found.location, end: foundEnd) {
-                    searchStart = nextStart
-                    continue
-                }
-                guard collected.count < budgets.maxSemanticIntervals else {
-                    return .failure(.budget("interval-budget"))
-                }
-                collected.append(SemanticInterval(start: found.location, end: foundEnd, placeholder: span.placeholder))
-                searchStart = nextStart
-            }
-        }
-
-        if Task.isCancelled { return .failure(.cancelled) }
-        if clock() >= deadline { return .failure(.timeout) }
-        let merged = Self.coalesceSemanticIntervals(collected)
-        guard !merged.isEmpty else { return .success((source, 0)) }
-
-        // Pre-compute exact output byte count before allocating output buffer.
-        var outputBytes = 0
-        var cursor = 0
-        for item in merged {
-            if item.start > cursor {
-                outputBytes += nsSource.substring(with: NSRange(location: cursor, length: item.start - cursor)).utf8.count
-            }
-            outputBytes += item.placeholder.utf8.count
-            if outputBytes > budgets.maxOutputBytes {
-                return .failure(.budget("output-budget"))
-            }
-            cursor = item.end
-        }
-        if cursor < totalLen {
-            outputBytes += nsSource.substring(with: NSRange(location: cursor, length: totalLen - cursor)).utf8.count
-        }
-        guard outputBytes <= budgets.maxOutputBytes else {
-            return .failure(.budget("output-budget"))
-        }
-
-        // Build final output in one forward pass from the immutable source string.
-        var output = ""
-        output.reserveCapacity(outputBytes)
-        cursor = 0
-        for item in merged {
-            if Task.isCancelled { return .failure(.cancelled) }
-            if clock() >= deadline { return .failure(.timeout) }
-            if item.start > cursor {
-                output.append(nsSource.substring(with: NSRange(location: cursor, length: item.start - cursor)))
-            }
-            output.append(item.placeholder)
-            cursor = item.end
-        }
-        if cursor < totalLen {
-            output.append(nsSource.substring(with: NSRange(location: cursor, length: totalLen - cursor)))
-        }
-        return .success((output, merged.count))
-    }
-
-    private static func coalesceSemanticIntervals(_ intervals: [SemanticInterval]) -> [SemanticInterval] {
-        guard !intervals.isEmpty else { return [] }
-        let sorted = intervals.sorted {
-            if $0.start != $1.start { return $0.start < $1.start }
-            return $0.end > $1.end
-        }
-        var result: [SemanticInterval] = []
-        result.reserveCapacity(sorted.count)
-        for item in sorted {
-            if let last = result.last, item.start < last.end {
-                // Overlapping (NOT merely adjacent): union extent, downgrade conflicting categories to generic mask.
-                let placeholder = (last.placeholder == item.placeholder)
-                    ? last.placeholder
-                    : SemanticRedactionParser.genericPlaceholder
-                result[result.count - 1] = SemanticInterval(
-                    start: last.start,
-                    end: max(last.end, item.end),
-                    placeholder: placeholder
-                )
-            } else {
-                result.append(item)
-            }
-        }
-        return result
-    }
-
-    private func isShortASCII(_ s: String) -> Bool {
-        s.count <= 4 && s.allSatisfy { $0.isASCII }
-    }
-
-    private func overlapsProtected(_ candidate: NSRange, protected: [NSRange]) -> Bool {
-        let candEnd = candidate.location + candidate.length
-        return protected.contains { r in
-            candidate.location < r.location + r.length && r.location < candEnd
-        }
-    }
-
-    private func hasIdentifierBoundary(in text: NSString, start: Int, end: Int) -> Bool {
-        let leftOK = start == 0 || !isIdentChar(text.character(at: start - 1))
-        let rightOK = end >= text.length || !isIdentChar(text.character(at: end))
-        return leftOK && rightOK
-    }
-
-    private func isIdentChar(_ unit: unichar) -> Bool {
-        (unit >= 48 && unit <= 57) || (unit >= 65 && unit <= 90)
-            || (unit >= 97 && unit <= 122) || unit == 95
     }
 }

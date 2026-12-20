@@ -125,73 +125,6 @@ public enum SemanticRedactionParser {
     }
 }
 
-/// Serializes Layer 2 calls with fail-fast busy rejection, per-call deadline, and prompt cancellation.
-actor RedactionInferenceGate {
-    private struct ActiveCall {
-        let id: UUID
-        let workTask: Task<Void, Never>
-        let deadlineTask: Task<Void, Never>
-        var reply: CheckedContinuation<[SemanticRedactionSpan], Error>?
-    }
-
-    private var active: ActiveCall?
-
-    func run(timeout: Duration,
-             _ operation: @escaping @Sendable () async throws -> [SemanticRedactionSpan]) async throws -> [SemanticRedactionSpan] {
-        try Task.checkCancellation()
-        guard active == nil else {
-            throw InspectorSemanticRedactionError.failed("busy")
-        }
-        let id = UUID()
-        let spans = try await withTaskCancellationHandler {
-            try await withCheckedThrowingContinuation { (reply: CheckedContinuation<[SemanticRedactionSpan], Error>) in
-                guard !Task.isCancelled else {
-                    reply.resume(throwing: CancellationError())
-                    return
-                }
-                let workTask = Task(priority: .utility) {
-                    let result: Result<[SemanticRedactionSpan], Error>
-                    do {
-                        try Task.checkCancellation()
-                        result = .success(try await operation())
-                    } catch {
-                        result = .failure(error)
-                    }
-                    self.finish(id, result: result)
-                }
-                let deadlineTask = Task(priority: .utility) {
-                    do {
-                        try await Task.sleep(for: timeout)
-                        self.cancel(id, error: InspectorSemanticRedactionError.timeout)
-                    } catch {
-                        // Finished or cancelled before deadline.
-                    }
-                }
-                active = ActiveCall(id: id, workTask: workTask, deadlineTask: deadlineTask, reply: reply)
-            }
-        } onCancel: {
-            Task { await self.cancel(id, error: CancellationError()) }
-        }
-        try Task.checkCancellation()
-        return spans
-    }
-
-    private func finish(_ id: UUID, result: Result<[SemanticRedactionSpan], Error>) {
-        guard let call = active, call.id == id else { return }
-        active = nil
-        call.deadlineTask.cancel()
-        call.reply?.resume(with: result)
-    }
-
-    private func cancel(_ id: UUID, error: Error) {
-        guard let call = active, call.id == id, let reply = call.reply else { return }
-        active?.reply = nil
-        call.deadlineTask.cancel()
-        call.workTask.cancel()
-        reply.resume(throwing: error)
-    }
-}
-
 /// Runs semantic scan across chunks with a shared total deadline, per-chunk verbatim checks,
 /// NFC/NFD-distinct accumulation, candidate budgets, and fail-whole-layer semantics.
 func runChunkedSemanticScan(
@@ -282,15 +215,42 @@ public struct AppleSemanticRedactor: InspectorSemanticRedactor {
         return false
     }
 
+    private static let closingTagRegex = try! NSRegularExpression(
+        pattern: #"</\s*TERMINAL_OUTPUT\s*>"#,
+        options: [.caseInsensitive]
+    )
+
     public func detectSensitiveSpans(in sanitizedText: String) async throws -> [SemanticRedactionSpan] {
+        try await detectSensitiveSpans(
+            in: sanitizedText,
+            maxCandidates: 512,
+            maxCandidateBytes: 64 * 1024,
+            totalTimeout: .seconds(15)
+        )
+    }
+
+    public func detectSensitiveSpans(in sanitizedText: String,
+                                     maxCandidates: Int,
+                                     maxCandidateBytes: Int,
+                                     totalTimeout: Duration) async throws -> [SemanticRedactionSpan] {
         guard isAvailable else {
             throw InspectorSemanticRedactionError.unavailable
         }
-        return try await runChunkedSemanticScan(text: sanitizedText) { chunk, budget in
+        return try await runChunkedSemanticScan(
+            text: sanitizedText,
+            maxCandidates: maxCandidates,
+            maxCandidateBytes: maxCandidateBytes,
+            totalTimeout: totalTimeout
+        ) { chunk, budget in
             try await Self.gate.run(timeout: budget) {
                 do {
                     let session = LanguageModelSession(instructions: Self.instructions)
-                    let safeChunk = chunk.replacingOccurrences(of: "</TERMINAL_OUTPUT>", with: "<\\/TERMINAL_OUTPUT>")
+                    let nsChunk = chunk as NSString
+                    let safeChunk = Self.closingTagRegex.stringByReplacingMatches(
+                        in: chunk,
+                        range: NSRange(location: 0, length: nsChunk.length),
+                        withTemplate: "<\\/TERMINAL_OUTPUT>"
+                    )
                     let prompt = "<TERMINAL_OUTPUT>\n\(safeChunk)\n</TERMINAL_OUTPUT>"
                     let response = try await session.respond(
                         to: prompt,

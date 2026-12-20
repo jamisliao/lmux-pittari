@@ -1785,11 +1785,53 @@ private func runTask20Layer1BoundedChecks(_ report: Report) async {
         if case .failure(.budgetExceeded) = syncFail { return true }
         return false
     }()
+
+    // Non-regex scanners (PEM, HTTP headers, IPv6, local env) also abort early on interval budget overflow.
+    let pemMany = String(repeating: "-----BEGIN RSA PRIVATE KEY-----\nAAA\n-----END RSA PRIVATE KEY-----\n", count: 10)
+    let hdrMany = String(repeating: "Authorization: x\n", count: 10)
+    let ipv6Many = String(repeating: "::1 ", count: 10)
+    let envMany = String(repeating: "/Users/alice/x ", count: 10)
+    let aliceEnv = LocalEnvironmentSnapshot(homePath: "/Users/alice", username: nil, kubeContext: nil)
+    let isOverflow: (Result<Layer1Output, Layer1RedactionError>) -> Bool = {
+        if case .failure(.budgetExceeded) = $0 { return true }
+        return false
+    }
+    let nonRegexOverflowOk = isOverflow(Layer1RegexRedactor.redactBounded(pemMany, env: emptyEnv, maxIntervals: 5, maxOutputBytes: 4096))
+        && isOverflow(Layer1RegexRedactor.redactBounded(hdrMany, env: emptyEnv, maxIntervals: 5, maxOutputBytes: 4096))
+        && isOverflow(Layer1RegexRedactor.redactBounded(ipv6Many, env: emptyEnv, maxIntervals: 5, maxOutputBytes: 4096))
+        && isOverflow(Layer1RegexRedactor.redactBounded(envMany, env: aliceEnv, maxIntervals: 5, maxOutputBytes: 4096))
+
+    // Custom budgets and remaining deadline are forwarded to Layer 2 protocol method.
+    final class ForwardingSpyRedactor: InspectorSemanticRedactor, @unchecked Sendable {
+        let lock = NSLock()
+        var seen: (Int, Int, Duration)?
+        var isAvailable: Bool { true }
+        func detectSensitiveSpans(in sanitizedText: String) async throws -> [SemanticRedactionSpan] { [] }
+        func detectSensitiveSpans(in sanitizedText: String,
+                                  maxCandidates: Int,
+                                  maxCandidateBytes: Int,
+                                  totalTimeout: Duration) async throws -> [SemanticRedactionSpan] {
+            lock.withLock { seen = (maxCandidates, maxCandidateBytes, totalTimeout) }
+            return []
+        }
+    }
+    let spy = ForwardingSpyRedactor()
+    let customBudgets = InspectorRedactionBudgets(
+        maxSemanticCandidates: 17,
+        maxSemanticCandidateBytes: 1234,
+        totalDeadline: .seconds(9),
+        semanticTotalTimeout: .seconds(6)
+    )
+    _ = await InspectorOutputRedactor(semanticRedactor: spy, envProvider: { emptyEnv }, budgets: customBudgets).redact("hello world")
+    let seenTuple = spy.lock.withLock { spy.seen }
+    let forwardedOk = seenTuple?.0 == 17 && seenTuple?.1 == 1234 && (seenTuple?.2 ?? .seconds(99)) <= .seconds(6)
+
     report.check("Task 20 Layer 1 bounded mode passes exact limit, fails closed on overflow without calling Layer 2",
                  exactOk && intOverflowOk && byteOverflowOk && asyncFailedOK && syncFailedOK
+                 && nonRegexOverflowOk && forwardedOk
                  && !l2Called.value
                  && logs.lines.contains { $0.contains("detail=layer1-budget") },
-                 "exact=\(exactOk) int=\(intOverflowOk) byte=\(byteOverflowOk) async=\(asyncFailedOK) sync=\(syncFailedOK) l2=\(l2Called.value)")
+                 "exact=\(exactOk) int=\(intOverflowOk) byte=\(byteOverflowOk) async=\(asyncFailedOK) sync=\(syncFailedOK) nonRegex=\(nonRegexOverflowOk) forwarded=\(forwardedOk) l2=\(l2Called.value)")
 }
 
 private struct SeededRNG {
@@ -1947,8 +1989,20 @@ private func runTask22PropertyChecks(_ report: Report) async {
         }
         let oracleMatch = collapseSentinels(baseOut.text) == collapseSentinels(expected)
 
-        // Verify monotonicity: adding a valid extra candidate must never reduce the set of masked positions.
-        let extraCoversSafe = !source.contains("safeWord") || !extraOut.text.contains("safeWord")
+        // Verify full monotonicity: every UTF-16 position masked by `baseOut` stays masked in `extraOut`
+        // (i.e. unmasked text in `extraOut` is a subsequence of unmasked text in `baseOut`, and `safeWord` is covered).
+        let baseUnmasked = collapseSentinels(baseOut.text)
+        let extraUnmasked = collapseSentinels(extraOut.text)
+        var bi = 0
+        var isMonotonic = true
+        for ch in extraUnmasked {
+            if ch == 0 { continue }
+            while bi < baseUnmasked.count && baseUnmasked[bi] == 0 { bi += 1 }
+            while bi < baseUnmasked.count && baseUnmasked[bi] != ch { bi += 1 }
+            if bi >= baseUnmasked.count { isMonotonic = false; break }
+            bi += 1
+        }
+        let extraCoversSafe = (!source.contains("safeWord") || !extraOut.text.contains("safeWord")) && isMonotonic
         let orderInvariant = Array(baseOut.text.utf16) == Array(shuffledOut.text.utf16)
         let noLeak = covered.contains(true) ? (baseOut.metadata.layer2Hits >= 1) : (baseOut.text == source && baseOut.metadata.layer2Hits == 0)
 
