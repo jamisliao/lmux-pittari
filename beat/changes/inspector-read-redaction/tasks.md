@@ -70,20 +70,22 @@ Swift 6、Swift 5 語言模式、macOS 14+。真實模型限可用的 macOS 26+ 
 
 **檔案**：R、E。**依據**：S01–05 · INV-01、03、05、07。
 
-- [ ] 以 d321830 及實際起始 SHA 記錄原五案、已知 9 項與目前通過項。對照 b45813d 和 21dd855，避免重做嚴格解析。
-- [ ] 核對 E 的真 PTY 與 mock 模型界線、R 的 unavailable/timeout 及既有遮罩斷言。只補缺失斷言。
-- [ ] 執行 B E。基準允許記錄既有失敗，但建置或環境失敗須先釐清。原五案的情境名稱、測試位置及輸出證據齊備。
-- [ ] 核對成果與退出碼，依共通規則提交。
+- [x] 以 d321830 及實際起始 SHA 記錄原五案、已知 9 項與目前通過項。對照 b45813d 和 21dd855，避免重做嚴格解析。
+- [x] 核對 E 的真 PTY 與 mock 模型界線、R 的 unavailable/timeout 及既有遮罩斷言。只補缺失斷言。
+- [x] 執行 B E。基準允許記錄既有失敗，但建置或環境失敗須先釐清。原五案的情境名稱、測試位置及輸出證據齊備。
+- [x] 核對成果與退出碼，依共通規則提交。
+
+> 基準紀錄（起始 SHA `6bdd43f`，前次驗證 `b45813d` issues-found=9，嚴格解析已於 `21dd855` 加入）：`B` PASS 49/49，`E` PASS 43/43。S01–S05 皆已有 `# @covered-by:` 與通過之測試。
 
 ### Task 9: 原文讀取型別
 
 **檔案**：InspectorControl.swift、E。**依據**：S02、05、15 · INV-01、02 · KD-08。
 
-- [ ] 用實際 control.sock 傳送 raw 為 true、false、1、0、"true"、null、缺省，控制同一組合成憑證。加入錯誤 token、跨 workspace、密碼與安全鍵盤保護的正反對照。
-- [ ] 執行 E，確認缺陷或記錄已有保護。
-- [ ] 在 prepareInspectorRead 共用入口先驗權限與保護，再辨識 JSON 布林身分及值。保留原有 Swift Bool 呼叫。不得只測 Swift Int 字典。
-- [ ] 執行 E。僅有權限且傳入 true 時回傳原文與 raw，layer1Hits、layer2Hits 皆為零。非布林成功且遮蔽。拒絕時無 text，兩種模式都不可讀。
-- [ ] 核對成果與退出碼，依共通規則提交。
+- [x] 用實際 control.sock 傳送 raw 為 true、false、1、0、"true"、null、缺省，控制同一組合成憑證。加入錯誤 token、跨 workspace、密碼與安全鍵盤保護的正反對照。
+- [x] 執行 E，確認缺陷或記錄已有保護。
+- [x] 在 prepareInspectorRead 共用入口先驗權限與保護，再辨識 JSON 布林身分及值。保留原有 Swift Bool 呼叫。不得只測 Swift Int 字典。
+- [x] 執行 E。僅有權限且傳入 true 時回傳原文與 raw，layer1Hits、layer2Hits 皆為零。非布林成功且遮蔽。拒絕時無 text，兩種模式都不可讀。
+- [x] 核對成果與退出碼，依共通規則提交。
 
 ### Task 10: 完整與殘缺私鑰
 

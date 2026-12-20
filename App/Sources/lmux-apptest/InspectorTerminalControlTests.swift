@@ -837,13 +837,110 @@ func runInspectorTerminalCLIControl() async -> Int32 {
             && secCliRaw.status != 0
             && secCliRaw.err.contains("secure password input")
             && secAsyncDefault["ok"] as? Bool == false
+            && secAsyncDefault["text"] == nil
             && secAsyncRaw["ok"] as? Bool == false
+            && secAsyncRaw["text"] == nil
         report.check("e2e password input mode rejects both default and --raw inspector read",
                      secE2EOk,
                      secE2EOk ? "" : "def=\(secCliDefault.status):\(secCliDefault.err) raw=\(secCliRaw.status):\(secCliRaw.err)")
+
+        // @scenario: 非布林的原文讀取要求不能取得原文
+        controller.inspectorRedactor = InspectorOutputRedactor(
+            semanticRedactor: E2EMockSemanticRedactor(isAvailable: true, spans: [
+                SemanticRedactionSpan(exactText: "王大明", placeholder: "[REDACTED_NAME]"),
+            ]),
+            envProvider: { fakeEnv }
+        )
+        let socketPath = paths.controlSocket
+        let socketRawQuery: (String) async -> [String: Any] = { rawFragment in
+            let payload = "{\"cmd\":\"inspector-read\",\"token\":\"\(token1)\",\"lines\":12\(rawFragment)}\n"
+            return await sendControlSocketRawJSON(path: socketPath, line: payload)
+        }
+        let boolTrueResp = await socketRawQuery(",\"raw\":true")
+        let boolTrueMeta = boolTrueResp["redaction"] as? [String: Any]
+        let boolTrueOk = boolTrueResp["ok"] as? Bool == true
+            && (boolTrueResp["text"] as? String ?? "").contains("AKIAIOSFODNN7EXAMPLE")
+            && boolTrueMeta?["mode"] as? String == "raw"
+            && boolTrueMeta?["layer1Hits"] as? Int == 0
+            && boolTrueMeta?["layer2Hits"] as? Int == 0
+
+        let nonRawCases: [(String, String)] = [
+            ("false", ",\"raw\":false"),
+            ("1", ",\"raw\":1"),
+            ("0", ",\"raw\":0"),
+            ("\"true\"", ",\"raw\":\"true\""),
+            ("null", ",\"raw\":null"),
+            ("omitted", ""),
+        ]
+        var nonRawFailures: [String] = []
+        for (label, fragment) in nonRawCases {
+            let resp = await socketRawQuery(fragment)
+            let text = resp["text"] as? String ?? ""
+            let meta = resp["redaction"] as? [String: Any]
+            let mode = meta?["mode"] as? String
+            if resp["ok"] as? Bool != true
+                || mode == "raw"
+                || mode != "hybrid"
+                || text.contains("AKIAIOSFODNN7EXAMPLE")
+                || !text.contains("[REDACTED_API_KEY]") {
+                nonRawFailures.append("\(label):ok=\(String(describing: resp["ok"])) mode=\(String(describing: mode)) leaked=\(text.contains("AKIAIOSFODNN7EXAMPLE"))")
+            }
+        }
+        let badTokenObj = await sendControlSocketRawJSON(path: socketPath, line: "{\"cmd\":\"inspector-read\",\"token\":\"bad-tok\",\"raw\":true}\n")
+        let crossWsObj = await sendControlSocketRawJSON(path: socketPath, line: "{\"cmd\":\"inspector-read\",\"token\":\"\(token1)\",\"workspace\":\"\(ws2.id)\",\"raw\":true}\n")
+        let savedSecKeyboard = controller.secureKeyboardEntry
+        controller.secureKeyboardEntry = true
+        let secKbRawObj = await sendControlSocketRawJSON(path: socketPath, line: "{\"cmd\":\"inspector-read\",\"token\":\"\(token1)\",\"raw\":true}\n")
+        let secKbDefObj = await sendControlSocketRawJSON(path: socketPath, line: "{\"cmd\":\"inspector-read\",\"token\":\"\(token1)\"}\n")
+        controller.secureKeyboardEntry = savedSecKeyboard
+        let authGuardsOk = badTokenObj["ok"] as? Bool == false && badTokenObj["text"] == nil
+            && crossWsObj["ok"] as? Bool == false && crossWsObj["text"] == nil
+            && secKbRawObj["ok"] as? Bool == false && secKbRawObj["text"] == nil
+            && secKbDefObj["ok"] as? Bool == false && secKbDefObj["text"] == nil
+        report.check("e2e control socket strictly requires JSON boolean true for raw and rejects unauthorized/secure reads without text",
+                     boolTrueOk && nonRawFailures.isEmpty && authGuardsOk,
+                     "boolTrueOk=\(boolTrueOk) meta=\(String(describing: boolTrueMeta)) nonRawFailures=\(nonRawFailures) authGuardsOk=\(authGuardsOk)")
 
         controller.inspectorRedactor = savedRedactor
     }
 
     return finish(report, controller)
+}
+
+private func sendControlSocketRawJSON(path: String, line: String) async -> [String: Any] {
+    await Task.detached {
+        var addr = sockaddr_un()
+        addr.sun_family = sa_family_t(AF_UNIX)
+        let pathBytes = Array(path.utf8)
+        guard pathBytes.count < MemoryLayout.size(ofValue: addr.sun_path) else { return [:] }
+        withUnsafeMutableBytes(of: &addr.sun_path) {
+            $0.copyBytes(from: pathBytes)
+            $0[pathBytes.count] = 0
+        }
+        let fd = socket(AF_UNIX, SOCK_STREAM, 0)
+        guard fd >= 0 else { return [:] }
+        defer { close(fd) }
+        let rc = withUnsafePointer(to: &addr) {
+            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                Darwin.connect(fd, $0, socklen_t(MemoryLayout<sockaddr_un>.size))
+            }
+        }
+        guard rc == 0 else { return [:] }
+        let payload = Array(line.utf8)
+        _ = payload.withUnsafeBytes { buf in
+            guard let base = buf.baseAddress else { return 0 }
+            return Darwin.write(fd, base, buf.count)
+        }
+        var buf = [UInt8](repeating: 0, count: 8192)
+        var resp = Data()
+        while true {
+            var pfd = pollfd(fd: fd, events: Int16(POLLIN), revents: 0)
+            if poll(&pfd, 1, 5000) <= 0 { break }
+            let n = buf.withUnsafeMutableBytes { Darwin.read(fd, $0.baseAddress, $0.count) }
+            if n <= 0 { break }
+            resp.append(buf, count: n)
+            if resp.last == 0x0A { break }
+        }
+        return (try? JSONSerialization.jsonObject(with: resp)) as? [String: Any] ?? [:]
+    }.value
 }

@@ -175,7 +175,7 @@ extension LmuxController {
             }
             let boundedText = Self.tailUTF8(rawText, maxBytes: Self.maxInspectorReadBytes)
             let running = inspectorTerminalRunningProcess(terminal) ?? ""
-            let raw = (req["raw"] as? Bool) == true
+            let raw = Self.isStrictJSONTrue(req["raw"])
             return .ok(PreparedInspectorRead(
                 workspaceID: workspace.id,
                 boundedText: boundedText,
@@ -184,6 +184,14 @@ extension LmuxController {
                 raw: raw
             ))
         }
+    }
+
+    private static func isStrictJSONTrue(_ value: Any?) -> Bool {
+        guard let value else { return false }
+        if let number = value as? NSNumber {
+            return CFGetTypeID(number) == CFBooleanGetTypeID() && number.boolValue
+        }
+        return (value as? Bool) == true
     }
 
     private static func inspectorReadResponse(_ prepared: PreparedInspectorRead,

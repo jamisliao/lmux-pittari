@@ -124,6 +124,7 @@
 
   # 請求與診斷
   @e2e @error-handling
+  # @covered-by: App/Sources/lmux-apptest/InspectorTerminalControlTests.swift
   場景: 非布林的原文讀取要求不能取得原文
     假設 **Inspector 終端機** 輸出包含可辨識的測試憑證
     當 呼叫端透過控制 socket 分別以數字 1 和字串 "true" 作為 JSON 欄位 raw 的值讀取輸出
