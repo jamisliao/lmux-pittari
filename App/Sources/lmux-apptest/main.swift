@@ -74,7 +74,10 @@ final class Delegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         Task { @MainActor in
             let args = CommandLine.arguments
-            let accessibilityModes: Set<String> = ["--statusline", "--liquid-glass-workbench", "--agy", "--session-command-dock"]
+            let accessibilityModes: Set<String> = [
+                "--statusline", "--liquid-glass-workbench", "--liquid-glass-telemetry",
+                "--workspace-digest", "--agy", "--session-command-dock",
+            ]
             if !accessibilityModes.isDisjoint(with: args) {
                 // On macOS 27 SwiftUI can leave the offscreen hosting view's accessibility
                 // children empty until AppKit serves an accessibility query. Read our own
