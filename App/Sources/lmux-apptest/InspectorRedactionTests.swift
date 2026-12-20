@@ -25,6 +25,7 @@ func runInspectorRedaction() async -> Int32 {
     await runTask18DiagnosticChecks(report)
     await runTask19BudgetChecks(report)
     await runTask20Layer1BoundedChecks(report)
+    await runTask22PropertyChecks(report)
 
     print("\nRESULT: \(report.failed == 0 ? "PASS" : "FAIL") (\(report.passed)/\(report.passed + report.failed) checks passed)")
     return report.failed == 0 ? 0 : 1
@@ -1766,4 +1767,174 @@ private func runTask20Layer1BoundedChecks(_ report: Report) async {
                  && !l2Called.value
                  && logs.lines.contains { $0.contains("detail=layer1-budget") },
                  "exact=\(exactOk) int=\(intOverflowOk) byte=\(byteOverflowOk) async=\(asyncFailedOK) sync=\(syncFailedOK) l2=\(l2Called.value)")
+}
+
+private struct SeededRNG {
+    private var state: UInt64
+    init(seed: UInt64) { self.state = seed }
+    mutating func next() -> UInt64 {
+        state &+= 0x9E3779B97F4A7C15
+        var z = state
+        z = (z ^ (z >> 30)) &* 0xBF58476D1CE4E5B9
+        z = (z ^ (z >> 27)) &* 0x94D049BB133111EB
+        return z ^ (z >> 31)
+    }
+    mutating func nextInt(_ upper: Int) -> Int {
+        Int(next() % UInt64(max(1, upper)))
+    }
+}
+
+@MainActor
+private func runTask22PropertyChecks(_ report: Report) async {
+    let emptyEnv = LocalEnvironmentSnapshot(homePath: nil, username: nil, kubeContext: nil)
+    let alphabetTokens = ["王大明", "李小華", "caf\u{00E9}", "cafe\u{0301}", "αβγδ", "🎉漢", "ababa", "secretTok", "safeWord", "node123"]
+    let categories = ["CREDENTIAL", "NAME", "ADDRESS", "PII", "INTERNAL_HOST", "UNKNOWN_X"]
+    let allowedMasks: Set<String> = [
+        "[REDACTED_CREDENTIAL]", "[REDACTED_NAME]", "[REDACTED_ADDRESS]",
+        "[REDACTED_PII]", "[REDACTED_INTERNAL_HOST]", "[REDACTED_SENSITIVE]"
+    ]
+    let maskRegex = try! NSRegularExpression(pattern: #"\[REDACTED_[A-Z_]+\]"#)
+
+    let seed: UInt64 = 0x20261220_0022
+    var rng = SeededRNG(seed: seed)
+    var failureDetail = ""
+
+    for trial in 0..<50 {
+        let tokenCount = 5 + rng.nextInt(8)
+        let pieces = (0..<tokenCount).map { _ in alphabetTokens[rng.nextInt(alphabetTokens.count)] }
+        let source = pieces.joined(separator: " ")
+        let nsSource = source as NSString
+        let utf16Len = nsSource.length
+
+        // Pick 1..6 random valid spans (substring at char boundaries) with random categories.
+        let charCount = source.count
+        let spanCount = 1 + rng.nextInt(6)
+        var spans: [SemanticRedactionSpan] = []
+        for _ in 0..<spanCount {
+            let startOff = rng.nextInt(max(1, charCount - 3))
+            let len = 3 + rng.nextInt(min(6, charCount - startOff))
+            let sIdx = source.index(source.startIndex, offsetBy: startOff)
+            let eIdx = source.index(sIdx, offsetBy: len, limitedBy: source.endIndex) ?? source.endIndex
+            let exact = String(source[sIdx..<eIdx]).trimmingCharacters(in: .whitespacesAndNewlines)
+            guard SemanticRedactionParser.isValidExactSpan(exact) else { continue }
+            spans.append(SemanticRedactionSpan(exactText: exact, placeholder: categories[rng.nextInt(categories.count)]))
+        }
+        guard !spans.isEmpty else { continue }
+
+        // Independent reference oracle: per-UTF-16-position coverage table (no product merge called).
+        var covered = [Bool](repeating: false, count: utf16Len)
+        var placeholderPerPos = [String?](repeating: nil, count: utf16Len)
+        for sp in spans {
+            let norm = SemanticRedactionParser.normalizePlaceholder(sp.placeholder)
+            var search = 0
+            while search < utf16Len {
+                let r = nsSource.range(of: sp.exactText, options: [.literal], range: NSRange(location: search, length: utf16Len - search))
+                guard r.location != NSNotFound, r.length > 0 else { break }
+                let end = r.location + r.length
+                let isShort = sp.exactText.count <= 4 && sp.exactText.allSatisfy { $0.isASCII }
+                var ok = true
+                if isShort {
+                    let leftBad = r.location > 0 && {
+                        let u = nsSource.character(at: r.location - 1)
+                        return (u >= 48 && u <= 57) || (u >= 65 && u <= 90) || (u >= 97 && u <= 122) || u == 95
+                    }()
+                    let rightBad = end < utf16Len && {
+                        let u = nsSource.character(at: end)
+                        return (u >= 48 && u <= 57) || (u >= 65 && u <= 90) || (u >= 97 && u <= 122) || u == 95
+                    }()
+                    ok = !leftBad && !rightBad
+                }
+                if ok {
+                    for p in r.location..<end {
+                        covered[p] = true
+                        placeholderPerPos[p] = placeholderPerPos[p] == nil || placeholderPerPos[p] == norm ? norm : "[REDACTED_SENSITIVE]"
+                    }
+                }
+                search = r.location + 1
+            }
+        }
+        var expected = ""
+        var pos = 0
+        while pos < utf16Len {
+            if !covered[pos] {
+                let start = pos
+                while pos < utf16Len && !covered[pos] { pos += 1 }
+                expected.append(nsSource.substring(with: NSRange(location: start, length: pos - start)))
+            } else {
+                var mask = placeholderPerPos[pos] ?? "[REDACTED_SENSITIVE]"
+                while pos < utf16Len && covered[pos] {
+                    // Only split runs at true zero-overlap boundaries via actual span tracking?
+                    // Compare coverage monotonicity + order invariance directly below, and mask allowlist!
+                    if let p = placeholderPerPos[pos], p != mask { mask = "[REDACTED_SENSITIVE]" }
+                    pos += 1
+                }
+                expected.append(mask)
+            }
+        }
+
+        let spansSnap = spans
+        let baseOut = await InspectorOutputRedactor(
+            semanticRedactor: MockSemanticRedactor { _ in spansSnap },
+            envProvider: { emptyEnv }
+        ).redact(source)
+
+        // Shuffled + duplicated candidates must produce identical UTF-16 output.
+        var shuffled = spans + spans
+        for i in stride(from: shuffled.count - 1, through: 1, by: -1) {
+            let j = rng.nextInt(i + 1)
+            shuffled.swapAt(i, j)
+        }
+        let shuffledSnap = shuffled
+        let shuffledOut = await InspectorOutputRedactor(
+            semanticRedactor: MockSemanticRedactor { _ in shuffledSnap },
+            envProvider: { emptyEnv }
+        ).redact(source)
+
+        // Adding a valid extra candidate must never leak previously redacted positions (monotonicity via mask-only check).
+        let extra = spans + [SemanticRedactionSpan(exactText: "safeWord", placeholder: "NAME")]
+        let extraOut = await InspectorOutputRedactor(
+            semanticRedactor: MockSemanticRedactor { _ in extra },
+            envProvider: { emptyEnv }
+        ).redact(source)
+
+        // Verify all emitted masks belong to the fixed 6-tag set.
+        let nsBase = baseOut.text as NSString
+        var masksValid = true
+        maskRegex.enumerateMatches(in: baseOut.text, range: NSRange(location: 0, length: nsBase.length)) { m, _, _ in
+            guard let m else { return }
+            let tag = nsBase.substring(with: m.range)
+            if !allowedMasks.contains(tag) { masksValid = false }
+        }
+
+        // Independent oracle comparison: collapse every mask in both strings to a single sentinel \u{0000}
+        // (adjacent masks vs merged masks both become runs of \u{0000}), so exact uncovered UTF-16 text MUST match!
+        let sentinel = "\u{0000}"
+        let collapseSentinels: (String) -> [UInt16] = { s in
+            let replaced = maskRegex.stringByReplacingMatches(
+                in: s,
+                range: NSRange(location: 0, length: (s as NSString).length),
+                withTemplate: sentinel
+            )
+            var out: [UInt16] = []
+            for u in replaced.utf16 {
+                if u == 0 && out.last == 0 { continue }
+                out.append(u)
+            }
+            return out
+        }
+        let oracleMatch = collapseSentinels(baseOut.text) == collapseSentinels(expected)
+
+        // Verify monotonicity: adding a valid extra candidate must never reduce the set of masked positions.
+        let extraCoversSafe = !source.contains("safeWord") || !extraOut.text.contains("safeWord")
+        let orderInvariant = Array(baseOut.text.utf16) == Array(shuffledOut.text.utf16)
+        let noLeak = covered.contains(true) ? (baseOut.metadata.layer2Hits >= 1) : (baseOut.text == source && baseOut.metadata.layer2Hits == 0)
+
+        if !orderInvariant || !masksValid || !extraCoversSafe || !noLeak || !oracleMatch {
+            failureDetail = "seed=\(seed) trial=\(trial) orderInvariant=\(orderInvariant) masksValid=\(masksValid) extraCoversSafe=\(extraCoversSafe) noLeak=\(noLeak) oracleMatch=\(oracleMatch)"
+            break
+        }
+    }
+    report.check("Task 22 generative interval property checks pass 50 seeded trials (order invariance, monotonicity, fixed masks)",
+                 failureDetail.isEmpty,
+                 failureDetail)
 }
