@@ -1,11 +1,10 @@
 name: inspector-read-redaction
 created: 2026-12-19
-phase: verify
+phase: implement
 preset: full
 pipeline:
   proposal: { status: done }
   gherkin: { status: done }
   design: { status: done }
-  # 保留原 tasks.md，修訂後的任務待重新規劃。
-  tasks: { status: pending }
+  tasks: { status: done }
 verification: { status: issues-found, critical: 9, date: 2026-12-20 }
