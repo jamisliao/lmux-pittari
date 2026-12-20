@@ -17,9 +17,11 @@ If the main assertion is `toHaveBeenCalledWith`, rewrite to assert on the functi
 
 ---
 
-## 本輪修訂（d321830）
+## 本輪修訂（6e748b3）
 
-**Spec**：[提案](proposal.md)、[16 個情境](features/inspector-read-redaction.feature)、[設計](design.md)。只執行 Task 8 起的新任務。Task 1–7 原文存於 [d321830 的 tasks.md](tasks.md#原始開發歷史)，不得重做或沿用被新設計取代的規則。
+**Spec**：[提案](proposal.md)、[16 個情境](features/inspector-read-redaction.feature)、[設計](design.md)。從 T28 開始。T1–27 保留歷史，T26 唯一未完成的實機項由 T35 接續。情境表列原主責，以下各項列追加驗收。
+
+2026-12-20 獨立驗證共 18 項 CRITICAL。T28–30 處理 3 項設計違反。T36 對照另 15 項 Digest 失敗。B 83/83、E 47/47、C 通過，F 退出 1。舊 [交接紀錄](verify.md) 的數字僅適用當時版本。T31–35 對應五項警告。重複分塊僅為優化建議，未量得瓶頸前不改模型介面。
 
 ## Global Constraints
 
@@ -40,6 +42,89 @@ Swift 6、Swift 5 語言模式、macOS 14+。真實模型限可用的 macOS 26+ 
 **追蹤**：S01–16 依 feature 順序，以下表為準。每個新案在對應測試加入 `// @feature: inspector-read-redaction.feature` 和逐字的 `// @scenario:`，feature 標籤後加 `# @covered-by:` 完整測試路徑。既有註解須保留。每項先跑對應命令重現缺口，再修改並重跑。已有正確行為時補反例或保留證據，不製造假失敗。只提交該項檔案，無差異不做空提交。
 
 ## Review Focus
+
+- 截斷物件內仍有完整陣列時，全層降級（T28）。
+- 獨立雙冒號與程式符號必須區分（T29）。
+- 大量短行未達位元組上限仍須裁切（T30）。
+- 同一行重複標頭不能讓掃描反覆走到行尾（T31）。
+- 內容中的結束標籤不能提前關閉提示區塊（T32）。
+
+### Task 28: 完整解碼模型回應
+
+**檔案**：`Layer2SemanticRedactor.swift`、R。S13、14、16 · KD-09。
+
+- [ ] R 新增 `strictWholeResponse`。對 `{"items":[]`、`{"error":[]}`、`[]extra`、`[][]`、包在 Markdown 圍欄的陣列要求拋出 `failed("invalid-json")`。前後只有 JSON 空白的 `[]` 與欄位值內含方括號的合法陣列須成功。
+- [ ] 跑 B，確認錯誤外層仍被接受。
+- [ ] `SemanticRedactionParser.parseSpansStrict(from: String) throws -> [SemanticRedactionSpan]` 直接解碼完整 UTF-8 的 `[RawSpan]`，移除截取陣列的 helper。維持公開非拋錯入口相容，正式模型只走嚴格入口。
+- [ ] 跑 B。首塊成功、次塊外層損壞時，斷言 `text == layer1.finalText && layer2Hits == 0`、`regex-only/error`，合法空陣列仍為 hybrid。核對後提交。
+
+### Task 29: 遮蔽獨立的 IPv6 未指定位址
+
+**檔案**：`Layer1Scanners.swift`、`Layer1RedactionRules.swift`、R。S09 · KD-10。
+
+- [ ] 修改 T14 反例並跑 B。要求 `bare=:: [::] Foo::Bar` 產生 `bare=[REDACTED_IP] [[REDACTED_IP]] Foo::Bar`，恰好兩次命中。確認舊版漏判。
+- [ ] `findIPv6Addresses(in:remainingBudget:)` 放行長度 2 的候選，`isValidIPv6(_:)` 移除硬編碼排除。保留邊界、系統解析器及區間上限。
+- [ ] 跑 B。另驗證 `::1`、全字母地址仍遮蔽，時間、`:::` 及識別字保持原樣。核對後提交。
+
+### Task 30: 在 Inspector 快照入口限制行數
+
+**檔案**：`InspectorControl.swift`、R、E。S02、05、08 · KD-04、11。
+
+- [ ] R 用完整緩衝區模擬 `SurfaceView.screenText(rows:)` 退回全文。測 9,999、10,000、10,001 短行，LF、CRLF、有無末尾換行、空白行及 1 MiB 邊界的多位元組字元。直接將 10,001 行餵入正式快照處理路徑，避免 PTY 提前裁切。另測 lines 較小的 fetchRows。先跑 B 確認超限首行仍在。
+- [ ] 在 `prepareInspectorRead(_:)` 共用 `static func boundedInspectorSnapshot(_ text: String, maxLines: Int) -> String`。先沿用 tailUTF8 限 1 MiB，再向前取最後 maxLines 行。末尾換行屬於前一行，保留原換行與空白。all、viewport 上限 10,000，lines 使用 fetchRows，再取原 requestedRange。不得改共用 SurfaceView 的其他使用者。
+- [ ] 跑 B、E。對 raw 與預設確認超限首行不在回應，模型也看不到。保留界內標記。在請求範圍前放獨立憑證、一般標記與 PEM 開頭。模型輸入及回應均不可含前文，layer1Hits 只算與請求相交的部分。raw 不呼叫模型，密碼期間仍拒絕。記錄此限制作用於取得文字後的快照，不宣稱限制底層全文分配。核對後提交。
+
+### Task 31: 避免同一行標頭重複掃描
+
+**檔案**：`Layer1Scanners.swift`、R。S07 · KD-05、11。
+
+- [ ] R 新增 `denseHeaders`。先以小樣本量測倍增成本，再測同一行反覆出現 Cookie、Set-Cookie、Authorization 及多組獨立帶引號的 shell 參數。逐字比對 finalText 和 llmText，所有值含尾端皆遮蔽，參數間、行尾的一般參數及下一行完整保留。
+- [ ] 跑 B 記錄基準。在 `findHTTPHeaderValues(in:nsText:fullRange:remainingBudget:)` 重用行尾，跳過已完整覆蓋的內部標頭，保留外層引號後的獨立參數。先檢查可用區間再加入結果。
+- [ ] 跑 B。修正前後同機比較相同倍增樣本，分開量單一值內重複標頭、未超限的多組引號參數。若仍呈平方成長須查明原因。另擴至 1 MiB，分報密集樣本時間、峰值記憶體與超限拒絕。保留 T25 兩個各低於 100 ms 的測試，禁止用放寬預算消除失敗。核對後提交。
+
+### Task 32: 保護模型提示區塊
+
+**檔案**：`Layer2SemanticRedactor.swift`、R。S04、16 · INV-04、08。
+
+- [ ] R 新增 `promptDelimiter`。輸入重複及混合大小寫的結束標籤、反斜線與換行。以正式組字路徑斷言忽略大小寫後只有一個真正結束標籤且位於末尾。跑 B 重現。
+- [ ] 抽出內部純函式 `makeRedactionPrompt(_ chunk: String) -> String`，由正式 session 使用。用 `NSRegularExpression.escapedTemplate(for:)` 保留替換字面值中的反斜線。只改模型輸入。
+- [ ] 跑 B。逐字比對完整提示，保留標籤兩側姓名、反斜線、換行與中繼遮罩。替身回報標籤後的人名，驗證最終文字遮蔽姓名且保留原標籤，錯誤紀錄無 prompt。核對後提交。
+
+### Task 33: 限制測試失敗輸出
+
+**檔案**：E。S01、02、16 · INV-08。
+
+- [ ] 在約 790、955、994 行及其餘脫敏斷言檢查失敗訊息。用不同合成標記代表 PTY、CLI、回應，對真正使用的失敗訊息斷言 `markers.allSatisfy { !detail.contains($0) }`，跑 E 確認缺口。
+- [ ] 移除完整字串、字典與 stderr 插值，只保留固定欄位名、布林結果、計數和退出碼。保留原有完整內容比對。
+- [ ] 跑 E，確認失敗路徑可定位且無標記。核對後提交。
+
+### Task 34: 捲動後比對可見區域
+
+**檔案**：E。S01、02、08 · KD-04。依賴 T30、33。
+
+- [ ] 擴充約 921–955 行的 viewport 案。建立超出視窗的重複行，加入不同首尾標記及合成憑證。實際向上捲動，等待位置改變且畫面穩定，逾時即失敗。
+- [ ] 由可見行建立獨立預期。在同一位置執行真 CLI 的 `inspector read --viewport --raw --json` 及預設 `--viewport --json`。逐字核對 raw 切片與只替換已知憑證的預設切片，兩者均不得夾帶畫面外標記。
+- [ ] 跑 E，回到底部重驗不同結果。兩個位置各放畫面外的獨立標記和憑證。檢查替身收到的輸入無外部標記，layer1Hits 只含畫面內命中，raw 兩層為零。若有產品落差先定位，不放寬斷言。核對後提交。
+
+### Task 35: 完成 T26 真實模型驗收
+
+**檔案**：`verify.md`、本計畫 T26。S01、03 · KD-09。依賴 T28–34。
+
+- [ ] T34 結束時固定 T35、36 共用的候選 SHA。使用此版未注入模型的 App 及相符 CLI，在隔離 workspace 放入合成姓名、地址、內部主機、帳密和固定憑證。另用隔離帳號在 App 實際取得的 $HOME 下的合成路徑，避免私人路徑。加入檔名、SHA、UUID、版本、一般錯誤作負例。確認模型可用，停用任何原文輸出紀錄。
+- [ ] 從同一 workspace 的中央終端執行 `lmux inspector read --json` 及 `lmux inspector read`。在本機記憶體比對預期。分報命中、漏判、誤判、解析錯誤、降級、兩種輸出的延遲與退出碼。
+- [ ] 兩次獨立判定。完整成功須路徑、憑證及語意原值皆消失，開發資訊逐字保留。JSON 須 hybrid、無 fallbackReason、命中數符合遮罩。降級時另驗 regex-only、原因為 unavailable、timeout 或 error、layer2Hits 為零。純文字降級提示只可到 stderr。
+- [ ] 只提交去識別統計。未能執行則標 NOT_RUN 並保留 T26 未勾選。完成實測才勾選執行項，漏判照列，不能以 hybrid 或先前獨立探測 1/4 宣告 S01 通過。
+
+### Task 36: 回歸對照與驗證交接
+
+**檔案**：`verify.md`。S01–16 · INV-01–08。回歸沿用 T34 候選，勿採用後續文件提交作測試版本。等 T35 回報 PASS、FAIL 或 NOT_RUN 後再寫入同一份交接紀錄。
+
+- [ ] 鎖定候選與隔離 main SHA，在同機、同一螢幕鎖定狀態各跑 D。按失敗名稱比較交集、候選新增、主線獨有及結果不穩項。列出與先前 15 項的差異，不修改 Digest。
+- [ ] 候選分別跑 B、E、C、F。逐套記錄退出碼、通過數及去識別失敗名稱。核對 T28–30、五項警告和 16 個情境。重複的 D、F 失敗僅計一次，勿把 harness 摘要另算。
+- [ ] 附候選版 B、E 量測。T25 兩案各低於 100 ms、單塊最多 8 秒、整層推論最多 15 秒、非 raw 自擷取至回覆低於 30 秒。列 T31 各階段時間及峰值記憶體。缺少量測標 NOT_RUN，不用設定值代替。
+- [ ] 提交 PASS、FAIL、NOT_RUN 分表與測試版本，保留歷史證據。任何失敗均須列出，即使主線也失敗。交由 `/upbeat:verify` 獨立判定，禁止自行改 verification 或結案。
+
+## 前輪執行紀錄（d321830，T8–27）
 
 - 數字經 JSON 橋接後不可變成原文要求（T9）。
 - 跨界片段不得帶出範圍外文字（T11、12）。
