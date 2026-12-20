@@ -16,6 +16,7 @@ func runInspectorRedaction() async -> Int32 {
     await runTask5ControlSocketChecks(report)
     await runTask6CLISmokeChecks(report)
     runTask10PEMChecks(report)
+    runTask11WindowSlicingChecks(report)
 
     print("\nRESULT: \(report.failed == 0 ? "PASS" : "FAIL") (\(report.passed)/\(report.passed + report.failed) checks passed)")
     return report.failed == 0 ? 0 : 1
@@ -1078,4 +1079,67 @@ private func runTask10PEMChecks(_ report: Report) {
                  && outHeaderErr.finalText.contains("fatal: permission denied")
                  && outHeaderErr.finalText.contains("\n\nfatal: permission denied"),
                  "final=\(outHeaderErr.finalText.debugDescription)")
+}
+
+@MainActor
+private func runTask11WindowSlicingChecks(_ report: Report) {
+    let emptyEnv = LocalEnvironmentSnapshot(homePath: nil, username: nil, kubeContext: nil)
+
+    // @scenario: 讀取範圍從可辨識的私鑰中間開始
+    let pemSnapshot = [
+        "OUTSIDE_BEFORE_KEY AKIAIOSFODNN7EXAMPLE",
+        "-----BEGIN RSA PRIVATE KEY-----",
+        "KeyBodyLineOneAAA111",
+        "KeyBodyLineTwoBBB222==",
+        "-----END RSA PRIVATE KEY-----",
+        "after visible message"
+    ].joined(separator: "\n")
+    let pemReqStart = pemSnapshot.range(of: "KeyBodyLineTwoBBB222==")!.lowerBound
+    let pemOut = Layer1RegexRedactor.redact(pemSnapshot, requestedRange: pemReqStart..<pemSnapshot.endIndex, env: emptyEnv)
+    let pemRanges = pemOut.protectedRanges.map { String(pemOut.finalText[$0]) }
+    report.check("Task 11 PEM window starting mid-key redacts tail, hides pre-context, and counts only intersecting hit",
+                 pemOut.finalText == "[REDACTED_PRIVATE_KEY]\nafter visible message"
+                 && pemOut.llmText == "after visible message"
+                 && !pemOut.finalText.contains("OUTSIDE_BEFORE_KEY")
+                 && !pemOut.finalText.contains("AKIAIOSFODNN7EXAMPLE")
+                 && !pemOut.finalText.contains("KeyBodyLineTwo")
+                 && pemOut.hitCount == 1
+                 && pemRanges == ["[REDACTED_PRIVATE_KEY]"],
+                 "final=\(pemOut.finalText.debugDescription) llm=\(pemOut.llmText.debugDescription) hits=\(pemOut.hitCount) ranges=\(pemRanges)")
+
+    // Window starting mid-header (short Authorization header).
+    let hdrSnapshot = "OUTSIDE_TAG\nAuthorization: Bearer midsecret1234567890\nnormal tail"
+    let hdrReqStart = hdrSnapshot.range(of: "midsecret")!.lowerBound
+    let hdrOut = Layer1RegexRedactor.redact(hdrSnapshot, requestedRange: hdrReqStart..<hdrSnapshot.endIndex, env: emptyEnv)
+    let hdrRanges = hdrOut.protectedRanges.map { String(hdrOut.finalText[$0]) }
+    report.check("Task 11 short header window starting mid-value redacts tail without leaking pre-context",
+                 hdrOut.finalText == "[REDACTED_AUTH_HEADER]\nnormal tail"
+                 && !hdrOut.finalText.contains("OUTSIDE_TAG")
+                 && !hdrOut.finalText.contains("midsecret")
+                 && !hdrOut.llmText.contains("midsecret")
+                 && hdrOut.hitCount == 1
+                 && hdrRanges == ["[REDACTED_AUTH_HEADER]"],
+                 "final=\(hdrOut.finalText.debugDescription) hits=\(hdrOut.hitCount) ranges=\(hdrRanges)")
+
+    // Window ending mid-secret (covers only start edge).
+    let tailSnapshot = "before AKIAIOSFODNN7EXAMPLE after"
+    let tailEnd = tailSnapshot.range(of: "AKIAIOSF")!.upperBound
+    let tailOut = Layer1RegexRedactor.redact(tailSnapshot, requestedRange: tailSnapshot.startIndex..<tailEnd, env: emptyEnv)
+    report.check("Task 11 window covering only leading edge of secret redacts intersecting prefix and hides suffix",
+                 tailOut.finalText == "before [REDACTED_API_KEY]"
+                 && !tailOut.finalText.contains("AKIAIOSF")
+                 && !tailOut.finalText.contains("after")
+                 && tailOut.hitCount == 1,
+                 "final=\(tailOut.finalText.debugDescription) hits=\(tailOut.hitCount)")
+
+    // Window with zero intersection with outside secret.
+    let disjointSnapshot = "secret AKIAIOSFODNN7EXAMPLE\nclean line only"
+    let cleanStart = disjointSnapshot.range(of: "clean line only")!.lowerBound
+    let disjointOut = Layer1RegexRedactor.redact(disjointSnapshot, requestedRange: cleanStart..<disjointSnapshot.endIndex, env: emptyEnv)
+    report.check("Task 11 window disjoint from outside secret reports zero hits and omits secret",
+                 disjointOut.finalText == "clean line only"
+                 && disjointOut.llmText == "clean line only"
+                 && disjointOut.hitCount == 0
+                 && disjointOut.protectedRanges.isEmpty,
+                 "out=\(disjointOut)")
 }

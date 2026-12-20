@@ -75,6 +75,7 @@
     而且 下一行的一般輸出應保持原樣
 
   @behavior @edge-case
+  # @covered-by: App/Sources/lmux-apptest/InspectorRedactionTests.swift
   場景: 讀取範圍從可辨識的私鑰中間開始
     假設 私鑰起點在要求範圍之前且仍可從本機上下文辨識
     當 只讀取包含私鑰尾段與後續訊息的範圍

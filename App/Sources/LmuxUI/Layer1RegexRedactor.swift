@@ -26,12 +26,37 @@ public enum Layer1RegexRedactor {
     private static let pemPrivateSuffix = "PRIVATE KEY-----"
 
     public static func redact(_ text: String, env: LocalEnvironmentSnapshot = .current()) -> Layer1Output {
-        guard !text.isEmpty else {
+        redact(text, requestedRange: text.startIndex..<text.endIndex, env: env)
+    }
+
+    public static func redact(_ text: String,
+                              requestedRange: Range<String.Index>,
+                              env: LocalEnvironmentSnapshot = .current()) -> Layer1Output {
+        let clampedLower = max(text.startIndex, min(requestedRange.lowerBound, text.endIndex))
+        let clampedUpper = max(clampedLower, min(requestedRange.upperBound, text.endIndex))
+        let clampedRange = clampedLower..<clampedUpper
+        guard !text.isEmpty, clampedLower < clampedUpper else {
             return Layer1Output(finalText: "", llmText: "", hitCount: 0, protectedRanges: [])
         }
-        let flags = InputFlags(text)
+        let isFullRange = clampedLower == text.startIndex && clampedUpper == text.endIndex
+        let windowText = isFullRange ? text : String(text[clampedRange])
         let nsText = text as NSString
         let fullLength = nsText.length
+        let reqStart: Int
+        let reqEnd: Int
+        let reqLen: Int
+        if isFullRange {
+            reqStart = 0
+            reqEnd = fullLength
+            reqLen = fullLength
+        } else {
+            let nsReq = NSRange(clampedRange, in: text)
+            reqStart = nsReq.location
+            reqEnd = nsReq.location + nsReq.length
+            reqLen = nsReq.length
+        }
+
+        let flags = InputFlags(text)
         var intervals: [MatchInterval] = []
 
         // 1. Linear-time PEM/SSH private key scanner (supports truncated blocks without END footer).
@@ -59,22 +84,29 @@ public enum Layer1RegexRedactor {
         intervals.append(contentsOf: findLocalEnvMatches(in: nsText, env: env))
 
         let merged = mergeNonOverlapping(intervals)
-        if merged.isEmpty {
-            return Layer1Output(finalText: text, llmText: text, hitCount: 0, protectedRanges: [])
+        let windowed: [MatchInterval] = merged.compactMap { item in
+            let s = max(item.start, reqStart)
+            let e = min(item.end, reqEnd)
+            guard s < e else { return nil }
+            return MatchInterval(start: s - reqStart, end: e - reqStart, placeholder: item.placeholder)
+        }
+        if windowed.isEmpty {
+            return Layer1Output(finalText: windowText, llmText: windowText, hitCount: 0, protectedRanges: [])
         }
 
-        // Build finalText, protectedRanges, and llmText in a single forward pass.
+        // Build finalText, protectedRanges, and llmText in a single forward pass over the requested window.
+        let nsWindow = isFullRange ? nsText : (windowText as NSString)
         var finalText = ""
-        finalText.reserveCapacity(text.utf8.count)
+        finalText.reserveCapacity(windowText.utf8.count)
         var protectedRanges: [Range<String.Index>] = []
-        protectedRanges.reserveCapacity(merged.count)
+        protectedRanges.reserveCapacity(windowed.count)
         var llmRaw = ""
-        llmRaw.reserveCapacity(text.utf8.count)
+        llmRaw.reserveCapacity(windowText.utf8.count)
 
         var cursor = 0
-        for item in merged {
+        for item in windowed {
             if item.start > cursor {
-                let plain = nsText.substring(with: NSRange(location: cursor, length: item.start - cursor))
+                let plain = nsWindow.substring(with: NSRange(location: cursor, length: item.start - cursor))
                 finalText.append(plain)
                 llmRaw.append(plain)
             }
@@ -85,15 +117,15 @@ public enum Layer1RegexRedactor {
             llmRaw.append("***")
             cursor = item.end
         }
-        if cursor < fullLength {
-            let tail = nsText.substring(with: NSRange(location: cursor, length: fullLength - cursor))
+        if cursor < reqLen {
+            let tail = nsWindow.substring(with: NSRange(location: cursor, length: reqLen - cursor))
             finalText.append(tail)
             llmRaw.append(tail)
         }
 
         let llmFiltered = filterPureMaskLines(llmRaw)
         return Layer1Output(finalText: finalText, llmText: llmFiltered,
-                            hitCount: merged.count, protectedRanges: protectedRanges)
+                            hitCount: windowed.count, protectedRanges: protectedRanges)
     }
 
     private static func findPEMPrivateKeys(in nsText: NSString) -> [MatchInterval] {
@@ -111,16 +143,21 @@ public enum Layer1RegexRedactor {
         while pos < len {
             let lineStart = pos
             let (contentEnd, nextPos) = scanLineBounds(in: nsText, from: pos)
-            let rawLine = nsText.substring(with: NSRange(location: lineStart, length: contentEnd - lineStart))
-            let trimmed = rawLine.trimmingCharacters(in: .whitespaces)
-            let isBegin = isPEMBeginLine(rawLine, trimmed: trimmed)
-            let isEnd = trimmed.hasPrefix(pemEndPrefix) && trimmed.hasSuffix(pemPrivateSuffix)
-            let isHeader = isPEMHeaderLine(trimmed)
-            let isBody = !trimmed.isEmpty && isPEMBase64Line(trimmed)
+            let (trimStart, trimEnd) = trimWhitespaceBounds(in: nsText, start: lineStart, end: contentEnd)
+            let trimLen = trimEnd - trimStart
+            let startsWithDash = trimLen > 0 && nsText.character(at: trimStart) == 0x2D
+            let isEnd = startsWithDash && hasPrefix(nsText, start: trimStart, end: trimEnd, pemEndPrefix)
+                && hasSuffix(nsText, start: trimStart, end: trimEnd, pemPrivateSuffix)
+            let beginOffset: Int? = hasSuffix(nsText, start: trimStart, end: trimEnd, pemPrivateSuffix)
+                ? findSubstringOffset(nsText, start: lineStart, end: contentEnd, needle: pemBeginPrefix)
+                : nil
+            let isHeader = !startsWithDash && trimLen >= 8 && isPEMHeaderRange(nsText, start: trimStart, end: trimEnd)
+            let isBody = trimLen > 0 && !isEnd && beginOffset == nil && !isHeader
+                && isPEMBase64Range(nsText, start: trimStart, end: trimEnd)
 
             switch state {
             case .outside(let orphanBodyStart):
-                if let beginOffset = isBegin {
+                if let beginOffset {
                     state = .inHeader(start: lineStart + beginOffset, lastContentEnd: contentEnd)
                 } else if isEnd {
                     let blockStart = orphanBodyStart ?? lineStart
@@ -135,10 +172,10 @@ public enum Layer1RegexRedactor {
                 if isEnd {
                     results.append(MatchInterval(start: start, end: contentEnd, placeholder: "[REDACTED_PRIVATE_KEY]"))
                     state = .outside(orphanBodyStart: nil)
-                } else if let beginOffset = isBegin {
+                } else if let beginOffset {
                     results.append(MatchInterval(start: start, end: lastContentEnd, placeholder: "[REDACTED_PRIVATE_KEY]"))
                     state = .inHeader(start: lineStart + beginOffset, lastContentEnd: contentEnd)
-                } else if trimmed.isEmpty {
+                } else if trimLen == 0 {
                     state = .inHeader(start: start, lastContentEnd: lastContentEnd)
                 } else if isHeader {
                     state = .inHeader(start: start, lastContentEnd: contentEnd)
@@ -152,7 +189,7 @@ public enum Layer1RegexRedactor {
                 if isEnd {
                     results.append(MatchInterval(start: start, end: contentEnd, placeholder: "[REDACTED_PRIVATE_KEY]"))
                     state = .outside(orphanBodyStart: nil)
-                } else if let beginOffset = isBegin {
+                } else if let beginOffset {
                     results.append(MatchInterval(start: start, end: lastContentEnd, placeholder: "[REDACTED_PRIVATE_KEY]"))
                     state = .inHeader(start: lineStart + beginOffset, lastContentEnd: contentEnd)
                 } else if isBody {
@@ -174,23 +211,62 @@ public enum Layer1RegexRedactor {
         return results
     }
 
-    private static func isPEMBeginLine(_ rawLine: String, trimmed: String) -> Int? {
-        guard trimmed.hasSuffix(pemPrivateSuffix) else { return nil }
-        let nsLine = rawLine as NSString
-        let r = nsLine.range(of: pemBeginPrefix)
-        guard r.location != NSNotFound else { return nil }
-        return r.location
-    }
-
-    private static func isPEMHeaderLine(_ line: String) -> Bool {
-        line.hasPrefix("Proc-Type:") || line.hasPrefix("DEK-Info:") || line.hasPrefix("Comment:")
-    }
-
-    private static func isPEMBase64Line(_ line: String) -> Bool {
-        line.utf8.allSatisfy { byte in
-            (byte >= 65 && byte <= 90) || (byte >= 97 && byte <= 122)
-                || (byte >= 48 && byte <= 57) || byte == 43 || byte == 47 || byte == 61
+    private static func trimWhitespaceBounds(in text: NSString, start: Int, end: Int) -> (Int, Int) {
+        var s = start
+        var e = end
+        while s < e {
+            let u = text.character(at: s)
+            if u == 0x20 || u == 0x09 { s += 1 } else { break }
         }
+        while e > s {
+            let u = text.character(at: e - 1)
+            if u == 0x20 || u == 0x09 { e -= 1 } else { break }
+        }
+        return (s, e)
+    }
+
+    private static func hasPrefix(_ text: NSString, start: Int, end: Int, _ prefix: String) -> Bool {
+        let p = prefix.utf16
+        guard end - start >= p.count else { return false }
+        var i = start
+        for unit in p {
+            if text.character(at: i) != unit { return false }
+            i += 1
+        }
+        return true
+    }
+
+    private static func hasSuffix(_ text: NSString, start: Int, end: Int, _ suffix: String) -> Bool {
+        let p = suffix.utf16
+        guard end - start >= p.count else { return false }
+        var i = end - p.count
+        for unit in p {
+            if text.character(at: i) != unit { return false }
+            i += 1
+        }
+        return true
+    }
+
+    private static func findSubstringOffset(_ text: NSString, start: Int, end: Int, needle: String) -> Int? {
+        let r = text.range(of: needle, options: [], range: NSRange(location: start, length: end - start))
+        guard r.location != NSNotFound else { return nil }
+        return r.location - start
+    }
+
+    private static func isPEMHeaderRange(_ text: NSString, start: Int, end: Int) -> Bool {
+        hasPrefix(text, start: start, end: end, "Proc-Type:")
+            || hasPrefix(text, start: start, end: end, "DEK-Info:")
+            || hasPrefix(text, start: start, end: end, "Comment:")
+    }
+
+    private static func isPEMBase64Range(_ text: NSString, start: Int, end: Int) -> Bool {
+        for i in start..<end {
+            let u = text.character(at: i)
+            let ok = (u >= 65 && u <= 90) || (u >= 97 && u <= 122)
+                || (u >= 48 && u <= 57) || u == 43 || u == 47 || u == 61
+            if !ok { return false }
+        }
+        return true
     }
 
     private static func scanLineBounds(in text: NSString, from start: Int) -> (contentEnd: Int, nextPos: Int) {
