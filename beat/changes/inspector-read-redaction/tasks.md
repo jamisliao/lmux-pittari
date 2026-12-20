@@ -17,15 +17,13 @@ If the main assertion is `toHaveBeenCalledWith`, rewrite to assert on the functi
 
 ---
 
-## 本輪修訂（6e748b3）
+## 本輪修訂（c281761）
 
-**Spec**：[提案](proposal.md)、[16 個情境](features/inspector-read-redaction.feature)、[設計](design.md)。從 T28 開始。T1–27 保留歷史，T26 唯一未完成的實機項由 T35 接續。情境表列原主責，以下各項列追加驗收。
-
-2026-12-20 獨立驗證共 18 項 CRITICAL。T28–30 處理 3 項設計違反。T36 對照另 15 項 Digest 失敗。B 83/83、E 47/47、C 通過，F 退出 1。舊 [交接紀錄](verify.md) 的數字僅適用當時版本。T31–35 對應五項警告。重複分塊僅為優化建議，未量得瓶頸前不改模型介面。
+**Spec**：[提案](proposal.md)、[23 個情境](features/inspector-read-redaction.feature)、[設計 KD-12 至 KD-14](design.md)。只執行 T37–50。T1–36 及[原始驗收結果](verify.md)留作歷史，T35 未完成的隔離帳號驗收由 T49 接續。不得用舊勾選狀態或既有替身通過結果抵銷實機失敗。
 
 ## Global Constraints
 
-Swift 6、Swift 5 語言模式、macOS 14+。真實模型限可用的 macOS 26+ FoundationModels。維持三種模式，不新增原文核准、partial、舊版 CLI 拒絕策略或外部服務。診斷與驗收只存合成資料的統計。前次 issues-found 9 為歷史證據。
+Swift 6、Swift 5 語言模式、macOS 14+。真實模型限可用的 macOS 26+ FoundationModels。維持三種模式，不新增原文核准、partial、舊版 CLI 拒絕策略或外部服務。診斷與驗收只存合成資料的統計。前次 issues-found 18 為歷史證據。沿用 KD-11，快照含前文最多 10,000 行、1 MiB，無新增依賴或公開介面。
 
 **檔案**：未加路徑的 Swift 產品檔位於 `App/Sources/LmuxUI/`。R = `App/Sources/lmux-apptest/InspectorRedactionTests.swift`，E = `App/Sources/lmux-apptest/InspectorTerminalControlTests.swift`。verify.md 位於本變更目錄。每項修改限單一責任，產品程式約 200 行內。
 
@@ -39,9 +37,131 @@ Swift 6、Swift 5 語言模式、macOS 14+。真實模型限可用的 macOS 26+ 
 | F | `App/scripts/apptest.sh` |
 | C | `swift test --package-path Core` |
 
-**追蹤**：S01–16 依 feature 順序，以下表為準。每個新案在對應測試加入 `// @feature: inspector-read-redaction.feature` 和逐字的 `// @scenario:`，feature 標籤後加 `# @covered-by:` 完整測試路徑。既有註解須保留。每項先跑對應命令重現缺口，再修改並重跑。已有正確行為時補反例或保留證據，不製造假失敗。只提交該項檔案，無差異不做空提交。
+**追蹤**：S01–23 依 feature 順序。S01–16 保留原追蹤表，T50 全數回歸。R 沿用 `@testable import LmuxUI`。T37、39、41、42 共用追蹤檔 `features/inspector-read-redaction.feature`，註解不計入產品檔數。每個新案在對應測試加入 `// @feature: inspector-read-redaction.feature` 和逐字的 `// @scenario:`，feature 標籤後加 `# @covered-by:` 完整測試路徑。既有註解須保留。每項先跑對應命令重現缺口，再修改並重跑。已有正確行為時補反例或保留證據，不製造假失敗。只提交該項檔案，無差異不做空提交。
 
 ## Review Focus
+
+- T37 防止把公開域名中的 internal 子串當成內部主機。
+- T38–39 先辨識憑證再遮蔽先前出現的副本，含請求外前文。
+- T40–41 保留區間按輸出座標計算，跨界人名仍須遮蔽。
+- T42–43 分開證明降級保護及相同回應的 CLI 呈現。
+- T44–50 分開計算超限、模型漏判、後處理誤判及整體回歸。
+
+T37–39 內部掃描函式簽名皆另加末參數 `shouldStop: () -> Bool = { Task.isCancelled }`，定期檢查並在停止時回傳 nil。T44 接入共用期限。
+
+**新情境對照**。S17 主機零命中 → T37。S18 兩種格式降級 → T42。S19 完整及局部誤報、S23 無欄名 → T41。S20 不同值、S21 同值先出現、S22 憑證先出現 → T39。S18 用 E，其餘用 R。每個新案在實作該案時立即補雙向註解。測試固定合成環境，保留其他情境的原斷言。B、E 都以 exit 0 且無失敗為通過。每項完成後核對差異、測試證據、勾選及單獨提交。
+
+### Task 37: 內部主機的確定性遮蔽
+
+**檔案**：新增 `Layer1HostScanner.swift`、修改 `Layer1RegexRedactor.swift`、R。S17、S03、S08 · KD-12。
+
+- [ ] R 加 `internalHostBoundary`，模型回傳空陣列。要求 `https://Dev-DB.corp.INTERNAL:8443/health db.internal.` 變成 `https://[REDACTED_INTERNAL_HOST]:8443/health [REDACTED_INTERNAL_HOST].`，兩次第一層命中、零語意命中。跑 B 重現。
+- [ ] 沿用 MatchInterval，在 `redactBounded` 合併前接入 `findInternalHosts(in: String, remainingBudget: Int) -> [MatchInterval]?`。按 KD-12 一次取最長候選，驗證後才加入，超限傳 nil。位置為原文 UTF-16。
+- [ ] 跑 B。測段長 1、63、64，總長 253、254，空段、底線、連字號邊界、雙尾點、公開域名及單字。與 Email、標頭重疊仍完整遮蔽。測請求起點切入主機、模型輸入僅留中性遮罩及純遮罩行移除。用同一輸入重放忙碌、逾時、解析失敗，正文須等於第一層，原因依序為 error、timeout、error，layer2Hits 為零。
+
+### Task 38: 同行欄位與值的辨識
+
+**檔案**：新增 `Layer1Fields.swift`、R。KD-13、14。只產出位置供後續使用。
+
+- [ ] R 加 `fieldBoundaries`，列舉設計表的全部欄名、大小寫、空白、冒號、等號、逗號、LF、CRLF 和同一行多欄。比對切出的原文字串與預期用途。跑 B 確認缺口。
+- [ ] 實作內部 `scanFields(in: String, limit: Int) -> (credentials: [NSRange], identifiers: [NSRange])?`。從不可變快照取 UTF-16 範圍，憑證接受非空純文字。識別碼嚴格驗證完整 40/64 位十六進位 SHA 或 8-4-4-4-12 UUID。加入任一陣列前檢查合計上限。
+- [ ] 跑 B。拒絕把 ctx、短 SHA、無欄名、偽前綴、跨行值、帶引號值或格式錯誤值列為保留區間。檢查每個合法欄位起點，`password api_token=V` 應辨認兩個重疊欄位值。空值不得吞掉下一行。驗證零、恰達及超限。
+
+### Task 39: 同次讀取的憑證副本
+
+**檔案**：新增 `Layer1CredentialCopies.swift`、修改 `Layer1RegexRedactor.swift`、R。依賴 T38。S20–22、S08、S16 · KD-14。
+
+- [ ] R 加 `credentialCopies`。不同 UUID 且模型不可用只遮權杖。S21 停用模型，同 UUID 依序為 request_id、api_token、一般文字，三處皆遮且同一輸入中另一個不同的 request_id 逐字保留。先有 access_token 再有相同 commit，模型回空陣列時 `layer1Hits == 2 && layer2Hits == 0`。跑 B 重現。
+- [ ] 在合併前呼叫 T38 一次。以 `findCredentialCopies(in: String, credentials: [NSRange], remainingBudget: Int) -> [MatchInterval]?` 找出全部逐字副本，固定 CREDENTIAL 遮罩。以原始 UTF-16 單元去重，採有界多模式搜尋，避免每值重掃全文。索引配置前限制總長與節點數，命中先查剩餘預算，失敗傳 budgetExceeded。
+- [ ] 跑 B。驗證 T38 的重疊欄位及其獨立副本都遮蔽。交換順序，涵蓋前文才有欄名、相鄰、重疊、嵌入、共同前綴、大小寫差異、NFC/NFD 及舊遮罩重疊。原值不進模型或回應，僅計請求內合併結果。不同讀取不繼承，超限不得輸出部分文字。
+
+### Task 40: 將保留位置映射到第一層輸出
+
+**檔案**：`Layer1RegexRedactor.swift`、R。依賴 T37–39。KD-13。
+
+- [ ] R 加 `mappedIdentifiers`。識別碼前放 emoji、組合重音及長度會改變的遮罩。用獨立預期驗證 finalText 中的保留切片。跑 B 重現。
+- [ ] Layer1Output 內部新增 `preservedUTF16: [NSRange]`，既有公開初始化維持相容。用排序後欄位與合併區間同步前進，僅映射完整落於請求且未觸及任何第一層命中的值。處理 windowed.isEmpty 快速路徑。不得混用 protectedRanges 或 llmText 偏移。
+- [ ] 跑 B。測無第一層命中、截斷識別碼、多個替換、同值憑證和只有部分相交。保留值不計命中且不得復原第一層文字。
+
+### Task 41: 裁切模型誤報區間
+
+**檔案**：`SemanticSpanApplier.swift`、`InspectorOutputRedactor.swift`、R。依賴 T40。S19、23、S10–12 · KD-07、13。
+
+- [ ] R 加 `identifierReplay`。回放完整 SHA、前 16 碼、完整 UUID、相鄰人名與橫跨識別碼兩端的候選。S19 單獨回放完整 UUID、部分 SHA 和姓名，要求兩個識別碼逐字保留、人名全遮且 layer2Hits == 1。S23 另測未標用途的相同 UUID 仍依模型遮蔽。跑 B 重現。
+- [ ] 在既有 apply 傳入 `preservedUTF16: [NSRange]`。每個逐字命中通過原邊界檢查後，先扣除相交保留區間，再交由既有聯集合併。不得整段跳過，也不得對剩餘短片段重做最短長度判定。二分定位首個相交區間，掃描時及每段加入前查限額、取消及截止時間，完全扣除也須能中止。
+- [ ] 跑 B。完全扣除時零命中，兩側各留一字仍遮蔽，打亂順序和重複候選結果不變。超限或逾時回完整第一層及正確原因，語意命中歸零。
+
+### Task 42: 真 CLI 降級與隔離
+
+**檔案**：E。依賴 T37–41。S18、S01–05、S15。
+
+- [ ] 加 `hostFallbackCLI`。用隔離 PTY、控制 socket 和真 CLI，停用模型。對同一片段跑 `inspector read` 和 `inspector read --json`。實際輸出不得含主機或憑證副本。兩次退出 0，正文保留連接埠及一般路徑。
+- [ ] 跑 E。JSON 為 regex-only/unavailable、layer2Hits 為零、stderr 無提示。純文字提示只到 stderr。另驗授權 raw 原片段、密碼保護拒絕、數字不能啟用 raw、不同 workspace 不繼承副本。
+- [ ] 驗證第一層超限回固定錯誤、CLI 非零且無正文。失敗訊息只用 T33 允許欄位。
+
+### Task 43: 區分 CLI 呈現與推論變異
+
+**檔案**：E。與 T42 依序編輯同檔，可獨立驗收。S01、03。
+
+- [ ] 加 `sameReplyFormats`，沿用舊版回應測試的隔離 socket。對兩次 CLI 請求回放同一份無控制字元的 App 回應，覆蓋 hybrid 及降級，分別測有無末尾 LF。
+- [ ] 跑 E。純文字正文等於 JSON text 加上 CLI 必要的單一行尾，已含 LF 不得重加。核對 stderr、原因與命中數。不可用兩次獨立模型讀取充當同一回應。
+
+### Task 44: 第一層掃描與索引共用截止時間
+
+**檔案**：`InspectorOutputRedactor.swift`、`Layer1RegexRedactor.swift`、R。依賴 T37–40。KD-11。
+
+- [ ] R 加 `scanDeadline`。以可控時鐘分別在長文無命中掃描、憑證索引建構和副本查找期間到期，跑 B 證明是否及時停止。
+- [ ] T37–39 建立內部掃描入口時即帶入 `shouldStop: () -> Bool`，各長迴圈定期呼叫。此項接通既有擷取前起算的 deadline、時鐘與取消狀態，不另開時限，不改公開初始化方式。
+- [ ] 跑 B，驗證逾時第一層拒絕且無正文、不呼叫模型。已斷線則無延遲回覆，後續正常請求不受影響。
+
+### Task 45: 區間正確性與超限拒絕
+
+**檔案**：R、E。依賴 T37–44。KD-11、14。
+
+- [ ] 固定種子小樣本用逐位置覆蓋表比對同值搜尋與區間相減。對主機、欄位、索引、命中、切分及輸出分別驗恰達和超限。任一第一層失敗無文字、不呼叫模型，第二層失敗整層降級。
+- [ ] 跑 B、E。含主機和憑證副本的同一樣本在 busy、timeout、invalid-json 下逐字比對第一層結果、原因及零語意命中。斷線後不得回覆。
+
+### Task 46: 合成樣本與離線回放
+
+**檔案**：R、`verify.md`。依賴 T41–45，確保凍結版本已含所有產品與測試變更。S01、16。
+
+- [ ] 建立可重建的 T35 同類合成樣本，正例為隔離 HOME、固定憑證、姓名、地址、內部主機與非結構化帳密。負例為明確 commit、request_id、檔名、版本及一般錯誤。只保存合成建構規則，禁止私人資料。
+- [ ] 跑 B。用已知替身候選區分模型漏報、解析失敗、逐字過濾與套用誤遮。終端原文、模型輸入、模型回覆分別置入不同標記，成功及失敗診斷皆不得含任一標記。提交樣本測試後固定 T47–50 共用的候選 SHA。
+
+### Task 47: 候選版時間與記憶體量測
+
+**檔案**：`verify.md`。依賴 T45、46。使用本機暫存量測，不改正式程式。
+
+- [ ] 跑 B、E。在同機量測不同憑證數倍增、共同前綴、單字元重複命中與大量重複且全部受保留的 UUID（零語意命中，仍可中止）。分開成功和超限，記錄階段耗時與峰值。沿用 T25 兩個 1 MiB 案例各低於 100 ms。驗單塊 8 秒、整層 15 秒及擷取至回覆低於 30 秒，缺測標 NOT_RUN。
+
+- [ ] 記錄機型、次數、成功與拒絕的樣本大小及實際上限。若只有程序累計峰值，個案峰值列 NOT_RUN。保留結果交 T50。
+
+### Task 48: 真實模型分階段診斷
+
+**檔案**：`verify.md`。依賴 T46。與正式 App 驗收分列。
+
+- [ ] 以 T46 候選和固定樣本建立臨時診斷副本，記錄與候選的差異及可重建命令。只在記憶體比對第一層、模型提出、解析、逐字驗證及套用結果。不得增加正式日誌或替換 App 模型。
+- [ ] 以同次推論各階段的命中計數定位漏判與誤判。模型不可用列 NOT_RUN，仍執行 T49。僅保存設計允許的統計。
+
+### Task 49: 隔離帳號實機驗收
+
+**檔案**：`verify.md`。依賴 T42、43、46。接續 T35。S01、03。
+
+- [ ] 沿用 T46 候選 SHA，停用 shell 歷史與原文紀錄，CLI 輸出只在記憶體比對。核對建置的 App、CLI 及執行版本。使用已有的隔離 macOS 測試帳號、一般 App、可用的 FoundationModels 和隔離 workspace。確認未注入模型，先於記憶體核對原始 11 項。無帳號或模型則標 NOT_RUN，禁止以暫存 HOME 或 headless 取代。
+- [ ] 中央終端交替執行 `lmux inspector read --json` 與 `lmux inspector read` 各 10 次。每次確認輸入未變，逐項核對六正例全遮、五負例逐字保留、退出碼、命中數及提示。JSON 必須 hybrid 且無降級原因。純文字不推測不可觀察的中繼資料。
+- [ ] 按格式、輪次及類別記錄去識別統計與耗時。任何一次不符即 FAIL，不重試挑選成功結果。沒有同次推論證據時原因標未知，不以 T48 的另一次推論歸因。缺測及失敗均交 T50。
+
+### Task 50: 完整回歸與獨立驗證交接
+
+**檔案**：`verify.md`。依賴 T47–49 結果，含 FAIL 或 NOT_RUN。
+
+- [ ] 同一候選跑 B、E、C、F。核對 18 個行為與 5 個 E2E 的雙向追蹤。逐套記載實際 HEAD、退出碼、通過及完整去識別失敗名稱，若只差文件附差異證明。
+- [ ] 候選與隔離 main 同環境執行 D 和 `App/scripts/apptest.sh --liquid-glass-telemetry`，比較失敗名稱並去重。離屏 UI 初始化另案追蹤，不加繞過旗標、不修改 Digest 或 Telemetry、不豁免失敗。
+- [ ] 保留歷史，分列 PASS、FAIL、NOT_RUN。失敗或必要驗收缺漏時維持 implement，禁止自行覆寫 verification 或結案。全部完成後交 `/upbeat:verify`。
+
+## 歷史修訂（6e748b3，T28–36）
+
+2026-12-20 獨立驗證共 18 項 CRITICAL。T28–30 處理 3 項設計違反。T36 對照另 15 項 Digest 失敗。B 83/83、E 47/47、C 通過，F 退出 1。舊 [交接紀錄](verify.md) 的數字僅適用當時版本。T31–35 對應五項警告。重複分塊僅為優化建議，未量得瓶頸前不改模型介面。
 
 - 截斷物件內仍有完整陣列時，全層降級（T28）。
 - 獨立雙冒號與程式符號必須區分（T29）。
