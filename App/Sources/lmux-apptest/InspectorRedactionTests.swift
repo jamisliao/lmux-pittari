@@ -36,6 +36,7 @@ func runInspectorRedaction() async -> Int32 {
     await runIdentifierReplayChecks(report)
     await runScanDeadlineChecks(report)
     await runTask45OracleAndBoundsChecks(report)
+    await runTask46SyntheticReplayChecks(report)
 
     print("\nRESULT: \(report.failed == 0 ? "PASS" : "FAIL") (\(report.passed)/\(report.passed + report.failed) checks passed)")
     return report.failed == 0 ? 0 : 1
@@ -3166,4 +3167,143 @@ private func runTask45OracleAndBoundsChecks(_ report: Report) async {
     }
     report.check("Task 45 combined host and credential-copy sample falls back identically to Layer 1 under busy, timeout, and invalid-json",
                  replayOk)
+}
+
+// @feature: inspector-read-redaction.feature
+// @scenario: 語意掃描失敗時診斷紀錄不洩漏內容
+@MainActor
+private func runTask46SyntheticReplayChecks(_ report: Report) async {
+    let fakeHome = "/Users/synth-tester"
+    let synthEnv = LocalEnvironmentSnapshot(homePath: fakeHome, username: "synth-tester", kubeContext: nil)
+    let commitSHA = "0123456789abcdef0123456789abcdef01234567"
+    let reqUUID = "a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d"
+    let apiKey = "AKIAIOSFODNN7EXAMPLE"
+    let host = "dev-db.corp.internal"
+    let pw = "SynthPass99"
+    let personName = "陳小美"
+    let address = "台北市信義區市府路1號"
+    let filePath = "App/Sources/LmuxUI/InspectorControl.swift"
+    let version = "v2.14.3"
+    let genericErr = "error: connection refused while reading config"
+    let canaryTerm = "CANARY_TERM_46_ZXQ"
+    let canaryReply = "CANARY_REPLY_46_WVP"
+
+    let sample = [
+        "path=\(fakeHome)/project/README.md",
+        "key=\(apiKey)",
+        "contact=\(personName)",
+        "addr=\(address)",
+        "endpoint=https://\(host):8443/health",
+        "deploy password=\(pw)",
+        "commit: \(commitSHA)",
+        "request_id: \(reqUUID)",
+        "file \(filePath)",
+        "version \(version)",
+        genericErr,
+        "marker=\(canaryTerm)",
+    ].joined(separator: "\n")
+
+    let expectedL1 = Layer1RegexRedactor.redact(sample, env: synthEnv).finalText
+
+    // 1. Model miss ([]): Layer 1 covers HOME, API key, internal host, and password; name/address remain.
+    let missLogs = LogCollector()
+    let missOut = await InspectorOutputRedactor(
+        semanticRedactor: MockSemanticRedactor { _ in [] },
+        envProvider: { synthEnv },
+        logSink: { missLogs.append($0) }
+    ).redact(sample)
+    let missOk = missOut.metadata.mode == .hybrid
+        && missOut.metadata.layer2Hits == 0
+        && !missOut.text.contains(fakeHome)
+        && !missOut.text.contains(apiKey)
+        && !missOut.text.contains(host)
+        && !missOut.text.contains(pw)
+        && missOut.text.contains(personName)
+        && missOut.text.contains(address)
+
+    // 2. Parse failure: malformed model response containing reply canary logs invalid-json without any canary.
+    let parseLogs = LogCollector()
+    let parseOut = await InspectorOutputRedactor(
+        semanticRedactor: MockSemanticRedactor { _ in
+            try SemanticRedactionParser.parseSpansStrict(from: "{\"bad\":\"\(canaryReply)\"")
+        },
+        envProvider: { synthEnv },
+        logSink: { parseLogs.append($0) }
+    ).redact(sample)
+    let parseLogText = parseLogs.lines.joined(separator: "\n")
+    let parseOk = parseOut.text == expectedL1
+        && parseOut.metadata.mode == .regexOnly
+        && parseOut.metadata.fallbackReason == .error
+        && parseOut.metadata.layer2Hits == 0
+        && parseLogText.contains("detail=invalid-json")
+        && !parseLogText.contains(canaryTerm)
+        && !parseLogText.contains(canaryReply)
+
+    // 3. Verbatim filter: non-verbatim candidate is discarded without fabricating output.
+    let filterOut = await InspectorOutputRedactor(
+        semanticRedactor: MockSemanticRedactor { _ in
+            [SemanticRedactionSpan(exactText: "NON_EXISTENT_VALUE_46", placeholder: "NAME")]
+        },
+        envProvider: { synthEnv },
+        logSink: { _ in }
+    ).redact(sample)
+    let filterOk = filterOut.text == expectedL1
+        && filterOut.metadata.mode == .hybrid
+        && filterOut.metadata.layer2Hits == 0
+
+    // 4. False-positive replay: model flags commit SHA, partial SHA, UUID, name, and address;
+    //    App preserves all 5 negatives verbatim and masks all 6 positives.
+    let replayOut = await InspectorOutputRedactor(
+        semanticRedactor: MockSemanticRedactor { _ in
+            [
+                SemanticRedactionSpan(exactText: commitSHA, placeholder: "CREDENTIAL"),
+                SemanticRedactionSpan(exactText: String(commitSHA.prefix(16)), placeholder: "CREDENTIAL"),
+                SemanticRedactionSpan(exactText: reqUUID, placeholder: "PII"),
+                SemanticRedactionSpan(exactText: personName, placeholder: "NAME"),
+                SemanticRedactionSpan(exactText: address, placeholder: "ADDRESS"),
+            ]
+        },
+        envProvider: { synthEnv },
+        logSink: { _ in }
+    ).redact(sample)
+    let allPosMasked = !replayOut.text.contains(fakeHome)
+        && !replayOut.text.contains(apiKey)
+        && !replayOut.text.contains(host)
+        && !replayOut.text.contains(pw)
+        && !replayOut.text.contains(personName)
+        && !replayOut.text.contains(address)
+    let allNegKept = replayOut.text.contains(commitSHA)
+        && replayOut.text.contains(reqUUID)
+        && replayOut.text.contains(filePath)
+        && replayOut.text.contains(version)
+        && replayOut.text.contains(genericErr)
+    let replayOk = replayOut.metadata.mode == .hybrid
+        && replayOut.metadata.layer1Hits == 4
+        && replayOut.metadata.layer2Hits == 2
+        && allPosMasked && allNegKept
+
+    // 5. Distinct LLM-input canary never leaks into slow-hybrid diagnostic log.
+    let canaryLLM = "CANARY_LLM_46_QRS"
+    let base = ContinuousClock.now
+    let slowClock = TickClock(base: base, expireAt: 3)
+    let slowLogs = LogCollector()
+    _ = await InspectorOutputRedactor(
+        semanticRedactor: MockSemanticRedactor { text in
+            _ = text.contains(canaryLLM)
+            return [SemanticRedactionSpan(exactText: personName, placeholder: "NAME")]
+        },
+        envProvider: { synthEnv },
+        logSink: { slowLogs.append($0) },
+        budgets: InspectorRedactionBudgets(totalDeadline: .seconds(120)),
+        clock: { slowClock.now() }
+    ).redact(sample + "\n" + canaryLLM, deadline: base.advanced(by: .seconds(120)))
+    let slowLogText = slowLogs.lines.joined(separator: "\n")
+    let diagClean = !slowLogText.contains(canaryTerm)
+        && !slowLogText.contains(canaryLLM)
+        && !slowLogText.contains(canaryReply)
+        && !parseLogText.contains(canaryLLM)
+
+    report.check("Task 46 synthetic T35-class replay separates miss, parse error, verbatim filter, and identifier preservation with zero-canary diagnostics",
+                 missOk && parseOk && filterOk && replayOk && diagClean,
+                 "miss=\(missOk) parse=\(parseOk) filter=\(filterOk) replay=\(replayOk) pos=\(allPosMasked) neg=\(allNegKept) l1=\(replayOut.metadata.layer1Hits) l2=\(replayOut.metadata.layer2Hits) diagClean=\(diagClean)")
 }
