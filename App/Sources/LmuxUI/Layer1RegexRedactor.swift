@@ -122,6 +122,14 @@ public enum Layer1RegexRedactor {
         }
         intervals.append(contentsOf: envMatches)
 
+        // 5. Explicit `.internal` hostnames (KD-12).
+        if flags.hasDot {
+            guard let hostMatches = findInternalHosts(in: text, remainingBudget: maxIntervals - intervals.count) else {
+                return .failure(.budgetExceeded)
+            }
+            intervals.append(contentsOf: hostMatches)
+        }
+
         let merged = mergeNonOverlapping(intervals)
         let windowed: [MatchInterval] = merged.compactMap { item in
             let s = max(item.start, reqStart)

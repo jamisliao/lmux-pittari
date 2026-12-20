@@ -151,6 +151,7 @@
 
   # 內部主機與讀取格式
   @behavior @happy-path
+  # @covered-by: App/Sources/lmux-apptest/InspectorRedactionTests.swift
   場景: 即使模型沒有指出內部主機也要遮蔽主機名稱
     假設 輸出同時含有 **可辨識的內部主機** 和含有 internal 字樣的公開網址
     當 語意掃描完成但沒有指出任何機敏文字

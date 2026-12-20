@@ -29,6 +29,7 @@ func runInspectorRedaction() async -> Int32 {
     await runTask20Layer1BoundedChecks(report)
     await runTask22PropertyChecks(report)
     await runTask24CancelAndConcurrencyChecks(report)
+    await internalHostBoundary(report)
 
     print("\nRESULT: \(report.failed == 0 ? "PASS" : "FAIL") (\(report.passed)/\(report.passed + report.failed) checks passed)")
     return report.failed == 0 ? 0 : 1
@@ -2291,4 +2292,151 @@ private final class LockFlag: @unchecked Sendable {
     private var flag = false
     var isSet: Bool { lock.withLock { flag } }
     func set() { lock.withLock { flag = true } }
+}
+
+// @feature: inspector-read-redaction.feature
+// @scenario: 即使模型沒有指出內部主機也要遮蔽主機名稱
+@MainActor
+private func internalHostBoundary(_ report: Report) async {
+    let emptyEnv = LocalEnvironmentSnapshot(homePath: nil, username: nil, kubeContext: nil)
+
+    // 1. Model returns empty array; explicit .internal hosts are still redacted by Layer 1.
+    let sample = "https://Dev-DB.corp.INTERNAL:8443/health db.internal."
+    let expected = "https://[REDACTED_INTERNAL_HOST]:8443/health [REDACTED_INTERNAL_HOST]."
+    let redactor = InspectorOutputRedactor(
+        semanticRedactor: MockSemanticRedactor { _ in [] },
+        envProvider: { emptyEnv },
+        logSink: { _ in }
+    )
+    let res = await redactor.redact(sample)
+    report.check("internalHostBoundary redacts .internal hosts even when model returns empty array",
+                 res.text == expected
+                 && res.metadata.mode == .hybrid
+                 && res.metadata.fallbackReason == nil
+                 && res.metadata.layer1Hits == 2
+                 && res.metadata.layer2Hits == 0,
+                 "got text=\(res.text.debugDescription) meta=\(res.metadata)")
+
+    // 2. Label lengths 1, 63, 64 and total lengths 253, 254.
+    let lbl1 = "a.internal"
+    let lbl63 = String(repeating: "a", count: 63) + ".internal"
+    let lbl64 = String(repeating: "a", count: 64) + ".internal"
+    // 253 = 63 + 1 + 63 + 1 + 63 + 1 + 52 + 1 + 8 ("internal")
+    let host253 = [
+        String(repeating: "a", count: 63),
+        String(repeating: "b", count: 63),
+        String(repeating: "c", count: 63),
+        String(repeating: "d", count: 52),
+        "internal"
+    ].joined(separator: ".")
+    // 254 = 63 + 1 + 63 + 1 + 63 + 1 + 53 + 1 + 8
+    let host254 = [
+        String(repeating: "a", count: 63),
+        String(repeating: "b", count: 63),
+        String(repeating: "c", count: 63),
+        String(repeating: "d", count: 53),
+        "internal"
+    ].joined(separator: ".")
+    let outLen = Layer1RegexRedactor.redact("\(lbl1) \(lbl63) \(lbl64) \(host253) \(host254)", env: emptyEnv)
+    report.check("internalHostBoundary enforces label length 1-63 and total length <= 253",
+                 host253.utf8.count == 253
+                 && host254.utf8.count == 254
+                 && outLen.finalText == "[REDACTED_INTERNAL_HOST] [REDACTED_INTERNAL_HOST] \(lbl64) [REDACTED_INTERNAL_HOST] \(host254)"
+                 && outLen.hitCount == 3,
+                 "len253=\(host253.utf8.count) len254=\(host254.utf8.count) hits=\(outLen.hitCount) out=\(outLen.finalText)")
+
+    // 3. Invalid labels, underscores, hyphen boundaries, double trailing dot, public domains, single word.
+    let kept = [
+        "internal",
+        "db.internal.example.com",
+        "db.internalized",
+        "db.internal..",
+        "a..internal",
+        "a_b.internal",
+        "a.b_c.internal",
+        "-a.internal",
+        "a-.internal",
+        ".internal",
+    ].joined(separator: " ")
+    let keptOut = Layer1RegexRedactor.redact(kept, env: emptyEnv)
+    let validHyphen = Layer1RegexRedactor.redact("a-b.c-d.internal", env: emptyEnv)
+    report.check("internalHostBoundary rejects invalid labels, double trailing dot, public domains, and single word while allowing inner hyphens",
+                 keptOut.finalText == kept
+                 && keptOut.hitCount == 0
+                 && validHyphen.finalText == "[REDACTED_INTERNAL_HOST]"
+                 && validHyphen.hitCount == 1,
+                 "keptHits=\(keptOut.hitCount) keptOut=\(keptOut.finalText) valid=\(validHyphen.finalText)")
+
+    // 4. Overlap with Email and HTTP header keeps larger protection range without leaking host.
+    let overlap = """
+        mail=ops@dev.internal
+        Authorization: Bearer https://api.internal:8443/v1
+        """
+    let overlapOut = Layer1RegexRedactor.redact(overlap, env: emptyEnv)
+    report.check("internalHostBoundary preserves larger Email and HTTP header ranges on overlap",
+                 overlapOut.finalText == "mail=[REDACTED_EMAIL]\nAuthorization: [REDACTED_AUTH_HEADER]"
+                 && overlapOut.hitCount == 2,
+                 "hits=\(overlapOut.hitCount) out=\(overlapOut.finalText.debugDescription)")
+
+    // 5. Requested range starting inside an internal host still redacts visible tail without exposing prefix.
+    let full = "prefix dev.corp.internal suffix"
+    let reqStart = full.range(of: "corp.internal")!.lowerBound
+    let sliced = Layer1RegexRedactor.redact(full, requestedRange: reqStart..<full.endIndex, env: emptyEnv)
+    report.check("internalHostBoundary slices cross-boundary host matches to requestedRange",
+                 sliced.finalText == "[REDACTED_INTERNAL_HOST] suffix"
+                 && !sliced.finalText.contains("prefix")
+                 && !sliced.finalText.contains("dev.")
+                 && sliced.hitCount == 1,
+                 "hits=\(sliced.hitCount) out=\(sliced.finalText.debugDescription)")
+
+    // 6. Model input (llmText) uses neutral mask and drops pure-mask lines.
+    let seenLLMBox = LogCollector()
+    let spy = InspectorOutputRedactor(
+        semanticRedactor: MockSemanticRedactor { text in
+            seenLLMBox.append(text)
+            return []
+        },
+        envProvider: { emptyEnv },
+        logSink: { _ in }
+    )
+    let mixed = "db.internal\nhttps://api.internal:8443/health"
+    let mixedRes = await spy.redact(mixed)
+    let seenLLM = seenLLMBox.lines.first ?? ""
+    report.check("internalHostBoundary sends neutral mask and removes pure-mask lines from llmText",
+                 !seenLLM.contains("db.internal")
+                 && !seenLLM.contains("api.internal")
+                 && !seenLLM.contains("[REDACTED_INTERNAL_HOST]")
+                 && seenLLM == "https://***:8443/health"
+                 && mixedRes.text == "[REDACTED_INTERNAL_HOST]\nhttps://[REDACTED_INTERNAL_HOST]:8443/health",
+                 "seenLLM=\(seenLLM.debugDescription) out=\(mixedRes.text.debugDescription)")
+
+    // 7. Replay same input under busy, timeout, and invalid-json fallback conditions.
+    let l1Expected = Layer1RegexRedactor.redact(sample, env: emptyEnv).finalText
+    let cases: [(String, InspectorSemanticRedactor, InspectorRedactionFallbackReason)] = [
+        ("busy", MockSemanticRedactor { _ in throw InspectorSemanticRedactionError.failed("busy") }, .error),
+        ("timeout", MockSemanticRedactor { _ in throw InspectorSemanticRedactionError.timeout }, .timeout),
+        ("invalid-json", MockSemanticRedactor { _ in try SemanticRedactionParser.parseSpansStrict(from: "{bad") }, .error),
+    ]
+    var allFallbackOk = true
+    var fallbackDetail = ""
+    for (name, mock, expectedReason) in cases {
+        let r = InspectorOutputRedactor(semanticRedactor: mock, envProvider: { emptyEnv }, logSink: { _ in })
+        let out = await r.redact(sample)
+        if out.text != l1Expected
+            || out.metadata.mode != .regexOnly
+            || out.metadata.fallbackReason != expectedReason
+            || out.metadata.layer2Hits != 0 {
+            allFallbackOk = false
+            fallbackDetail += "[\(name): mode=\(out.metadata.mode) reason=\(String(describing: out.metadata.fallbackReason)) l2=\(out.metadata.layer2Hits)] "
+        }
+    }
+    report.check("internalHostBoundary preserves Layer 1 host redaction under busy, timeout, and invalid-json",
+                 allFallbackOk,
+                 fallbackDetail)
+
+    // 8. Cooperative stop hook aborts host scanning cleanly.
+    let stopped = Layer1RegexRedactor.findInternalHosts(in: sample, remainingBudget: 100, shouldStop: { true })
+    report.check("internalHostBoundary honors shouldStop cancellation hook",
+                 stopped == nil,
+                 "expected nil when shouldStop returns true")
 }

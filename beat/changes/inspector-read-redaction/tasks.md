@@ -55,9 +55,9 @@ T37–39 內部掃描函式簽名皆另加末參數 `shouldStop: () -> Bool = { 
 
 **檔案**：新增 `Layer1HostScanner.swift`、修改 `Layer1RegexRedactor.swift`、R。S17、S03、S08 · KD-12。
 
-- [ ] R 加 `internalHostBoundary`，模型回傳空陣列。要求 `https://Dev-DB.corp.INTERNAL:8443/health db.internal.` 變成 `https://[REDACTED_INTERNAL_HOST]:8443/health [REDACTED_INTERNAL_HOST].`，兩次第一層命中、零語意命中。跑 B 重現。
-- [ ] 沿用 MatchInterval，在 `redactBounded` 合併前接入 `findInternalHosts(in: String, remainingBudget: Int) -> [MatchInterval]?`。按 KD-12 一次取最長候選，驗證後才加入，超限傳 nil。位置為原文 UTF-16。
-- [ ] 跑 B。測段長 1、63、64，總長 253、254，空段、底線、連字號邊界、雙尾點、公開域名及單字。與 Email、標頭重疊仍完整遮蔽。測請求起點切入主機、模型輸入僅留中性遮罩及純遮罩行移除。用同一輸入重放忙碌、逾時、解析失敗，正文須等於第一層，原因依序為 error、timeout、error，layer2Hits 為零。
+- [x] R 加 `internalHostBoundary`，模型回傳空陣列。要求 `https://Dev-DB.corp.INTERNAL:8443/health db.internal.` 變成 `https://[REDACTED_INTERNAL_HOST]:8443/health [REDACTED_INTERNAL_HOST].`，兩次第一層命中、零語意命中。跑 B 重現。
+- [x] 沿用 MatchInterval，在 `redactBounded` 合併前接入 `findInternalHosts(in: String, remainingBudget: Int) -> [MatchInterval]?`。按 KD-12 一次取最長候選，驗證後才加入，超限傳 nil。位置為原文 UTF-16。
+- [x] 跑 B。測段長 1、63、64，總長 253、254，空段、底線、連字號邊界、雙尾點、公開域名及單字。與 Email、標頭重疊仍完整遮蔽。測請求起點切入主機、模型輸入僅留中性遮罩及純遮罩行移除。用同一輸入重放忙碌、逾時、解析失敗，正文須等於第一層，原因依序為 error、timeout、error，layer2Hits 為零。
 
 ### Task 38: 同行欄位與值的辨識
 
