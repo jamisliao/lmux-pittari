@@ -6,7 +6,7 @@
 
 - **起始 SHA（Task 8 基準）**：`6bdd43f`（前次設計修訂 `d321830`，前次驗證對象 `b45813d` issues-found=9，嚴格解析已於 `21dd855` 加入）
 - **隔離主線基準 SHA**：`1d6748d`（`/Users/jamisliao/projects/lmux`，`main`）
-- **候選實作最後程式碼提交**：`ca083ca`（Task 25–27 補上 1 MiB 個別基準測試與本報告）
+- **候選實作提交**：`cfcfbb1`（Task 25–27 基準與交接；`ca083ca` 為 Task 24 取消/並行；後續審查修復見最新 commit）
 - **機型 / OS**：Apple M5 Max、64 GiB RAM、arm64、macOS 27.0.1（Build `26A434`）
 - **Build 模式**：`App/scripts/apptest.sh`（Debug / `-Onone`）
 - **情境涵蓋**：`features/inspector-read-redaction.feature` 共 **16/16** 情境皆已具備 `# @covered-by:` 與通過之自動化測試。
