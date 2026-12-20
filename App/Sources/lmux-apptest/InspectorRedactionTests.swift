@@ -20,6 +20,7 @@ func runInspectorRedaction() async -> Int32 {
     runTask13HeaderChecks(report)
     runTask14IPv6Checks(report)
     await runTask15FixedCategoryChecks(report)
+    await runTask16ChunkedScanChecks(report)
 
     print("\nRESULT: \(report.failed == 0 ? "PASS" : "FAIL") (\(report.passed)/\(report.passed + report.failed) checks passed)")
     return report.failed == 0 ? 0 : 1
@@ -475,7 +476,7 @@ private func runTask3Layer2Checks(_ report: Report) async {
 
     // 5. Multi-chunk driver: deduplicates spans, enforces total deadline, and fails whole layer on partial failure.
     let dedupSpans = try? await runChunkedSemanticScan(
-        text: "alpha secret-one\nbeta secret-two",
+        text: "alpha 王大明\nbeta 王大明 台北市松仁路1號",
         maxChars: 18,
         perChunkTimeout: .seconds(2),
         totalTimeout: .seconds(2)
@@ -1320,4 +1321,142 @@ private func runTask15FixedCategoryChecks(_ report: Report) async {
                  && out.text.contains("[REDACTED_SENSITIVE]")
                  && out.metadata.layer2Hits == 1,
                  "out=\(out.text.debugDescription) meta=\(out.metadata)")
+}
+
+@MainActor
+private func runTask16ChunkedScanChecks(_ report: Report) async {
+    let emptyEnv = LocalEnvironmentSnapshot(homePath: nil, username: nil, kubeContext: nil)
+
+    // @scenario: 無法解析的模型回應不能當作查無機敏資料
+    let malformedPayloads = [
+        "[{\"exactText\":\"王大明\"", // truncated JSON
+        "[{\"exactText\":\"王大明\"}]", // missing placeholder field
+        "[{\"exactText\":123,\"placeholder\":\"NAME\"}]", // wrong field type
+        "No sensitive data found." // prose
+    ]
+    var malformedAllFailed = true
+    for payload in malformedPayloads {
+        let r = InspectorOutputRedactor(
+            semanticRedactor: MockSemanticRedactor { _ in
+                try SemanticRedactionParser.parseSpansStrict(from: payload)
+            },
+            envProvider: { emptyEnv }
+        )
+        let res = await r.redact("token=AKIAIOSFODNN7EXAMPLE name=王大明")
+        if res.metadata.mode != .regexOnly
+            || res.metadata.fallbackReason != .error
+            || res.metadata.layer2Hits != 0
+            || res.text.contains("AKIAIOSFODNN7EXAMPLE")
+            || !res.text.contains("[REDACTED_API_KEY]") {
+            malformedAllFailed = false
+        }
+    }
+    let validEmptyRedactor = InspectorOutputRedactor(
+        semanticRedactor: MockSemanticRedactor { _ in try SemanticRedactionParser.parseSpansStrict(from: "[]") },
+        envProvider: { emptyEnv }
+    )
+    let emptyRes = await validEmptyRedactor.redact("hello world")
+    report.check("Task 16 malformed/truncated/missing-field/wrong-type responses degrade to regex-only/error while [] stays hybrid",
+                 malformedAllFailed
+                 && emptyRes.metadata.mode == .hybrid
+                 && emptyRes.metadata.fallbackReason == nil
+                 && emptyRes.metadata.layer2Hits == 0,
+                 "malformedAllFailed=\(malformedAllFailed) emptyMeta=\(emptyRes.metadata)")
+
+    // @scenario: 後續分塊逾時不得宣告完整掃描
+    let twoChunkText = "chunkOneSecret=AliceSmith\n" + String(repeating: "x", count: 30) + "\nchunkTwoSecret=BobJones"
+    let chunkTimeoutRedactor = InspectorOutputRedactor(
+        semanticRedactor: MockSemanticRedactor { sanitized in
+            try await runChunkedSemanticScan(text: sanitized, maxChars: 35) { chunk, _ in
+                if chunk.contains("AliceSmith") {
+                    return [SemanticRedactionSpan(exactText: "AliceSmith", placeholder: "NAME")]
+                }
+                throw InspectorSemanticRedactionError.timeout
+            }
+        },
+        envProvider: { emptyEnv }
+    )
+    let timeoutRes = await chunkTimeoutRedactor.redact(twoChunkText)
+    let l1Only = chunkTimeoutRedactor.redactLayer1Only(twoChunkText, fallbackReason: .timeout)
+    report.check("Task 16 later chunk timeout aborts whole layer and matches Layer 1-only with zero layer2Hits",
+                 timeoutRes.text == l1Only.text
+                 && timeoutRes.metadata.mode == .regexOnly
+                 && timeoutRes.metadata.fallbackReason == .timeout
+                 && timeoutRes.metadata.layer2Hits == 0,
+                 "meta=\(timeoutRes.metadata)")
+
+    // Cross-chunk spoofed span (chunk 1 claims text that only exists in chunk 2) must be rejected;
+    // NFC vs NFD must remain distinct; conflicting categories for identical UTF-16 merge to [REDACTED_SENSITIVE].
+    let nfcE = "caf\u{00E9}Name"
+    let nfdE = "cafe\u{0301}Name"
+    let chunkedInput = "chunkOne \(nfcE) \(nfdE) dupSecret\nchunkTwo dupSecret onlyInChunkTwo"
+    let mergedSpans = try? await runChunkedSemanticScan(text: chunkedInput, maxChars: 42) { chunk, _ in
+        if chunk.contains("chunkOne") {
+            return [
+                SemanticRedactionSpan(exactText: "onlyInChunkTwo", placeholder: "NAME"), // spoofed from chunk 2!
+                SemanticRedactionSpan(exactText: nfcE, placeholder: "NAME"),
+                SemanticRedactionSpan(exactText: nfdE, placeholder: "PII"),
+                SemanticRedactionSpan(exactText: "dupSecret", placeholder: "NAME"),
+            ]
+        }
+        return [
+            SemanticRedactionSpan(exactText: "dupSecret", placeholder: "CREDENTIAL"),
+        ]
+    }
+    let hasSpoof = mergedSpans?.contains { $0.exactText == "onlyInChunkTwo" } ?? true
+    let hasNFC = mergedSpans?.contains { Array($0.exactText.utf16) == Array(nfcE.utf16) && $0.placeholder == "[REDACTED_NAME]" } ?? false
+    let hasNFD = mergedSpans?.contains { Array($0.exactText.utf16) == Array(nfdE.utf16) && $0.placeholder == "[REDACTED_PII]" } ?? false
+    let dupSpan = mergedSpans?.first { $0.exactText == "dupSecret" }
+    report.check("Task 16 chunked scan rejects cross-chunk spoof, distinguishes NFC/NFD, and merges conflicting categories",
+                 mergedSpans != nil && !hasSpoof && hasNFC && hasNFD && dupSpan?.placeholder == "[REDACTED_SENSITIVE]",
+                 "spans=\(String(describing: mergedSpans))")
+
+    // Candidate budget: exact limit succeeds; exceeding stops subsequent chunks and throws failed("candidate-budget").
+    let exactBudgetSpans = try? await runChunkedSemanticScan(
+        text: "alphaToken betaToken\ngammaToken",
+        maxChars: 22,
+        maxCandidates: 2,
+        maxCandidateBytes: 20
+    ) { chunk, _ in
+        if chunk.contains("alphaToken") {
+            return [
+                SemanticRedactionSpan(exactText: "alphaToken", placeholder: "NAME"),
+                SemanticRedactionSpan(exactText: "betaToken", placeholder: "NAME"),
+            ]
+        }
+        return []
+    }
+    final class Counter: @unchecked Sendable {
+        let lock = NSLock()
+        var n = 0
+        func inc() { lock.withLock { n += 1 } }
+        var value: Int { lock.withLock { n } }
+    }
+    let chunkCalls = Counter()
+    var overBudgetDetail: String?
+    do {
+        _ = try await runChunkedSemanticScan(
+            text: "alphaToken betaToken\ngammaToken\ndeltaToken",
+            maxChars: 22,
+            maxCandidates: 2,
+            maxCandidateBytes: 64
+        ) { chunk, _ in
+            chunkCalls.inc()
+            if chunk.contains("alphaToken") {
+                return [
+                    SemanticRedactionSpan(exactText: "alphaToken", placeholder: "NAME"),
+                    SemanticRedactionSpan(exactText: "betaToken", placeholder: "NAME"),
+                ]
+            }
+            if chunk.contains("gammaToken") {
+                return [SemanticRedactionSpan(exactText: "gammaToken", placeholder: "NAME")]
+            }
+            return [SemanticRedactionSpan(exactText: "deltaToken", placeholder: "NAME")]
+        }
+    } catch InspectorSemanticRedactionError.failed(let detail) {
+        overBudgetDetail = detail
+    } catch {}
+    report.check("Task 16 candidate budget allows exact limit and stops subsequent inference on overflow",
+                 exactBudgetSpans?.count == 2 && overBudgetDetail == "candidate-budget" && chunkCalls.value == 2,
+                 "exact=\(String(describing: exactBudgetSpans?.count)) err=\(String(describing: overBudgetDetail)) calls=\(chunkCalls.value)")
 }

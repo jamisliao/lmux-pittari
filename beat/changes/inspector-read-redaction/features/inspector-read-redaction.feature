@@ -114,6 +114,7 @@
     而且 重音、表情符號、既有憑證遮罩與換行應保持原樣
 
   @behavior @error-handling
+  # @covered-by: App/Sources/lmux-apptest/InspectorRedactionTests.swift
   場景: 無法解析的模型回應不能當作查無機敏資料
     假設 模型回傳無法解析的內容
     當 預設讀取包含憑證的輸出
@@ -121,6 +122,7 @@
     而且 模式為 regex-only 且降級原因為 error
 
   @behavior @error-handling
+  # @covered-by: App/Sources/lmux-apptest/InspectorRedactionTests.swift
   場景: 後續分塊逾時不得宣告完整掃描
     假設 前段語意掃描已命中個資，後段掃描逾時
     當 預設讀取輸出

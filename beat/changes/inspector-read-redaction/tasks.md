@@ -151,12 +151,12 @@ Swift 6、Swift 5 語言模式、macOS 14+。真實模型限可用的 macOS 26+ 
 
 **檔案**：Layer2SemanticRedactor.swift、R。**依據**：S03、13、14 · INV-05、06 · KD-06、09、11。
 
-- [ ] 用真正的分塊器和可控推論測 []、截斷 JSON、缺欄位、錯型、後段 timeout、busy、前段偽造只在另一塊出現的值。
-- [ ] 執行 B，確認缺陷或記錄已有保護。
-- [ ] 沿用 parseSpansStrict。每塊合併前驗證 exactText 逐字存在於該塊且不跨中繼遮罩，再按 UTF-16 序列去重。解析器與分塊累積都須區分 NFC、NFD。相同文字不同類別合併成通用遮罩。所有必要分塊成功才交付。
-- [ ] 在 runChunkedSemanticScan 插入新候選前檢查累積數量與位元組預算。測單塊合規、跨塊恰達及超限。超限立即停止後續推論，回完整第一層、regex-only/error 與零語意命中。
-- [ ] 執行 B。合法空陣列可 hybrid。失敗輸出等於完整 Layer 1，layer2Hits 為零，busy 或解碼失敗為 error，逾時為 timeout。
-- [ ] 核對成果與退出碼，依共通規則提交。
+- [x] 用真正的分塊器和可控推論測 []、截斷 JSON、缺欄位、錯型、後段 timeout、busy、前段偽造只在另一塊出現的值。
+- [x] 執行 B，確認缺陷或記錄已有保護。
+- [x] 沿用 parseSpansStrict。每塊合併前驗證 exactText 逐字存在於該塊且不跨中繼遮罩，再按 UTF-16 序列去重。解析器與分塊累積都須區分 NFC、NFD。相同文字不同類別合併成通用遮罩。所有必要分塊成功才交付。
+- [x] 在 runChunkedSemanticScan 插入新候選前檢查累積數量與位元組預算。測單塊合規、跨塊恰達及超限。超限立即停止後續推論，回完整第一層、regex-only/error 與零語意命中。
+- [x] 執行 B。合法空陣列可 hybrid。失敗輸出等於完整 Layer 1，layer2Hits 為零，busy 或解碼失敗為 error，逾時為 timeout。
+- [x] 核對成果與退出碼，依共通規則提交。
 
 ### Task 17: 不可變文字的區間聯集
 

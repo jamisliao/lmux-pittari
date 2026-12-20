@@ -59,7 +59,7 @@ public enum SemanticRedactionParser {
               let decoded = try? JSONDecoder().decode([RawSpan].self, from: data) else {
             throw InspectorSemanticRedactionError.failed("invalid-json")
         }
-        var seen = Set<String>()
+        var indexByKey: [[UInt16]: Int] = [:]
         var results: [SemanticRedactionSpan] = []
         for item in decoded {
             let exact = item.exactText.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -67,7 +67,14 @@ public enum SemanticRedactionParser {
                 continue
             }
             let placeholder = normalizePlaceholder(item.placeholder)
-            if seen.insert(exact).inserted {
+            let key = Array(exact.utf16)
+            if let idx = indexByKey[key] {
+                if results[idx].placeholder != placeholder {
+                    results[idx] = SemanticRedactionSpan(exactText: results[idx].exactText,
+                                                         placeholder: genericPlaceholder)
+                }
+            } else {
+                indexByKey[key] = results.count
                 results.append(SemanticRedactionSpan(exactText: exact, placeholder: placeholder))
             }
         }
@@ -185,10 +192,13 @@ actor RedactionInferenceGate {
     }
 }
 
-/// Runs semantic scan across chunks with a shared total deadline and fail-whole-layer semantics.
+/// Runs semantic scan across chunks with a shared total deadline, per-chunk verbatim checks,
+/// NFC/NFD-distinct accumulation, candidate budgets, and fail-whole-layer semantics.
 func runChunkedSemanticScan(
     text: String,
     maxChars: Int = SemanticRedactionChunker.defaultMaxChars,
+    maxCandidates: Int = 512,
+    maxCandidateBytes: Int = 64 * 1024,
     perChunkTimeout: Duration = .seconds(8),
     totalTimeout: Duration = .seconds(15),
     inferChunk: @escaping @Sendable (_ chunk: String, _ budget: Duration) async throws -> [SemanticRedactionSpan]
@@ -196,8 +206,9 @@ func runChunkedSemanticScan(
     let chunks = SemanticRedactionChunker.chunk(text, maxChars: maxChars)
     guard !chunks.isEmpty else { return [] }
     let deadline = ContinuousClock.now.advanced(by: totalTimeout)
-    var seen = Set<String>()
+    var indexByKey: [[UInt16]: Int] = [:]
     var merged: [SemanticRedactionSpan] = []
+    var accumulatedBytes = 0
 
     for chunk in chunks {
         try Task.checkCancellation()
@@ -207,8 +218,29 @@ func runChunkedSemanticScan(
         }
         let budget = min(remaining, perChunkTimeout)
         let spans = try await inferChunk(chunk, budget)
-        for span in spans where seen.insert(span.exactText).inserted {
-            merged.append(span)
+        let nsChunk = chunk as NSString
+        for span in spans {
+            let exact = span.exactText.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard SemanticRedactionParser.isValidExactSpan(exact) else { continue }
+            guard nsChunk.range(of: exact, options: .literal).location != NSNotFound else { continue }
+            let placeholder = SemanticRedactionParser.normalizePlaceholder(span.placeholder)
+            let key = Array(exact.utf16)
+            if let idx = indexByKey[key] {
+                if merged[idx].placeholder != placeholder {
+                    merged[idx] = SemanticRedactionSpan(
+                        exactText: merged[idx].exactText,
+                        placeholder: SemanticRedactionParser.genericPlaceholder
+                    )
+                }
+                continue
+            }
+            let exactBytes = exact.utf8.count
+            guard merged.count < maxCandidates, accumulatedBytes + exactBytes <= maxCandidateBytes else {
+                throw InspectorSemanticRedactionError.failed("candidate-budget")
+            }
+            indexByKey[key] = merged.count
+            merged.append(SemanticRedactionSpan(exactText: exact, placeholder: placeholder))
+            accumulatedBytes += exactBytes
         }
     }
     return merged
