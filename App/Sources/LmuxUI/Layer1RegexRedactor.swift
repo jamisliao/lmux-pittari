@@ -5,12 +5,26 @@ public struct Layer1Output: Sendable, Equatable {
     public let llmText: String
     public let hitCount: Int
     public let protectedRanges: [Range<String.Index>]
+    let preservedUTF16: [NSRange]
 
     public init(finalText: String, llmText: String, hitCount: Int, protectedRanges: [Range<String.Index>]) {
         self.finalText = finalText
         self.llmText = llmText
         self.hitCount = hitCount
         self.protectedRanges = protectedRanges
+        self.preservedUTF16 = []
+    }
+
+    init(finalText: String,
+         llmText: String,
+         hitCount: Int,
+         protectedRanges: [Range<String.Index>],
+         preservedUTF16: [NSRange]) {
+        self.finalText = finalText
+        self.llmText = llmText
+        self.hitCount = hitCount
+        self.protectedRanges = protectedRanges
+        self.preservedUTF16 = preservedUTF16
     }
 }
 
@@ -152,9 +166,19 @@ public enum Layer1RegexRedactor {
             guard s < e else { return nil }
             return MatchInterval(start: s - reqStart, end: e - reqStart, placeholder: item.placeholder)
         }
+        let preservedUTF16 = mapPreservedIdentifiers(
+            fields.identifiers,
+            reqStart: reqStart,
+            reqEnd: reqEnd,
+            windowed: windowed
+        )
         if windowed.isEmpty {
             if windowText.utf8.count > maxOutputBytes { return .failure(.budgetExceeded) }
-            return .success(Layer1Output(finalText: windowText, llmText: windowText, hitCount: 0, protectedRanges: []))
+            return .success(Layer1Output(finalText: windowText,
+                                         llmText: windowText,
+                                         hitCount: 0,
+                                         protectedRanges: [],
+                                         preservedUTF16: preservedUTF16))
         }
 
         // Pre-compute exact finalText UTF-8 byte count without allocating substrings.
@@ -206,7 +230,46 @@ public enum Layer1RegexRedactor {
 
         let llmFiltered = filterPureMaskLines(llmRaw)
         return .success(Layer1Output(finalText: finalText, llmText: llmFiltered,
-                                     hitCount: windowed.count, protectedRanges: protectedRanges))
+                                     hitCount: windowed.count, protectedRanges: protectedRanges,
+                                     preservedUTF16: preservedUTF16))
+    }
+
+    private static func mapPreservedIdentifiers(_ identifiers: [NSRange],
+                                                reqStart: Int,
+                                                reqEnd: Int,
+                                                windowed: [MatchInterval]) -> [NSRange] {
+        guard !identifiers.isEmpty else { return [] }
+        let sorted = identifiers.sorted {
+            if $0.location != $1.location { return $0.location < $1.location }
+            return $0.length < $1.length
+        }
+        var mapped: [NSRange] = []
+        mapped.reserveCapacity(sorted.count)
+        var wIdx = 0
+        var delta = 0
+
+        for range in sorted {
+            let idStart = range.location
+            let idEnd = idStart + range.length
+            guard range.length > 0, idStart >= reqStart, idEnd <= reqEnd else { continue }
+            let winStart = idStart - reqStart
+            let winEnd = idEnd - reqStart
+
+            while wIdx < windowed.count && windowed[wIdx].end <= winStart {
+                let w = windowed[wIdx]
+                delta += w.placeholder.utf16.count - (w.end - w.start)
+                wIdx &+= 1
+            }
+            if wIdx < windowed.count && windowed[wIdx].start < winEnd {
+                // Completely or partially redacted by Layer 1 — never preserve.
+                continue
+            }
+            let outRange = NSRange(location: winStart + delta, length: winEnd - winStart)
+            if mapped.last != outRange {
+                mapped.append(outRange)
+            }
+        }
+        return mapped
     }
 
     private static func mergeNonOverlapping(_ intervals: [MatchInterval]) -> [MatchInterval] {

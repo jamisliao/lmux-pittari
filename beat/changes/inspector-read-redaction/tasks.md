@@ -79,9 +79,9 @@ T37–39 內部掃描函式簽名皆另加末參數 `shouldStop: () -> Bool = { 
 
 **檔案**：`Layer1RegexRedactor.swift`、R。依賴 T37–39。KD-13。
 
-- [ ] R 加 `mappedIdentifiers`。識別碼前放 emoji、組合重音及長度會改變的遮罩。用獨立預期驗證 finalText 中的保留切片。跑 B 重現。
-- [ ] Layer1Output 內部新增 `preservedUTF16: [NSRange]`，既有公開初始化維持相容。用排序後欄位與合併區間同步前進，僅映射完整落於請求且未觸及任何第一層命中的值。處理 windowed.isEmpty 快速路徑。不得混用 protectedRanges 或 llmText 偏移。
-- [ ] 跑 B。測無第一層命中、截斷識別碼、多個替換、同值憑證和只有部分相交。保留值不計命中且不得復原第一層文字。
+- [x] R 加 `mappedIdentifiers`。識別碼前放 emoji、組合重音及長度會改變的遮罩。用獨立預期驗證 finalText 中的保留切片。跑 B 重現。
+- [x] Layer1Output 內部新增 `preservedUTF16: [NSRange]`，既有公開初始化維持相容。用排序後欄位與合併區間同步前進，僅映射完整落於請求且未觸及任何第一層命中的值。處理 windowed.isEmpty 快速路徑。不得混用 protectedRanges 或 llmText 偏移。
+- [x] 跑 B。測無第一層命中、截斷識別碼、多個替換、同值憑證和只有部分相交。保留值不計命中且不得復原第一層文字。
 
 ### Task 41: 裁切模型誤報區間
 

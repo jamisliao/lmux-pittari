@@ -32,6 +32,7 @@ func runInspectorRedaction() async -> Int32 {
     await internalHostBoundary(report)
     runFieldBoundariesChecks(report)
     await runCredentialCopiesChecks(report)
+    runMappedIdentifiersChecks(report)
 
     print("\nRESULT: \(report.failed == 0 ? "PASS" : "FAIL") (\(report.passed)/\(report.passed + report.failed) checks passed)")
     return report.failed == 0 ? 0 : 1
@@ -2665,4 +2666,55 @@ private func runCredentialCopiesChecks(_ report: Report) async {
     report.check("credentialCopies fails closed on match, node, and pattern-unit budgets and honors shouldStop",
                  isBudgetExceeded && directStopped == nil && directTrieOverflow == nil && directUnitOverflow == nil,
                  "budget=\(isBudgetExceeded) stopped=\(directStopped == nil) trie=\(directTrieOverflow == nil) units=\(directUnitOverflow == nil)")
+}
+
+@MainActor
+private func runMappedIdentifiersChecks(_ report: Report) {
+    let env = LocalEnvironmentSnapshot(homePath: "/Users/alice", username: "alice", kubeContext: nil)
+    let sha = "0123456789abcdef0123456789abcdef01234567"
+    let uuid = "550e8400-e29b-41d4-a716-446655440000"
+
+    func slices(_ text: String, _ ranges: [NSRange]) -> [String] {
+        let ns = text as NSString
+        return ranges.map { ns.substring(with: $0) }
+    }
+
+    // 1. Emoji, combining accent, and length-changing masks before identifiers.
+    let mixed = "🚀 café /Users/alice/app mail=bob@corp.example commit: \(sha) key=AKIAIOSFODNN7EXAMPLE request_id=\(uuid)"
+    let mixedOut = Layer1RegexRedactor.redact(mixed, env: env)
+    report.check("mappedIdentifiers maps preserved UTF-16 ranges accurately after emoji, combining accents, and masks",
+                 slices(mixedOut.finalText, mixedOut.preservedUTF16) == [sha, uuid]
+                 && mixedOut.hitCount == 3,
+                 "mapped=\(slices(mixedOut.finalText, mixedOut.preservedUTF16)) hits=\(mixedOut.hitCount)")
+
+    // 2. Fast path: zero Layer 1 hits still preserves identifiers inside requestedRange.
+    let noHit = "ok commit=\(sha) request_id=\(uuid)"
+    let noHitOut = Layer1RegexRedactor.redact(noHit, env: env)
+    report.check("mappedIdentifiers handles zero-hit fast path",
+                 noHitOut.hitCount == 0
+                 && slices(noHitOut.finalText, noHitOut.preservedUTF16) == [sha, uuid],
+                 "mapped=\(slices(noHitOut.finalText, noHitOut.preservedUTF16)) hits=\(noHitOut.hitCount)")
+
+    // 3. Truncated identifier at window start or end is NOT preserved.
+    let winStart = noHit.index(noHit.range(of: sha)!.lowerBound, offsetBy: 4)
+    let winEnd = noHit.index(noHit.range(of: uuid)!.upperBound, offsetBy: -4)
+    let truncOut = Layer1RegexRedactor.redact(noHit, requestedRange: winStart..<winEnd, env: env)
+    report.check("mappedIdentifiers excludes identifiers truncated by requestedRange",
+                 truncOut.preservedUTF16.isEmpty,
+                 "got \(slices(truncOut.finalText, truncOut.preservedUTF16))")
+
+    // 4. Shared credential value and partially overlapping Layer 1 match are excluded (never restore Layer 1 text).
+    let shared = "access_token=\(sha) commit=\(sha) request_id=\(uuid)"
+    let sharedOut = Layer1RegexRedactor.redact(shared, env: env)
+    let partialEnv = LocalEnvironmentSnapshot(homePath: nil, username: nil, kubeContext: "550e8400-e29b")
+    let partialInput = "request_id=\(uuid)"
+    let partialOut = Layer1RegexRedactor.redact(partialInput, env: partialEnv)
+    report.check("mappedIdentifiers excludes identifiers hit completely or partially by Layer 1",
+                 slices(sharedOut.finalText, sharedOut.preservedUTF16) == [uuid]
+                 && sharedOut.hitCount == 2
+                 && !sharedOut.finalText.contains(sha)
+                 && partialOut.preservedUTF16.isEmpty
+                 && partialOut.hitCount == 1
+                 && !partialOut.finalText.contains("550e8400-e29b"),
+                 "shared=\(slices(sharedOut.finalText, sharedOut.preservedUTF16)) partial=\(slices(partialOut.finalText, partialOut.preservedUTF16))")
 }
