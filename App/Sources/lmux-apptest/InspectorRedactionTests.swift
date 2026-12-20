@@ -347,6 +347,18 @@ private func runTask3Layer2Checks(_ report: Report) async {
                  parsed == expected,
                  "got \(parsed)")
 
+    // 2b. Strict parser distinguishes valid empty JSON [] from malformed non-JSON model prose.
+    let strictEmpty = try? SemanticRedactionParser.parseSpansStrict(from: "[]")
+    var malformedThrewInvalidJSON = false
+    do {
+        _ = try SemanticRedactionParser.parseSpansStrict(from: "No sensitive data found in the output.")
+    } catch InspectorSemanticRedactionError.failed("invalid-json") {
+        malformedThrewInvalidJSON = true
+    } catch {}
+    report.check("SemanticRedactionParser.parseSpansStrict accepts [] and throws invalid-json on malformed prose",
+                 strictEmpty == [] && malformedThrewInvalidJSON,
+                 "strictEmpty=\(String(describing: strictEmpty)) threw=\(malformedThrewInvalidJSON)")
+
     // 3. UnavailableSemanticRedactor reports unavailable and throws .unavailable.
     let unavail = UnavailableSemanticRedactor()
     var threwUnavailable = false
@@ -642,6 +654,42 @@ private func runTask4HybridChecks(_ report: Report) async {
                  && syncOut.metadata.layer1Hits == 2
                  && syncOut.metadata.layer2Hits == 0,
                  "syncOut=\(syncOut)")
+
+    // Structured zero-PII diagnostic logging on degradation (detail preserves busy/invalid-json/etc., never logs secrets).
+    let capturedLogs = LogCollector()
+    let diagInput = "key=AKIAIOSFODNN7EXAMPLE home=/Users/alice/app name=王大明"
+    let diagRedactor = InspectorOutputRedactor(
+        semanticRedactor: MockSemanticRedactor { _ in
+            throw InspectorSemanticRedactionError.failed("guardrail")
+        },
+        envProvider: { env },
+        logSink: { capturedLogs.append($0) }
+    )
+    let diagOut = await diagRedactor.redact(diagInput)
+    let logLine = capturedLogs.lines.last ?? ""
+    report.check("InspectorOutputRedactor logs structured zero-PII diagnostics on degradation",
+                 diagOut.metadata.mode == .regexOnly
+                 && diagOut.metadata.fallbackReason == .error
+                 && logLine.contains("lmux: inspector-read redaction")
+                 && logLine.contains("mode=regex-only")
+                 && logLine.contains("reason=error")
+                 && logLine.contains("detail=guardrail")
+                 && logLine.contains("inBytes=")
+                 && logLine.contains("llmChars=")
+                 && logLine.contains("chunks=")
+                 && logLine.contains("l1Ms=")
+                 && logLine.contains("l2Ms=")
+                 && !logLine.contains("AKIAIOSFODNN7EXAMPLE")
+                 && !logLine.contains("/Users/alice")
+                 && !logLine.contains("王大明"),
+                 "log=\(logLine.debugDescription)")
+}
+
+private final class LogCollector: @unchecked Sendable {
+    private let lock = NSLock()
+    private var storage: [String] = []
+    var lines: [String] { lock.withLock { storage } }
+    func append(_ line: String) { lock.withLock { storage.append(line) } }
 }
 
 @MainActor

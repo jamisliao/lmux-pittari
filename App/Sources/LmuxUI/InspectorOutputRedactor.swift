@@ -1,13 +1,18 @@
 import Foundation
 
 public struct InspectorOutputRedactor: Sendable {
+    private static let slowHybridLogThresholdMs = 2000
+
     private let semanticRedactor: any InspectorSemanticRedactor
     private let envProvider: @Sendable () -> LocalEnvironmentSnapshot
+    private let logSink: @Sendable (String) -> Void
 
     public init(semanticRedactor: any InspectorSemanticRedactor,
-                envProvider: @escaping @Sendable () -> LocalEnvironmentSnapshot = { LocalEnvironmentSnapshot.current() }) {
+                envProvider: @escaping @Sendable () -> LocalEnvironmentSnapshot = { LocalEnvironmentSnapshot.current() },
+                logSink: @escaping @Sendable (String) -> Void = { NSLog("%@", $0) }) {
         self.semanticRedactor = semanticRedactor
         self.envProvider = envProvider
+        self.logSink = logSink
     }
 
     public static var live: InspectorOutputRedactor {
@@ -36,13 +41,23 @@ public struct InspectorOutputRedactor: Sendable {
     }
 
     public func redact(_ text: String) async -> InspectorRedactionResult {
+        let inBytes = text.utf8.count
+        let l1Start = ContinuousClock.now
         let layer1 = Layer1RegexRedactor.redact(text, env: envProvider())
+        let l1Ms = Self.elapsedMilliseconds(since: l1Start)
+        let llmChars = layer1.llmText.count
+        let chunkCount = layer1.llmText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            ? 0
+            : SemanticRedactionChunker.chunk(layer1.llmText).count
 
         guard semanticRedactor.isAvailable else {
+            emitDiagnostic(mode: .regexOnly, reason: .unavailable, detail: "model-unavailable",
+                           inBytes: inBytes, llmChars: llmChars, chunks: chunkCount,
+                           l1Ms: l1Ms, l2Ms: 0, l1Hits: layer1.hitCount, l2Hits: 0)
             return fallbackResult(layer1: layer1, reason: .unavailable)
         }
 
-        if layer1.llmText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+        if chunkCount == 0 {
             return InspectorRedactionResult(
                 text: layer1.finalText,
                 metadata: InspectorRedactionMetadata(
@@ -54,22 +69,48 @@ public struct InspectorOutputRedactor: Sendable {
             )
         }
 
+        let l2Start = ContinuousClock.now
         let rawSpans: [SemanticRedactionSpan]
         do {
             rawSpans = try await semanticRedactor.detectSensitiveSpans(in: layer1.llmText)
         } catch InspectorSemanticRedactionError.unavailable {
+            let l2Ms = Self.elapsedMilliseconds(since: l2Start)
+            emitDiagnostic(mode: .regexOnly, reason: .unavailable, detail: "assets-unavailable",
+                           inBytes: inBytes, llmChars: llmChars, chunks: chunkCount,
+                           l1Ms: l1Ms, l2Ms: l2Ms, l1Hits: layer1.hitCount, l2Hits: 0)
             return fallbackResult(layer1: layer1, reason: .unavailable)
         } catch InspectorSemanticRedactionError.timeout {
+            let l2Ms = Self.elapsedMilliseconds(since: l2Start)
+            emitDiagnostic(mode: .regexOnly, reason: .timeout, detail: "timeout",
+                           inBytes: inBytes, llmChars: llmChars, chunks: chunkCount,
+                           l1Ms: l1Ms, l2Ms: l2Ms, l1Hits: layer1.hitCount, l2Hits: 0)
             return fallbackResult(layer1: layer1, reason: .timeout)
+        } catch InspectorSemanticRedactionError.failed(let detail) {
+            let l2Ms = Self.elapsedMilliseconds(since: l2Start)
+            emitDiagnostic(mode: .regexOnly, reason: .error, detail: detail,
+                           inBytes: inBytes, llmChars: llmChars, chunks: chunkCount,
+                           l1Ms: l1Ms, l2Ms: l2Ms, l1Hits: layer1.hitCount, l2Hits: 0)
+            return fallbackResult(layer1: layer1, reason: .error)
         } catch {
+            let l2Ms = Self.elapsedMilliseconds(since: l2Start)
+            let detail = (error is CancellationError) ? "cancelled" : "unexpected-error"
+            emitDiagnostic(mode: .regexOnly, reason: .error, detail: detail,
+                           inBytes: inBytes, llmChars: llmChars, chunks: chunkCount,
+                           l1Ms: l1Ms, l2Ms: l2Ms, l1Hits: layer1.hitCount, l2Hits: 0)
             return fallbackResult(layer1: layer1, reason: .error)
         }
+        let l2Ms = Self.elapsedMilliseconds(since: l2Start)
 
         let (finalText, layer2Hits) = applySemanticSpans(
             rawSpans,
             to: layer1.finalText,
             initialProtectedRanges: layer1.protectedRanges
         )
+        if l2Ms >= Self.slowHybridLogThresholdMs {
+            emitDiagnostic(mode: .hybrid, reason: nil, detail: "slow",
+                           inBytes: inBytes, llmChars: llmChars, chunks: chunkCount,
+                           l1Ms: l1Ms, l2Ms: l2Ms, l1Hits: layer1.hitCount, l2Hits: layer2Hits)
+        }
         return InspectorRedactionResult(
             text: finalText,
             metadata: InspectorRedactionMetadata(
@@ -79,6 +120,27 @@ public struct InspectorOutputRedactor: Sendable {
                 layer2Hits: layer2Hits
             )
         )
+    }
+
+    private func emitDiagnostic(mode: InspectorRedactionMode,
+                                reason: InspectorRedactionFallbackReason?,
+                                detail: String,
+                                inBytes: Int,
+                                llmChars: Int,
+                                chunks: Int,
+                                l1Ms: Int,
+                                l2Ms: Int,
+                                l1Hits: Int,
+                                l2Hits: Int) {
+        let reasonStr = reason?.rawValue ?? "none"
+        let safeDetail = detail.filter { $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "-" || $0 == "_") }
+        let line = "lmux: inspector-read redaction mode=\(mode.rawValue) reason=\(reasonStr) detail=\(safeDetail.isEmpty ? "unknown" : safeDetail) inBytes=\(inBytes) llmChars=\(llmChars) chunks=\(chunks) l1Ms=\(l1Ms) l2Ms=\(l2Ms) l1Hits=\(l1Hits) l2Hits=\(l2Hits)"
+        logSink(line)
+    }
+
+    private static func elapsedMilliseconds(since start: ContinuousClock.Instant) -> Int {
+        let c = (ContinuousClock.now - start).components
+        return Int(c.seconds * 1000) + Int(c.attoseconds / 1_000_000_000_000_000)
     }
 
     private func fallbackResult(layer1: Layer1Output,

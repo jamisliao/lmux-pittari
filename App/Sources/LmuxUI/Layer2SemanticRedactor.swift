@@ -50,10 +50,14 @@ public enum SemanticRedactionParser {
     }
 
     public static func parseSpans(from rawOutput: String) -> [SemanticRedactionSpan] {
+        (try? parseSpansStrict(from: rawOutput)) ?? []
+    }
+
+    public static func parseSpansStrict(from rawOutput: String) throws -> [SemanticRedactionSpan] {
         guard let jsonPayload = extractJSONArray(from: rawOutput),
               let data = jsonPayload.data(using: .utf8),
               let decoded = try? JSONDecoder().decode([RawSpan].self, from: data) else {
-            return []
+            throw InspectorSemanticRedactionError.failed("invalid-json")
         }
         var seen = Set<String>()
         var results: [SemanticRedactionSpan] = []
@@ -259,16 +263,22 @@ public struct AppleSemanticRedactor: InspectorSemanticRedactor {
                         to: prompt,
                         options: GenerationOptions(maximumResponseTokens: 400)
                     )
-                    return SemanticRedactionParser.parseSpans(from: response.content)
+                    return try SemanticRedactionParser.parseSpansStrict(from: response.content)
                 } catch is CancellationError {
                     throw CancellationError()
                 } catch let err as InspectorSemanticRedactionError {
                     throw err
                 } catch let genError as LanguageModelSession.GenerationError {
-                    if case .assetsUnavailable = genError {
+                    switch genError {
+                    case .assetsUnavailable:
                         throw InspectorSemanticRedactionError.unavailable
+                    case .exceededContextWindowSize:
+                        throw InspectorSemanticRedactionError.failed("context-window")
+                    case .guardrailViolation:
+                        throw InspectorSemanticRedactionError.failed("guardrail")
+                    default:
+                        throw InspectorSemanticRedactionError.failed("generation-error")
                     }
-                    throw InspectorSemanticRedactionError.failed("generation-error")
                 } catch {
                     throw InspectorSemanticRedactionError.failed("inference-error")
                 }
