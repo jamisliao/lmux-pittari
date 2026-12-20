@@ -18,6 +18,7 @@ func runInspectorRedaction() async -> Int32 {
     runTask10PEMChecks(report)
     runTask11WindowSlicingChecks(report)
     runTask13HeaderChecks(report)
+    runTask14IPv6Checks(report)
 
     print("\nRESULT: \(report.failed == 0 ? "PASS" : "FAIL") (\(report.passed)/\(report.passed + report.failed) checks passed)")
     return report.failed == 0 ? 0 : 1
@@ -1211,4 +1212,48 @@ private func runTask13HeaderChecks(_ report: Report) {
                  && !edgeOut.llmText.contains("unclosed_secret_tail")
                  && edgeOut.finalText.hasSuffix("\r\nSAFE_AFTER_UNCLOSED"),
                  "final=\(edgeOut.finalText.debugDescription)")
+}
+
+@MainActor
+private func runTask14IPv6Checks(_ report: Report) {
+    let emptyEnv = LocalEnvironmentSnapshot(homePath: nil, username: nil, kubeContext: nil)
+
+    // @scenario: 完整與壓縮形式的 IPv6 地址受到相同保護
+    let validInput = [
+        "loopback=::1",
+        "prefix=2001:db8::",
+        "lettersCompressed=cafe::babe",
+        "lettersFull=abcd:efab:cdef:abcd:efab:cdef:abcd:efab",
+        "full=2001:0db8:85a3:0000:0000:8a2e:0370:7334",
+        "mapped=::ffff:192.0.2.1",
+        "sym=Foo::Bar"
+    ].joined(separator: "\n")
+    let validOut = Layer1RegexRedactor.redact(validInput, env: emptyEnv)
+    report.check("Task 14 valid full/compressed/all-letter IPv6 redacted in both outputs while Foo::Bar preserved",
+                 validOut.finalText.contains("loopback=[REDACTED_IP]")
+                 && validOut.finalText.contains("prefix=[REDACTED_IP]")
+                 && validOut.finalText.contains("lettersCompressed=[REDACTED_IP]")
+                 && validOut.finalText.contains("lettersFull=[REDACTED_IP]")
+                 && validOut.finalText.contains("full=[REDACTED_IP]")
+                 && validOut.finalText.contains("mapped=[REDACTED_IP]")
+                 && validOut.finalText.contains("sym=Foo::Bar")
+                 && !validOut.llmText.contains("::1")
+                 && !validOut.llmText.contains("2001:db8::")
+                 && !validOut.llmText.contains("cafe::babe")
+                 && !validOut.llmText.contains("abcd:efab")
+                 && validOut.hitCount == 6,
+                 "final=\(validOut.finalText.debugDescription) hits=\(validOut.hitCount)")
+
+    let negativeInput = [
+        "sym=Foo::Bar::baz",
+        "time=12:34:56",
+        "tooMany=1:2:3:4:5:6:7:8:9",
+        "badHex=2001:db8::zzzz",
+        "doubleCompress=2001::db8::1",
+        "bare=::"
+    ].joined(separator: "\n")
+    let negOut = Layer1RegexRedactor.redact(negativeInput, env: emptyEnv)
+    report.check("Task 14 invalid IPv6 candidates and code symbols preserved verbatim",
+                 negOut.finalText == negativeInput && negOut.hitCount == 0,
+                 "final=\(negOut.finalText.debugDescription) hits=\(negOut.hitCount)")
 }

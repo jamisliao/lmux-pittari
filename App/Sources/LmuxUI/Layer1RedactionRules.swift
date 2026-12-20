@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 
 extension Layer1RegexRedactor {
@@ -67,15 +68,7 @@ extension Layer1RegexRedactor {
         Rule(#"\b[A-Za-z0-9._%+\-]{1,64}@[A-Za-z0-9\-]{1,63}(?:\.[A-Za-z0-9\-]{1,63}){1,6}\b"#,
              placeholder: "[REDACTED_EMAIL]",
              requires: { $0.hasAt && $0.hasDot }),
-        // Full IPv6 address (8 colon-separated hex groups; avoids matching 12:34:56 or Foo::Bar)
-        Rule(#"(?<![0-9A-Za-z:])(?:[0-9A-Fa-f]{1,4}:){7}[0-9A-Fa-f]{1,4}(?![0-9A-Za-z:])"#,
-             placeholder: "[REDACTED_IP]",
-             requires: { $0.hasColon && $0.hasDigit }),
-        // Compressed IPv6 address containing :: where both sides are valid hex groups (avoids Foo::Bar::baz)
-        Rule(#"(?<![0-9A-Za-z:_])(?:[0-9A-Fa-f]{1,4}:){1,6}:(?:[0-9A-Fa-f]{1,4}:){0,5}[0-9A-Fa-f]{1,4}(?![0-9A-Za-z:_])"#,
-             placeholder: "[REDACTED_IP]",
-             requires: { $0.hasDoubleColon && $0.hasDigit },
-             validator: { isValidIPv6(String($0)) }),
+        // IPv6 addresses are scanned linearly in Layer1RegexRedactor.findIPv6Addresses and validated via inet_pton(AF_INET6).
         // IPv4 address (each octet 0..255)
         Rule(#"(?<![0-9.])(?:(?:25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])\.){3}(?:25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])(?![0-9.])"#,
              placeholder: "[REDACTED_IP]",
@@ -113,12 +106,10 @@ extension Layer1RegexRedactor {
     }
 
     static func isValidIPv6(_ raw: String) -> Bool {
-        let halves = raw.components(separatedBy: "::")
-        guard halves.count == 2 else { return false }
-        let left = halves[0].isEmpty ? [] : halves[0].split(separator: ":")
-        let right = halves[1].isEmpty ? [] : halves[1].split(separator: ":")
-        guard left.count + right.count < 8 else { return false }
-        let groups = left + right
-        return groups.contains { group in group.contains { $0.isNumber } }
+        guard raw != "::", raw.contains(":") else { return false }
+        var addr = in6_addr()
+        return raw.withCString { cstr in
+            inet_pton(AF_INET6, cstr, &addr) == 1
+        }
     }
 }

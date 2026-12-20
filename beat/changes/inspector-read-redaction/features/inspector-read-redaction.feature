@@ -84,6 +84,7 @@
     而且 不得回傳要求範圍之前的文字
 
   @behavior @edge-case
+  # @covered-by: App/Sources/lmux-apptest/InspectorRedactionTests.swift
   場景: 完整與壓縮形式的 IPv6 地址受到相同保護
     假設 輸出混合完整、首尾壓縮及全字母的 IPv6 地址，以及程式碼 Foo::Bar
     當 預設讀取輸出

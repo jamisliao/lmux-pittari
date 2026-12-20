@@ -68,10 +68,11 @@ public enum Layer1RegexRedactor {
             intervals.append(contentsOf: findPEMPrivateKeys(in: nsText))
         }
 
-        // 2. Syntax-aware HTTP header value scanner (handles arbitrary length, quotes, escapes, CRLF).
+        // 2. Syntax-aware HTTP header value scanner and linear IPv6 candidate scanner.
         let fullRange = NSRange(location: 0, length: fullLength)
         if flags.hasColon {
             intervals.append(contentsOf: findHTTPHeaderValues(in: text, nsText: nsText, fullRange: fullRange))
+            intervals.append(contentsOf: findIPv6Addresses(in: text))
         }
 
         // 3. Deterministic regex rules.
@@ -135,6 +136,57 @@ public enum Layer1RegexRedactor {
         let llmFiltered = filterPureMaskLines(llmRaw)
         return Layer1Output(finalText: finalText, llmText: llmFiltered,
                             hitCount: windowed.count, protectedRanges: protectedRanges)
+    }
+
+    private static func findIPv6Addresses(in text: String) -> [MatchInterval] {
+        var results: [MatchInterval] = []
+        let scan: (UnsafeBufferPointer<UInt8>) -> Void = { bytes in
+            let len = bytes.count
+            var i = 0
+            var utf16 = 0
+            while i < len {
+                let b = bytes[i]
+                // Fast check for IPv6 candidate bytes: ':', '.', '0'-'9', 'A'-'F', 'a'-'f'.
+                let isStart = b == 0x3A || b == 0x2E || (b >= 0x30 && b <= 0x39)
+                    || (b >= 0x41 && b <= 0x46) || (b >= 0x61 && b <= 0x66)
+                if !isStart {
+                    if b < 0x80 { utf16 &+= 1 }
+                    else if b >= 0xF0 { utf16 &+= 2 }
+                    else if b >= 0xC0 { utf16 &+= 1 }
+                    i &+= 1
+                    continue
+                }
+                let startByte = i
+                let startUTF16 = utf16
+                var colons = 0
+                while i < len {
+                    let c = bytes[i]
+                    if c == 0x3A {
+                        colons &+= 1
+                    } else if !(c == 0x2E || (c >= 0x30 && c <= 0x39)
+                                || (c >= 0x41 && c <= 0x46) || (c >= 0x61 && c <= 0x66)) {
+                        break
+                    }
+                    i &+= 1
+                    utf16 &+= 1
+                }
+                let tokenLen = i - startByte
+                guard colons >= 2, tokenLen >= 3, tokenLen <= 45 else { continue }
+                if startByte > 0 && isIPv6BoundaryRejectByte(bytes[startByte - 1]) { continue }
+                if i < len && isIPv6BoundaryRejectByte(bytes[i]) { continue }
+                let candidate = String(decoding: UnsafeBufferPointer(rebasing: bytes[startByte..<i]), as: UTF8.self)
+                if isValidIPv6(candidate) {
+                    results.append(MatchInterval(start: startUTF16, end: utf16, placeholder: "[REDACTED_IP]"))
+                }
+            }
+        }
+        var mutable = text
+        mutable.withUTF8(scan)
+        return results
+    }
+
+    private static func isIPv6BoundaryRejectByte(_ b: UInt8) -> Bool {
+        (b >= 48 && b <= 57) || (b >= 65 && b <= 90) || (b >= 97 && b <= 122) || b == 58 || b == 95
     }
 
     private static func findHTTPHeaderValues(in text: String,
