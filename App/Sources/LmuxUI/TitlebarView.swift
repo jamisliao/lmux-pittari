@@ -54,6 +54,10 @@ public struct TitlebarCenterChip: View {
         self.state = TitlebarChipState(workspace: workspace, availableWidth: availableWidth)
     }
 
+    public static func displayPath(for cwd: String) -> String {
+        abbreviateHome(cwd)
+    }
+
     public static func computeChipLayout(
         availableWidth: CGFloat,
         title: String,
@@ -135,7 +139,7 @@ public struct TitlebarCenterChip: View {
                         .font(.system(size: 10.5, weight: .medium))
                         .foregroundStyle(T.Colors.textTertiary.color)
                 }
-                Text(compactPath(abbreviateHome(cwd)))
+                Text(Self.displayPath(for: cwd))
                     .font(.system(size: 12, design: .monospaced))
                     .lineLimit(1)
                     .truncationMode(.head)

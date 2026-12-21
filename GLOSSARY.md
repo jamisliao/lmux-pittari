@@ -38,6 +38,10 @@ _Avoid_: tab bar、分頁列、水平分頁列
 固定在 **Pane Tab Strip**（**tab 列**）最前面、不能用關閉按鈕或 ⌘W 關閉的 **tab**。
 _Avoid_: pinned tab、固定分頁
 
+**標題列資訊膠囊**:
+位於視窗統一標題列中央的玻璃膠囊元件，顯示目前選取 **workspace** 的狀態燈、名稱、Git 分支與工作目錄路徑，寬度依內容在左右標題列按鈕之間的可用空間內展開。
+_Avoid_: top pill、header chip、center pill
+
 ### 預覽
 
 **可預覽檔案**:
