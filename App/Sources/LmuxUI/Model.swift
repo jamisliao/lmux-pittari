@@ -445,7 +445,7 @@ public final class Pane: Identifiable {
     var terminalTitle: String? {
         let cleaned = Pane.stripLeakedSuffix(Pane.cleanTitle(title))
         if cleaned.isEmpty || Pane.isPathTitle(cleaned) || Pane.isGenericAgentTitle(cleaned) { return nil }
-        return Pane.displayTitle(cleaned)
+        return Pane.capTitle(cleaned)
     }
 
     private static let genericAgentTitles: Set<String> = ["claude code", "claude", "codex", "agy", "antigravity"]
@@ -456,12 +456,12 @@ public final class Pane: Identifiable {
     /// leading `env` / `KEY=VALUE` assignments or binary path prefix).
     static func isGenericAgentTitle(_ cleaned: String) -> Bool {
         if genericAgentTitles.contains(cleaned.lowercased()) { return true }
-        let tokens = cleaned.split(whereSeparator: \.isWhitespace)
+        let tokens = ClaudeCommand.shellWords(cleaned) ?? cleaned.split(whereSeparator: \.isWhitespace).map(String.init)
         guard !tokens.isEmpty else { return false }
         var i = 0
         while i < tokens.count {
             let tok = tokens[i]
-            if tok == "env" {
+            if tok == "env" || tok.hasSuffix("/env") {
                 i += 1
                 continue
             }
@@ -474,12 +474,12 @@ public final class Pane: Identifiable {
             break
         }
         guard i < tokens.count else { return false }
-        let cmd = String(tokens[i])
+        let cmd = tokens[i]
         let base = cmd.contains("/") ? (cmd as NSString).lastPathComponent : cmd
         guard agentCLIBinaries.contains(base) else { return false }
         guard i + 1 < tokens.count else { return true }
         let arg = tokens[i + 1]
-        return arg.hasPrefix("-") || arg == "resume"
+        return (arg.hasPrefix("-") && arg.count > 1) || arg == "resume"
     }
 
     /// The cwd's last component: `~` is "Home", `/` is "/". Without a cwd, the folder of a path title.
@@ -505,8 +505,11 @@ public final class Pane: Identifiable {
     /// Cleaning every title source goes through: leading status glyphs, a leaked
     /// `" - Session start"` (hook text), capped at 48 characters.
     static func displayTitle(_ raw: String) -> String {
-        var t = stripLeakedSuffix(cleanTitle(raw))
-        if t.count > titleCap { t = String(t.prefix(titleCap - 1)).trimmingCharacters(in: .whitespaces) + "…" }
+        capTitle(stripLeakedSuffix(cleanTitle(raw)))
+    }
+
+    private static func capTitle(_ t: String) -> String {
+        if t.count > titleCap { return String(t.prefix(titleCap - 1)).trimmingCharacters(in: .whitespaces) + "…" }
         return t
     }
 

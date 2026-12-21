@@ -486,6 +486,8 @@ func runSidebarTabs() async -> Int32 {
         "codex resume 019c1234-5678-7000-8000-000000000001",
         "codex -m o3 resume 019c1234-5678-7000-8000-000000000001",
         "CLAUDE_CONFIG_DIR=/tmp/c /opt/homebrew/bin/claude --resume 3683f243-2612-4629-aeff-fec9fd8bf388",
+        "CLAUDE_CONFIG_DIR='/work/.claude two' claude --model opus --resume 3683f243-2612-4629-aeff-fec9fd8bf388",
+        "'/Users/my user/bin/claude' --resume 3683f243-2612-4629-aeff-fec9fd8bf388",
         "./bin/claude --resume 3683f243-2612-4629-aeff-fec9fd8bf388",
         "env FOO=bar agy --resume bdf15cfa-dccc-4ec8-8b5a-6e0449cbd8c5",
         "✳ claude --resume 3683f243-2612-4629-aeff-fec9fd8bf388",
@@ -505,7 +507,7 @@ func runSidebarTabs() async -> Int32 {
                 "ws=\(titleWs.title) isFolder=\(titleWs.titleIsFolder) metaPath=\(titleWs.headerMeta.path ?? "nil") header=\(pA.headerTitle) tab=\(tabTitle ?? "nil") strip=\(stripTitle ?? "nil")")
     }
 
-    // 雙 tab workspace：驗證 Tab 子列與 Pane Tab Strip（含同名消歧）
+    // 雙 tab workspace：驗證 Tab 子列與 Pane Tab Strip 各自退回目錄名稱
     let pB = c.newTab(pA, select: false)!
     pA.title = "claude --resume 3683f243-2612-4629-aeff-fec9fd8bf388"
     pB.cwd = "/tmp/lmux-agent-title-other"
@@ -523,7 +525,7 @@ func runSidebarTabs() async -> Int32 {
 
     // @feature: filter-agent-cli-terminal-title.feature
     // @scenario: 一般前景指令與包含 agent 字樣的非 CLI 標題仍維持顯示
-    for kept in ["vim notes.md", "running claude", "Claude fix login", "claude fix login"] {
+    for kept in ["vim notes.md", "running claude", "Claude fix login", "claude fix login", "claude - fix login"] {
         pA.title = kept
         let tabTitle = titleWs.tabItems(selected: true).first(where: { $0.id == pA.id })?.title
         r.check("非 agent CLI 標題「\(kept)」維持顯示",
