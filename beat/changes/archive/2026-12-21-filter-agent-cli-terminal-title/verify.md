@@ -6,7 +6,7 @@ mode: incremental
 round: 2
 findings:
   - { id: F1, severity: WARNING, dimension: 4, scenario: "重啟還原執行 agent 續接指令的終端機 tab 時退回顯示工作目錄名稱", file: "App/Sources/LmuxUI/Model.swift:459", fix: "Use ClaudeCommand.shellWords with whitespace fallback so quoted env values and paths with spaces stay a single token.", status: fixed, reach: reachable }
-  - { id: F2, severity: WARNING, dimension: 1A, scenario: "all", file: "beat/changes/filter-agent-cli-terminal-title/features/filter-agent-cli-terminal-title.feature", fix: "Replace avoided GLOSSARY terms with **任務名稱**, **tab**/**終端機 tab**, and **workspace**.", status: fixed, reach: reachable }
+  - { id: F2, severity: WARNING, dimension: 1A, scenario: "all", file: "beat/changes/archive/2026-12-21-filter-agent-cli-terminal-title/features/filter-agent-cli-terminal-title.feature", fix: "Replace avoided GLOSSARY terms with **任務名稱**, **tab**/**終端機 tab**, and **workspace**.", status: fixed, reach: reachable }
 ---
 
 ## Verify Report -- filter-agent-cli-terminal-title

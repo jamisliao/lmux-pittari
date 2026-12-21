@@ -29,7 +29,7 @@
 **Files:**
 - Modify: `App/Sources/LmuxUI/Model.swift:441-452`
 - Test: `App/Sources/lmux-apptest/SidebarTabs.swift`
-- Modify: `beat/changes/filter-agent-cli-terminal-title/features/filter-agent-cli-terminal-title.feature` (add `# @covered-by: App/Sources/lmux-apptest/SidebarTabs.swift`)
+- Modify: `beat/changes/archive/2026-12-21-filter-agent-cli-terminal-title/features/filter-agent-cli-terminal-title.feature` (add `# @covered-by: App/Sources/lmux-apptest/SidebarTabs.swift`)
 
 **Interfaces:**
 - Consumes: `Pane.cleanTitle(_:)`, `Pane.stripLeakedSuffix(_:)`, `Pane.isPathTitle(_:)`, `Pane.cwdTitle`
@@ -72,13 +72,13 @@ In `App/Sources/LmuxUI/Model.swift`, update `terminalTitle` to check `Pane.isGen
 
 - [x] **Step 4: Add `# @covered-by:` annotations to the feature file**
 
-Add `# @covered-by: App/Sources/lmux-apptest/SidebarTabs.swift` to all three scenarios in `beat/changes/filter-agent-cli-terminal-title/features/filter-agent-cli-terminal-title.feature`.
+Add `# @covered-by: App/Sources/lmux-apptest/SidebarTabs.swift` to all three scenarios in `beat/changes/archive/2026-12-21-filter-agent-cli-terminal-title/features/filter-agent-cli-terminal-title.feature`.
 
 - [x] **Step 5: Run tests and Beat linters to verify everything passes (GREEN)**
 
 Run:
 - `App/scripts/apptest.sh --sidebar-tabs`
-- `node /Users/jamis.liao/.agents/skills/upbeat-design/scripts/lint-features.mjs --require-covered-by beat/changes/filter-agent-cli-terminal-title/features/*.feature`
+- `node /Users/jamis.liao/.agents/skills/upbeat-design/scripts/lint-features.mjs --require-covered-by beat/changes/archive/2026-12-21-filter-agent-cli-terminal-title/features/*.feature`
 Expected: PASS (0 failures, 0 lint errors).
 
 - [x] **Step 6: Commit**
