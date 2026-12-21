@@ -1,0 +1,9 @@
+name: fix-command-handoff-parsing-and-log
+created: 2026-12-21
+preset: standard
+phase: gherkin
+pipeline:
+  proposal: { status: done }
+  gherkin: { status: done }
+  design: { status: skipped }
+  tasks: { status: pending }
