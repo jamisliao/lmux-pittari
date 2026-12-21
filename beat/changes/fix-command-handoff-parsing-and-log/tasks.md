@@ -126,27 +126,27 @@ If the main assertion is `toHaveBeenCalledWith`, rewrite to assert on the functi
   - `public struct CommandHandoffLogRecord: Codable, Equatable, Sendable`
   - `public final class CommandHandoffLogWriter: Sendable` (serial background `DispatchQueue`, configurable `fileURL` and `maxBytes` default 1_048_576 bytes, `flush()` for deterministic tests, `.1` rotation replacing any existing `.1`, `0700`/`0600` permissions including post-rotation, silent failure degradation)
 
-- [ ] **Step 1: Write failing test for scenario 5**
+- [x] **Step 1: Write failing test for scenario 5**
   In `App/Sources/lmux-apptest/SessionCommandDockTests.swift`, add a test case `"parse-log"` annotated with `@feature: command-handoff-parsing.feature` and `@scenario: 應用程式解析回合回覆後將指令解析日誌寫入本機狀態目錄` verifying:
   - Triggering `SessionCommandHandoffs` reply extraction (and calling `commandHandoffLogWriter.flush()`) writes a valid JSONL record to `paths.commandHandoffLogFile` containing `paneID`, `sessionID`, `turnUUID`, `turnIndex`, `extractedCount`, and `events` (showing accepted `marked` and skipped `excluded_marker_prefix`).
   - POSIX permissions are `0700` on `stateDir/logs` and `0600` on `command-handoff.jsonl` (both before and after rotation).
   - `CommandHandoffLogWriter` rotates `command-handoff.jsonl` to `command-handoff.jsonl.1` (replacing an existing `.1` if present) when exceeding `maxBytes` and keeps the new record in the active file.
   - Writing to an unwritable path fails silently without throwing or breaking extraction.
 
-- [ ] **Step 2: Build and run targeted apptest to verify red**
+- [x] **Step 2: Build and run targeted apptest to verify red**
   Run: `swift build --package-path App --product lmux-apptest`
   Expected: FAIL (missing `CommandHandoffLogWriter` / `commandHandoffLogFile`).
 
-- [ ] **Step 3: Implement `CommandHandoffLogWriter.swift`, `Paths.swift`, `Controller.swift`, and wire into `SessionCommandHandoffs.swift`**
+- [x] **Step 3: Implement `CommandHandoffLogWriter.swift`, `Paths.swift`, `Controller.swift`, and wire into `SessionCommandHandoffs.swift`**
   - Add `public var commandHandoffLogFile: URL` to `LmuxPaths` (`stateDir.appendingPathComponent("logs", isDirectory: true).appendingPathComponent("command-handoff.jsonl")`).
   - Implement `CommandHandoffLogWriter` using a serial background `DispatchQueue` (keeping `@MainActor` free of disk I/O), `flush()`, `0700` logs dir, `0600` file permissions (applied on create and after rotation), rotation at `maxBytes` (removing existing `.1` before moving) to `.1`, and `os.Logger(subsystem: "dev.lmux.app", category: "command-handoff")` summary line.
   - Store `lazy var commandHandoffLogWriter = CommandHandoffLogWriter(fileURL: paths.commandHandoffLogFile)` on `LmuxController` in `Controller.swift`.
   - In `SessionCommandHandoffs.swift`, replace `CommandHandoff.extract(from: markdown)` with `CommandHandoff.extractWithTrace(from: markdown)` and enqueue the `CommandHandoffLogRecord` via `commandHandoffLogWriter`.
 
-- [ ] **Step 4: Build, run apptest, update `@covered-by`, and run strict lint**
+- [x] **Step 4: Build, run apptest, update `@covered-by`, and run strict lint**
   Run: `swift build --package-path App --product lmux-apptest && App/.build/debug/lmux-apptest session-command-dock parse-log`
   Update `@covered-by: App/Sources/lmux-apptest/SessionCommandDockTests.swift` on scenario 5 in `command-handoff-parsing.feature`, and run `lint-features.mjs --require-covered-by`.
   Expected: PASS, 0 lint errors.
 
-- [ ] **Step 5: Commit Task 3**
+- [x] **Step 5: Commit Task 3**
   Commit `CommandHandoffLogWriter.swift`, `Paths.swift`, `Controller.swift`, `SessionCommandHandoffs.swift`, `SessionCommandDockTests.swift`, and `command-handoff-parsing.feature`.

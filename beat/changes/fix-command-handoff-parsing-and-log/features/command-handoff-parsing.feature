@@ -37,6 +37,7 @@
     而且 解析軌跡應記錄被略過段落的排除原因
 
   @behavior @happy-path
+  # @covered-by: App/Sources/lmux-apptest/SessionCommandDockTests.swift
   場景: 應用程式解析回合回覆後將指令解析日誌寫入本機狀態目錄
     假設 應用程式完成一個 Claude Code 回合的回覆解析
     當 系統將解析結果寫入 **指令解析日誌**
