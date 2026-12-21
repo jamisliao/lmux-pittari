@@ -1,0 +1,9 @@
+name: filter-agent-cli-terminal-title
+created: 2026-12-21
+phase: gherkin
+preset: minimal
+pipeline:
+  proposal: { status: skipped }
+  gherkin: { status: done }
+  design: { status: skipped }
+  tasks: { status: pending }
