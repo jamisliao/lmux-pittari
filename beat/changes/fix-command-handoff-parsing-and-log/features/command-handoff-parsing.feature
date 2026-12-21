@@ -29,6 +29,7 @@
     那麼 **待確認指令** 應擷取後方交給使用者的 **指令候選**
 
   @behavior @happy-path
+  # @covered-by: Core/Tests/LmuxTranscriptTests/CommandHandoffTests.swift
   場景: 解析回覆時產生結構化解析軌跡說明採用與略過依據
     假設 Claude Code 回覆同時包含正式交接區塊與被規則略過的非交接敘述
     當 系統以追蹤模式解析該助理回覆

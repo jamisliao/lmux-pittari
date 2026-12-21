@@ -81,7 +81,7 @@ If the main assertion is `toHaveBeenCalledWith`, rewrite to assert on the functi
   - `public struct CommandHandoffExtraction: Equatable, Sendable` (`handoffs: [CommandHandoff]`, `trace: CommandHandoffTrace`)
   - `CommandHandoff.extractWithTrace(from markdown: String) -> CommandHandoffExtraction`
 
-- [ ] **Step 1: Write failing test for scenario 4**
+- [x] **Step 1: Write failing test for scenario 4**
   In `Core/Tests/LmuxTranscriptTests/CommandHandoffTests.swift`, add a test annotated with `@feature: command-handoff-parsing.feature` and `@scenario: 解析回覆時產生結構化解析軌跡說明採用與略過依據` verifying:
   - `CommandHandoff.extractWithTrace(from:)` returns the expected `handoffs` and `trace.events`.
   - Accepted `lmux-command` fence records `source: .marked`, `outcome: .accepted`, `reason: "marked_fence"`, `kind: .marked`.
@@ -89,22 +89,22 @@ If the main assertion is `toHaveBeenCalledWith`, rewrite to assert on the functi
   - Skipped non-command ambiguous prose records `source: .legacy`, `outcome: .skipped`, `reason: "ambiguous_not_shell_command"`.
   - Long command/snippet previews are truncated to at most 200 characters and `CommandHandoffTrace` round-trips cleanly via `JSONEncoder`/`JSONDecoder`.
 
-- [ ] **Step 2: Run targeted tests to verify red**
+- [x] **Step 2: Run targeted tests to verify red**
   Run: `swift test --package-path Core --filter CommandHandoffTests`
   Expected: FAIL (missing `extractWithTrace` / `CommandHandoffTrace`).
 
-- [ ] **Step 3: Implement `CommandHandoffTrace.swift` and wire tracing in `CommandHandoff.swift` & `LegacyCommandHandoff.swift`**
+- [x] **Step 3: Implement `CommandHandoffTrace.swift` and wire tracing in `CommandHandoff.swift` & `LegacyCommandHandoff.swift`**
   - Add `Codable` conformance to `CommandHandoff.Kind` in `CommandHandoff.swift`.
   - Define `CommandHandoffTraceEvent`, `CommandHandoffTrace`, `CommandHandoffExtraction`, and preview truncation helper (200 chars, collapsing newlines for clean single-line previews).
   - Have `CommandHandoff.extract(from:)` call `extractWithTrace(from:).handoffs`.
   - Record trace events for: `beatNext` accepted, `marked` accepted / skipped (reserved, unclosed, empty), `legacy` accepted (`legacy_fenced`, `legacy_inline`, `legacy_plain`, `legacy_ambiguous`) / skipped (`excluded_context`, `excluded_marker_prefix`, `intro_for_marked_fence`, `placeholder`, `ambiguous_not_shell_command`, `plain_not_shell_command`), and `merge` deduplicated (`dedup_kept_higher_priority` / `dedup_kept_existing`).
 
-- [ ] **Step 4: Run tests, update `@covered-by` annotation, and lint**
+- [x] **Step 4: Run tests, update `@covered-by` annotation, and lint**
   Run: `swift test --package-path Core --filter CommandHandoffTests`
   Update `@covered-by: Core/Tests/LmuxTranscriptTests/CommandHandoffTests.swift` on scenario 4 in `command-handoff-parsing.feature`, and run `lint-features.mjs`.
   Expected: PASS, 0 lint errors.
 
-- [ ] **Step 5: Commit Task 2**
+- [x] **Step 5: Commit Task 2**
   Commit `CommandHandoffTrace.swift`, `CommandHandoff.swift`, `LegacyCommandHandoff.swift`, `CommandHandoffTests.swift`, and `command-handoff-parsing.feature`.
 
 ---

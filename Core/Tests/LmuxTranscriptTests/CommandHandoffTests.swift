@@ -668,4 +668,43 @@ final class CommandHandoffTests: XCTestCase {
             )
         ])
     }
+
+    // @feature: command-handoff-parsing.feature
+    // @scenario: 解析回覆時產生結構化解析軌跡說明採用與略過依據
+    func testExtractWithTraceRecordsAcceptedSkippedAndTruncatedEvents() throws {
+        let longBody = "echo " + String(repeating: "x", count: 260)
+        let markdown = """
+        請在終端機執行以下指令：
+
+        ```lmux-command
+        \(longBody)
+        ```
+
+        **Step 2：** 回覆「agent 起了」。我會自己跑 N=2 (持續 60 秒)。
+
+        若測試失敗，請手動執行一次，再回報結果。
+        """
+
+        let extraction = CommandHandoff.extractWithTrace(from: markdown)
+        XCTAssertEqual(extraction.handoffs.count, 1)
+        XCTAssertEqual(extraction.handoffs[0].kind, .marked)
+
+        let events = extraction.trace.events
+        let markedEvent = try XCTUnwrap(events.first { $0.source == .marked && $0.outcome == .accepted })
+        XCTAssertEqual(markedEvent.reason, "marked_fence")
+        XCTAssertEqual(markedEvent.kind, .marked)
+        XCTAssertLessThanOrEqual(markedEvent.commandPreview?.count ?? 0, 200)
+
+        let prefixSkipped = try XCTUnwrap(events.first { $0.source == .legacy && $0.reason == "excluded_marker_prefix" })
+        XCTAssertEqual(prefixSkipped.outcome, .skipped)
+        XCTAssertEqual(prefixSkipped.marker, "自己跑")
+
+        let nonShellSkipped = try XCTUnwrap(events.first { $0.source == .legacy && $0.reason == "ambiguous_not_shell_command" })
+        XCTAssertEqual(nonShellSkipped.outcome, .skipped)
+        XCTAssertEqual(nonShellSkipped.marker, "手動執行")
+
+        let data = try JSONEncoder().encode(extraction.trace)
+        let decoded = try JSONDecoder().decode(CommandHandoffTrace.self, from: data)
+        XCTAssertEqual(decoded, extraction.trace)
+    }
 }
