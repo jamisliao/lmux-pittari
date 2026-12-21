@@ -29,7 +29,7 @@ If the main assertion is `toHaveBeenCalledWith`, rewrite to assert on the functi
 **Files:**
 - Modify: `App/Sources/LmuxUI/TitlebarView.swift:54-146`
 - Test: `App/Sources/lmux-apptest/LiquidGlass.swift:370-405`
-- Modify: `beat/changes/titlebar-chip-full-path/features/titlebar-chip-full-path.feature` (add `# @covered-by:` annotations)
+- Modify: `beat/changes/archive/2026-12-21-titlebar-chip-full-path/features/titlebar-chip-full-path.feature` (add `# @covered-by:` annotations)
 
 **Interfaces:**
 - Consumes: `abbreviateHome(_ path: String) -> String` in `App/Sources/LmuxUI/GitBranch.swift`
@@ -130,11 +130,11 @@ And replace `Text(compactPath(abbreviateHome(cwd)))` in `body`:
                     .foregroundStyle(T.Colors.textSecondary.color)
 ```
 
-- [x] **Step 4: Add `# @covered-by:` annotations to `beat/changes/titlebar-chip-full-path/features/titlebar-chip-full-path.feature` and lint**
+- [x] **Step 4: Add `# @covered-by:` annotations to `beat/changes/archive/2026-12-21-titlebar-chip-full-path/features/titlebar-chip-full-path.feature` and lint**
 
 Add `# @covered-by: App/Sources/lmux-apptest/LiquidGlass.swift` between the tag line and `場景:` line for all three scenarios.
 
-Run: `node /Users/jamis.liao/.agents/skills/upbeat-design/scripts/lint-features.mjs --require-covered-by beat/changes/titlebar-chip-full-path/features/titlebar-chip-full-path.feature`
+Run: `node /Users/jamis.liao/.agents/skills/upbeat-design/scripts/lint-features.mjs --require-covered-by beat/changes/archive/2026-12-21-titlebar-chip-full-path/features/titlebar-chip-full-path.feature`
 Expected: `1 feature file(s), 0 error(s), 0 warning(s)`
 
 - [x] **Step 5: Run `App/scripts/apptest.sh --liquid-glass` and `App/scripts/apptest.sh --titlebar` to verify GREEN**
@@ -145,6 +145,6 @@ Expected: `RESULT: PASS` in both suites with all `TitlebarCenterChip` checks pas
 - [x] **Step 6: Commit implementation and tests**
 
 ```bash
-git add App/Sources/LmuxUI/TitlebarView.swift App/Sources/lmux-apptest/LiquidGlass.swift beat/changes/titlebar-chip-full-path/features/titlebar-chip-full-path.feature
+git add App/Sources/LmuxUI/TitlebarView.swift App/Sources/lmux-apptest/LiquidGlass.swift beat/changes/archive/2026-12-21-titlebar-chip-full-path/features/titlebar-chip-full-path.feature
 git commit -m "fix(titlebar-chip-full-path): show full working directory path in titlebar chip"
 ```
