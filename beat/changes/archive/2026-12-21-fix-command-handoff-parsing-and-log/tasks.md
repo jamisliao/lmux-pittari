@@ -20,7 +20,7 @@ If the main assertion is `toHaveBeenCalledWith`, rewrite to assert on the functi
 - Keep `CommandHandoff.extract(from:)` backward-compatible with identical return type and behavior for all existing valid handoffs.
 - Preserve parallel extraction of `lmux-command` fences, `Beat Handoff`, and valid legacy handoffs in the same reply (Option A).
 - Log file lives under `paths.stateDir/logs/command-handoff.jsonl` (`0700` dir, `0600` file, 1 MB max size with `.1` rotation). Log write failures must never break command handoff extraction or UI updates.
-- Every `@behavior` scenario in `beat/changes/fix-command-handoff-parsing-and-log/features/command-handoff-parsing.feature` must have executable test coverage with `@feature` / `@scenario` comments and `@covered-by` annotations.
+- Every `@behavior` scenario in `beat/changes/archive/2026-12-21-fix-command-handoff-parsing-and-log/features/command-handoff-parsing.feature` must have executable test coverage with `@feature` / `@scenario` comments and `@covered-by` annotations.
 
 ---
 
@@ -29,7 +29,7 @@ If the main assertion is `toHaveBeenCalledWith`, rewrite to assert on the functi
 **Files:**
 - Modify: `Core/Sources/LmuxTranscript/LegacyCommandHandoff.swift`
 - Test: `Core/Tests/LmuxTranscriptTests/CommandHandoffTests.swift`
-- Feature: `beat/changes/fix-command-handoff-parsing-and-log/features/command-handoff-parsing.feature`
+- Feature: `beat/changes/archive/2026-12-21-fix-command-handoff-parsing-and-log/features/command-handoff-parsing.feature`
 
 **Interfaces:**
 - Consumes: `CommandHandoff.extract(from:)`
@@ -71,7 +71,7 @@ If the main assertion is `toHaveBeenCalledWith`, rewrite to assert on the functi
 - Modify: `Core/Sources/LmuxTranscript/CommandHandoff.swift`
 - Modify: `Core/Sources/LmuxTranscript/LegacyCommandHandoff.swift`
 - Test: `Core/Tests/LmuxTranscriptTests/CommandHandoffTests.swift`
-- Feature: `beat/changes/fix-command-handoff-parsing-and-log/features/command-handoff-parsing.feature`
+- Feature: `beat/changes/archive/2026-12-21-fix-command-handoff-parsing-and-log/features/command-handoff-parsing.feature`
 
 **Interfaces:**
 - Consumes: `CommandHandoff`, `MarkdownFenceScanner`, `BeatHandoffNext`, `LegacyCommandHandoff`
@@ -117,7 +117,7 @@ If the main assertion is `toHaveBeenCalledWith`, rewrite to assert on the functi
 - Modify: `App/Sources/LmuxUI/Controller.swift`
 - Modify: `App/Sources/LmuxUI/SessionCommandHandoffs.swift`
 - Test: `App/Sources/lmux-apptest/SessionCommandDockTests.swift`
-- Feature: `beat/changes/fix-command-handoff-parsing-and-log/features/command-handoff-parsing.feature`
+- Feature: `beat/changes/archive/2026-12-21-fix-command-handoff-parsing-and-log/features/command-handoff-parsing.feature`
 
 **Interfaces:**
 - Consumes: `CommandHandoff.extractWithTrace(from:)`, `CommandHandoffTrace`, `LmuxPaths.stateDir`
