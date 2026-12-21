@@ -10,18 +10,21 @@
   這樣在重啟後仍能一眼辨識各個專案與分頁，而不會看到一長串 `--resume` 指令與 UUID
 
   @happy-path @behavior
+  # @covered-by: App/Sources/lmux-apptest/SidebarTabs.swift
   場景: 重啟還原執行 agent 續接指令的終端機 tab 時退回顯示工作目錄名稱
     假設 一個位於一般專案目錄的 **終端機 tab** 尚未有手動名稱與 session 標題
     當 該分頁的終端機標題為 Claude Code、Codex 或 **Antigravity** 的續接指令（含選項或前置環境變數）
     那麼 該 **workspace**、**Tab 子列** 與 **Pane Tab Strip** 應忽略該指令標題並退回顯示工作目錄的資料夾名稱
 
   @edge-case @behavior
+  # @covered-by: App/Sources/lmux-apptest/SidebarTabs.swift
   場景: 一般前景指令與包含 agent 字樣的非 CLI 標題仍維持顯示
     假設 一個位於一般專案目錄的 **終端機 tab** 尚未有手動名稱與 session 標題
     當 該分頁的終端機標題為一般前景指令或非 agent CLI 的描述文字
     那麼 該 **workspace** 與 **終端機 tab** 應保留該終端機標題而不退回目錄名稱
 
   @edge-case @behavior
+  # @covered-by: App/Sources/lmux-apptest/SidebarTabs.swift
   場景: 手動重新命名的 tab 與 workspace 不受終端機標題過濾影響
     假設 一個 **終端機 tab** 或 **workspace** 已設定手動名稱
     當 該分頁的終端機標題為 agent 續接指令

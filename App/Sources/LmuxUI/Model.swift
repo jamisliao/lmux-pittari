@@ -441,12 +441,45 @@ public final class Pane: Identifiable {
     var shellTitle: String { terminalTitle ?? cwdTitle ?? "" }
 
     /// A terminal title worth showing: not a path (zsh's `user@host:~/x`, Ghostty's `…/x/y`), not
-    /// a generic "Claude Code" / "claude". Cleaned like every title.
+    /// a generic "Claude Code" / "claude" or an agent CLI launch/resume command. Cleaned like every title.
     var terminalTitle: String? {
-        let t = Pane.displayTitle(title)
-        if t.isEmpty || Pane.isPathTitle(t) { return nil }
-        if ["claude code", "claude", "codex", "agy", "antigravity"].contains(t.lowercased()) { return nil }
-        return t
+        let cleaned = Pane.stripLeakedSuffix(Pane.cleanTitle(title))
+        if cleaned.isEmpty || Pane.isPathTitle(cleaned) || Pane.isGenericAgentTitle(cleaned) { return nil }
+        return Pane.displayTitle(cleaned)
+    }
+
+    private static let genericAgentTitles: Set<String> = ["claude code", "claude", "codex", "agy", "antigravity"]
+    private static let agentCLIBinaries: Set<String> = ["claude", "codex", "agy", "antigravity"]
+
+    /// Generic agent titles and shell `preexec` titles from agent CLI launch/resume commands
+    /// (e.g. `claude --resume <id>`, `agy --resume <id>`, `codex resume <id>`, with optional
+    /// leading `env` / `KEY=VALUE` assignments or binary path prefix).
+    static func isGenericAgentTitle(_ cleaned: String) -> Bool {
+        if genericAgentTitles.contains(cleaned.lowercased()) { return true }
+        let tokens = cleaned.split(whereSeparator: \.isWhitespace)
+        guard !tokens.isEmpty else { return false }
+        var i = 0
+        while i < tokens.count {
+            let tok = tokens[i]
+            if tok == "env" {
+                i += 1
+                continue
+            }
+            if let eq = tok.firstIndex(of: "="), eq != tok.startIndex,
+               tok[..<eq].allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "_") }),
+               let first = tok.first, first.isASCII && (first.isLetter || first == "_") {
+                i += 1
+                continue
+            }
+            break
+        }
+        guard i < tokens.count else { return false }
+        let cmd = String(tokens[i])
+        let base = cmd.contains("/") ? (cmd as NSString).lastPathComponent : cmd
+        guard agentCLIBinaries.contains(base) else { return false }
+        guard i + 1 < tokens.count else { return true }
+        let arg = tokens[i + 1]
+        return arg.hasPrefix("-") || arg == "resume"
     }
 
     /// The cwd's last component: `~` is "Home", `/` is "/". Without a cwd, the folder of a path title.

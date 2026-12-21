@@ -35,7 +35,7 @@
 - Consumes: `Pane.cleanTitle(_:)`, `Pane.stripLeakedSuffix(_:)`, `Pane.isPathTitle(_:)`, `Pane.cwdTitle`
 - Produces: `static func isGenericAgentTitle(_ raw: String) -> Bool` on `Pane` (used by `Pane.terminalTitle`)
 
-- [ ] **Step 1: Write the failing behavior tests with `@feature` / `@scenario` annotations in `App/Sources/lmux-apptest/SidebarTabs.swift`**
+- [x] **Step 1: Write the failing behavior tests with `@feature` / `@scenario` annotations in `App/Sources/lmux-apptest/SidebarTabs.swift`**
 
 Add a `r.section = "agent resume terminal title"` block in `runSidebarTabs()` covering:
 1. `@scenario: 重啟還原執行 agent 續接指令的終端機 tab 時退回顯示工作目錄名稱`:
@@ -59,28 +59,28 @@ Add a `r.section = "agent resume terminal title"` block in `runSidebarTabs()` co
    - Manual pane rename (`c.renamePane(pane, to: "my-task")`) with `ws.customTitle == nil` and `pane.title = "claude --resume 3683f243-2612-4629-aeff-fec9fd8bf388"` -> verify `ws.title`, `pane.headerTitle`, `ws.tabItems(selected: true)`, and `ws.headerTitles()` all show `"my-task"`.
    - Manual workspace rename (`ws.customTitle = "my-workspace"`) with pane not manually renamed and `pane.title = "claude --resume 3683f243-2612-4629-aeff-fec9fd8bf388"` -> verify `ws.title == "my-workspace"` while `pane.headerTitle` falls back to `"lmux-agent-title-proj"`.
 
-- [ ] **Step 2: Run the test suite to verify it fails (RED)**
+- [x] **Step 2: Run the test suite to verify it fails (RED)**
 
 Run: `App/scripts/apptest.sh --sidebar-tabs`
 Expected: FAIL on the new agent resume title assertions (`claude --resume ...` / `agy --resume ...` / `codex resume ...` currently returned instead of folder name).
 
-- [ ] **Step 3: Implement `Pane.isGenericAgentTitle(_:)` in `App/Sources/LmuxUI/Model.swift`**
+- [x] **Step 3: Implement `Pane.isGenericAgentTitle(_:)` in `App/Sources/LmuxUI/Model.swift`**
 
 In `App/Sources/LmuxUI/Model.swift`, update `terminalTitle` to check `Pane.isGenericAgentTitle(cleaned)` on `Pane.stripLeakedSuffix(Pane.cleanTitle(title))` before capping, where `isGenericAgentTitle` filters:
 - Exact generic names (case-insensitive): `claude code`, `claude`, `codex`, `agy`, `antigravity`
 - CLI invocations after skipping leading `env` and `KEY=VALUE` assignments: executable basename in `["claude", "codex", "agy", "antigravity"]` (exact lowercase) followed by a CLI flag (`-...`) or `resume` subcommand.
 
-- [ ] **Step 4: Add `# @covered-by:` annotations to the feature file**
+- [x] **Step 4: Add `# @covered-by:` annotations to the feature file**
 
 Add `# @covered-by: App/Sources/lmux-apptest/SidebarTabs.swift` to all three scenarios in `beat/changes/filter-agent-cli-terminal-title/features/filter-agent-cli-terminal-title.feature`.
 
-- [ ] **Step 5: Run tests and Beat linters to verify everything passes (GREEN)**
+- [x] **Step 5: Run tests and Beat linters to verify everything passes (GREEN)**
 
 Run:
 - `App/scripts/apptest.sh --sidebar-tabs`
 - `node /Users/jamis.liao/.agents/skills/upbeat-design/scripts/lint-features.mjs --require-covered-by beat/changes/filter-agent-cli-terminal-title/features/*.feature`
 Expected: PASS (0 failures, 0 lint errors).
 
-- [ ] **Step 6: Commit**
+- [x] **Step 6: Commit**
 
 Commit code, tests, and updated feature annotations cleanly on `beat/filter-agent-cli-terminal-title`.
