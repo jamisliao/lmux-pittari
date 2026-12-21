@@ -35,7 +35,7 @@ If the main assertion is `toHaveBeenCalledWith`, rewrite to assert on the functi
 - Consumes: `CommandHandoff.extract(from:)`
 - Produces: Updated `LegacyCommandHandoff` intent matching and `looksLikeShellCommand` behavior
 
-- [ ] **Step 1: Write failing tests for scenarios 1, 2, and 3**
+- [x] **Step 1: Write failing tests for scenarios 1, 2, and 3**
   In `Core/Tests/LmuxTranscriptTests/CommandHandoffTests.swift`, add tests annotated with `@feature: command-handoff-parsing.feature` and exact `@scenario:` titles covering:
   - Screenshot reply with `lmux-command` + `我會自己跑 N=2 (持續 60 秒...)` produces only 1 `.marked` item.
   - Self-action / system-action / negated phrases in Chinese (`我自己跑 ...`, `系統會自己跑 ...`, `已手動執行 ...`, `不用手動執行 ...`) and English (`I'll run manually: ls -la`, `We will run manually: ls -la`, `Don't run manually: ls -la`, `Let me run manually: ls -la`) produce 0 items.
@@ -44,22 +44,22 @@ If the main assertion is `toHaveBeenCalledWith`, rewrite to assert on the functi
   - Mixed line (`我會自己跑壓測，完成後請你自己跑 \`git status --short\`。`) extracts `git status --short` as `.legacy`.
   - English clause-boundary punctuation (`If not, please run: ls -la`) still extracts `ls -la`.
 
-- [ ] **Step 2: Run targeted tests to verify red**
+- [x] **Step 2: Run targeted tests to verify red**
   Run: `swift test --package-path Core --filter CommandHandoffTests`
   Expected: FAIL on the new test methods.
 
-- [ ] **Step 3: Implement prefix exclusion and snippet validation in `LegacyCommandHandoff.swift`**
+- [x] **Step 3: Implement prefix exclusion and snippet validation in `LegacyCommandHandoff.swift`**
   - Unify `hasHandoffIntent(_:)` to delegate to `intentMarkerRange(in:) != nil`.
   - Scan all occurrences of each marker in `intentMarkerRange(in:)` and skip occurrences where `isExcludedMarkerMatch(marker:range:in:)` detects an immediately preceding Chinese self-action/system/negation prefix (`我`, `我會`, `我將`, `我已`, `我剛`, `我先`, `我來`, `讓我`, `幫你`, `會`, `已`, `剛`, `不`, `不用`, `無須`, `別`, `勿`, `沒`, `沒有`) or English clause-local prefix (`i`, `i'll`, `i've`, `i'm`, `i will`, `we`, `we'll`, `we've`, `we will`, `let me`, `don't`, `do not`, `never`, `not`).
   - In `.ambiguous` branch, require `looksLikeShellCommand(snippet) && !hasObviousPlaceholder(snippet)`.
   - In `looksLikeShellCommand(_:)`, reject single-token `KEY=VALUE` assignments, bare numbers, and numeric tokens followed by non-ASCII prose.
 
-- [ ] **Step 4: Run tests, update `@covered-by` annotations, and lint**
+- [x] **Step 4: Run tests, update `@covered-by` annotations, and lint**
   Run: `swift test --package-path Core --filter CommandHandoffTests`
   Update `@covered-by: Core/Tests/LmuxTranscriptTests/CommandHandoffTests.swift` on scenarios 1, 2, 3 in `command-handoff-parsing.feature`, and run `lint-features.mjs`.
   Expected: PASS, 0 lint errors.
 
-- [ ] **Step 5: Commit Task 1**
+- [x] **Step 5: Commit Task 1**
   Commit `LegacyCommandHandoff.swift`, `CommandHandoffTests.swift`, and `command-handoff-parsing.feature`.
 
 ---

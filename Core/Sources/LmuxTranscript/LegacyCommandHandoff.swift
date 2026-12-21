@@ -204,21 +204,66 @@ enum LegacyCommandHandoff {
         return excludedPhrases.contains { lower.contains($0) }
     }
 
+    private static let markerExcludingPrefixes: [String] = [
+        "我", "我會", "我將", "我已", "我剛", "我先", "我來", "讓我", "幫你",
+        "會", "已", "剛", "不", "不用", "無須", "別", "勿", "沒", "沒有",
+    ]
+
+    private static let englishMarkerExcludingSingleWords: Set<String> = [
+        "i", "i'll", "i've", "i'm", "we", "we'll", "we've", "don't", "never", "not",
+    ]
+
+    private static let englishMarkerExcludingTwoWords: Set<String> = [
+        "do not", "let me", "i will", "we will",
+    ]
+
     private static func hasHandoffIntent(_ text: String) -> Bool {
-        let lower = text.lowercased()
-        return intentMarkers.contains { lower.contains($0) }
+        intentMarkerRange(in: text) != nil
     }
 
     private static func intentMarkerRange(in text: String) -> Range<String.Index>? {
         var best: Range<String.Index>?
         for marker in intentMarkers {
-            if let range = text.range(of: marker, options: .caseInsensitive) {
-                if best == nil || range.upperBound > best!.upperBound {
-                    best = range
+            var searchStart = text.startIndex
+            while searchStart < text.endIndex,
+                  let range = text.range(of: marker, options: .caseInsensitive, range: searchStart..<text.endIndex) {
+                if !isExcludedMarkerMatch(marker: marker, range: range, in: text) {
+                    if best == nil || range.upperBound > best!.upperBound {
+                        best = range
+                    }
                 }
+                searchStart = range.upperBound
             }
         }
         return best
+    }
+
+    private static func isExcludedMarkerMatch(
+        marker: String,
+        range: Range<String.Index>,
+        in text: String
+    ) -> Bool {
+        let prefix = text[..<range.lowerBound].trimmingCharacters(in: .whitespaces)
+        guard !prefix.isEmpty else { return false }
+        if marker.unicodeScalars.first?.isASCII == true {
+            guard let lastChar = prefix.last, lastChar.isLetter || lastChar == "'" else {
+                return false
+            }
+            let words = prefix
+                .lowercased()
+                .split { !($0.isLetter || $0 == "'") }
+            if let last = words.last, englishMarkerExcludingSingleWords.contains(String(last)) {
+                return true
+            }
+            if words.count >= 2 {
+                let lastTwo = "\(words[words.count - 2]) \(words[words.count - 1])"
+                if englishMarkerExcludingTwoWords.contains(lastTwo) {
+                    return true
+                }
+            }
+            return false
+        }
+        return markerExcludingPrefixes.contains { prefix.hasSuffix($0) }
     }
 
     private static func extractInlineOrPlainCommand(from prose: String) -> (command: String, kind: CommandHandoff.Kind)? {
@@ -257,7 +302,11 @@ enum LegacyCommandHandoff {
         let ambiguousSeparators = ["，", "。", "、", "；", "（", "(", ", then", " and then", " then "]
         if let sepRange = earliestRange(of: ambiguousSeparators, in: trimmedTail) {
             let snippet = String(trimmedTail[..<sepRange.lowerBound]).trimmingCharacters(in: .whitespaces)
-            guard !snippet.isEmpty else { return nil }
+            guard !snippet.isEmpty,
+                  looksLikeShellCommand(snippet),
+                  !hasObviousPlaceholder(snippet) else {
+                return nil
+            }
             return (snippet, .ambiguous)
         }
 
@@ -359,6 +408,21 @@ enum LegacyCommandHandoff {
         // Reject obvious non-command prose ending with sentence punctuation.
         if text.hasSuffix(".") && !text.hasSuffix("..") && !text.hasSuffix(" .") {
             return false
+        }
+        let tokens = text.split(whereSeparator: \.isWhitespace)
+        guard let firstToken = tokens.first else { return false }
+        // Reject bare variable/parameter assignments without a command (e.g. "N=2").
+        if tokens.count == 1 && firstToken.contains("=") {
+            return false
+        }
+        // Reject bare numbers or numeric counters followed by non-ASCII prose (e.g. "2 次").
+        if firstToken.allSatisfy(\.isNumber) {
+            if tokens.count == 1 {
+                return false
+            }
+            if tokens[1].unicodeScalars.contains(where: { !$0.isASCII }) {
+                return false
+            }
         }
         return true
     }

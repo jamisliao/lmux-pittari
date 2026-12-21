@@ -6,6 +6,7 @@
   這樣我就能 只看到真正需要執行的指令，並在日後發生誤判或漏抓時快速追查原因
 
   @behavior @happy-path
+  # @covered-by: Core/Tests/LmuxTranscriptTests/CommandHandoffTests.swift
   場景: 忽略助理自述與系統動作，只保留同一回覆中的正式交接指令
     假設 Claude Code 回覆包含完整的 lmux-command 區塊
     而且 回覆中另有「我會自己跑」或「系統會自己跑」等非交接敘述
@@ -14,12 +15,14 @@
     而且 助理自述段落不應被列為 **指令候選**
 
   @behavior @edge-case
+  # @covered-by: Core/Tests/LmuxTranscriptTests/CommandHandoffTests.swift
   場景: 拒絕把非指令純文字、單一參數賦值與數字量詞列為歧義待查閱
     假設 Claude Code 回覆在交接語句後緊接純中文說明、單一參數賦值或數字量詞並帶有標點
     當 系統解析該助理回覆
     那麼 這些段落不應產生任何 **待確認指令** 或 **指令候選**
 
   @behavior @edge-case
+  # @covered-by: Core/Tests/LmuxTranscriptTests/CommandHandoffTests.swift
   場景: 同句前方有助理自述時仍保留後方真正的舊式指令候選
     假設 Claude Code 回覆在同一段落先描述助理自行執行的動作，再要求使用者輸入反引號內的指令
     當 系統解析該助理回覆
