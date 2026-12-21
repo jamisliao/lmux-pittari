@@ -35,7 +35,7 @@ If the main assertion is `toHaveBeenCalledWith`, rewrite to assert on the functi
 - Consumes: `abbreviateHome(_ path: String) -> String` in `App/Sources/LmuxUI/GitBranch.swift`
 - Produces: `public static func displayPath(for cwd: String) -> String` on `TitlebarCenterChip`
 
-- [ ] **Step 1: Write the failing tests with `@feature` / `@scenario` annotations in `App/Sources/lmux-apptest/LiquidGlass.swift`**
+- [x] **Step 1: Write the failing tests with `@feature` / `@scenario` annotations in `App/Sources/lmux-apptest/LiquidGlass.swift`**
 
 Add the `@e2e` annotations above the existing wide-titlebar expansion check (`LiquidGlass.swift:371`) and add the two `@behavior` checks immediately after it:
 
@@ -105,12 +105,12 @@ And add the two `@behavior` checks:
             "got=\(shownDeepExternalPath) sibling=\(shownSiblingPath)")
 ```
 
-- [ ] **Step 2: Run build to verify RED (fails before implementation)**
+- [x] **Step 2: Run build to verify RED (fails before implementation)**
 
 Run: `swift build --package-path App --product lmux-apptest`
 Expected: FAIL with `type 'TitlebarCenterChip' has no member 'displayPath'`
 
-- [ ] **Step 3: Implement `TitlebarCenterChip.displayPath(for:)` and use it in `TitlebarCenterChip.body`**
+- [x] **Step 3: Implement `TitlebarCenterChip.displayPath(for:)` and use it in `TitlebarCenterChip.body`**
 
 In `App/Sources/LmuxUI/TitlebarView.swift`:
 
@@ -130,19 +130,19 @@ And replace `Text(compactPath(abbreviateHome(cwd)))` in `body`:
                     .foregroundStyle(T.Colors.textSecondary.color)
 ```
 
-- [ ] **Step 4: Add `# @covered-by:` annotations to `beat/changes/titlebar-chip-full-path/features/titlebar-chip-full-path.feature` and lint**
+- [x] **Step 4: Add `# @covered-by:` annotations to `beat/changes/titlebar-chip-full-path/features/titlebar-chip-full-path.feature` and lint**
 
 Add `# @covered-by: App/Sources/lmux-apptest/LiquidGlass.swift` between the tag line and `場景:` line for all three scenarios.
 
 Run: `node /Users/jamis.liao/.agents/skills/upbeat-design/scripts/lint-features.mjs --require-covered-by beat/changes/titlebar-chip-full-path/features/titlebar-chip-full-path.feature`
 Expected: `1 feature file(s), 0 error(s), 0 warning(s)`
 
-- [ ] **Step 5: Run `App/scripts/apptest.sh --liquid-glass` and `App/scripts/apptest.sh --titlebar` to verify GREEN**
+- [x] **Step 5: Run `App/scripts/apptest.sh --liquid-glass` and `App/scripts/apptest.sh --titlebar` to verify GREEN**
 
 Run: `App/scripts/apptest.sh --liquid-glass && App/scripts/apptest.sh --titlebar`
 Expected: `RESULT: PASS` in both suites with all `TitlebarCenterChip` checks passing.
 
-- [ ] **Step 6: Commit implementation and tests**
+- [x] **Step 6: Commit implementation and tests**
 
 ```bash
 git add App/Sources/LmuxUI/TitlebarView.swift App/Sources/lmux-apptest/LiquidGlass.swift beat/changes/titlebar-chip-full-path/features/titlebar-chip-full-path.feature

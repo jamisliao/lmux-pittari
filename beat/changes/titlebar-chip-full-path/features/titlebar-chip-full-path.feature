@@ -10,6 +10,7 @@
   這樣就能一眼辨識目前所在專案與 worktree 路徑而不需猜測被省略的中間目錄
 
   @happy-path @behavior
+  # @covered-by: App/Sources/lmux-apptest/LiquidGlass.swift
   場景: 深層家目錄路徑在標題列資訊膠囊中完整顯示不省略中間層級
     假設 目前選取的 **workspace** 其 **focused tab** 位於使用者家目錄底下的多層工作目錄（超過三層）
     當 **標題列資訊膠囊** 格式化要顯示的工作目錄路徑
@@ -17,6 +18,7 @@
     而且 不應將中間層級折疊為省略號
 
   @edge-case @behavior
+  # @covered-by: App/Sources/lmux-apptest/LiquidGlass.swift
   場景: 家目錄以外的絕對路徑在標題列資訊膠囊中完整顯示
     假設 目前選取的 **workspace** 其 **focused tab** 位於使用者家目錄以外的多層絕對路徑
     當 **標題列資訊膠囊** 格式化要顯示的工作目錄路徑
@@ -24,6 +26,7 @@
     而且 不應將中間層級折疊為省略號
 
   @happy-path @e2e
+  # @covered-by: App/Sources/lmux-apptest/LiquidGlass.swift
   場景: 視窗寬度充足時標題列資訊膠囊自然展開容納完整路徑
     假設 目前選取的 **workspace** 具有多層工作目錄路徑與 Git 分支名稱
     而且 視窗標題列左右按鈕之間有足夠的可用寬度
