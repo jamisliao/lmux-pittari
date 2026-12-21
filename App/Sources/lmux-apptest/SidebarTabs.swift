@@ -467,6 +467,92 @@ func runSidebarTabs() async -> Int32 {
     r.check("確認之後：T 關閉，B 剩 1 個 tab，展開箭頭與 Tab 子列消失",
             cb.panes.count == 1 && !cb.showsTabDisclosure && !cb.showsTabChildren)
 
+    // ------------------------------------------------------------- Agent 續接指令終端機標題過濾
+    // @feature: filter-agent-cli-terminal-title.feature
+    // @scenario: 重啟還原執行 agent 續接指令的終端機 tab 時退回顯示工作目錄名稱
+    r.section = "agent resume terminal title"
+    let titleWs = c.newWorkspace(cwd: "/tmp", select: true)
+    let pA = titleWs.panes[0]
+    pA.cwd = "/tmp/lmux-agent-title-proj"
+    pA.branch = nil
+    pA.worktreeName = nil
+    pA.titleState = TitleState()
+    titleWs.customTitle = nil
+    let resumeTitles = [
+        "claude --resume 3683f243-2612-4629-aeff-fec9fd8bf388",
+        "claude --model opus --permission-mode auto --resume 90d01225-c050-4dae-b1bf-f54ecc763cda",
+        "agy --resume bdf15cfa-dccc-4ec8-8b5a-6e0449cbd8c5",
+        "antigravity --resume bdf15cfa-dccc-4ec8-8b5a-6e0449cbd8c5",
+        "codex resume 019c1234-5678-7000-8000-000000000001",
+        "codex -m o3 resume 019c1234-5678-7000-8000-000000000001",
+        "CLAUDE_CONFIG_DIR=/tmp/c /opt/homebrew/bin/claude --resume 3683f243-2612-4629-aeff-fec9fd8bf388",
+        "CLAUDE_CONFIG_DIR='/work/.claude two' claude --model opus --resume 3683f243-2612-4629-aeff-fec9fd8bf388",
+        "'/Users/my user/bin/claude' --resume 3683f243-2612-4629-aeff-fec9fd8bf388",
+        "./bin/claude --resume 3683f243-2612-4629-aeff-fec9fd8bf388",
+        "env FOO=bar agy --resume bdf15cfa-dccc-4ec8-8b5a-6e0449cbd8c5",
+        "✳ claude --resume 3683f243-2612-4629-aeff-fec9fd8bf388",
+        "✳ Claude Code",
+    ]
+    for raw in resumeTitles {
+        pA.title = raw
+        let tabTitle = titleWs.tabItems(selected: true).first(where: { $0.id == pA.id })?.title
+        let stripTitle = titleWs.headerTitles()[ObjectIdentifier(pA)]
+        r.check("agent resume 標題「\(raw)」退回顯示資料夾名稱",
+                titleWs.title == "lmux-agent-title-proj"
+                && titleWs.titleIsFolder
+                && titleWs.headerMeta.path == nil
+                && pA.headerTitle == "lmux-agent-title-proj"
+                && tabTitle == "lmux-agent-title-proj"
+                && stripTitle == "lmux-agent-title-proj",
+                "ws=\(titleWs.title) isFolder=\(titleWs.titleIsFolder) metaPath=\(titleWs.headerMeta.path ?? "nil") header=\(pA.headerTitle) tab=\(tabTitle ?? "nil") strip=\(stripTitle ?? "nil")")
+    }
+
+    // 雙 tab workspace：驗證 Tab 子列與 Pane Tab Strip 各自退回目錄名稱
+    let pB = c.newTab(pA, select: false)!
+    pA.title = "claude --resume 3683f243-2612-4629-aeff-fec9fd8bf388"
+    pB.cwd = "/tmp/lmux-agent-title-other"
+    pB.branch = nil
+    pB.worktreeName = nil
+    pB.titleState = TitleState()
+    pB.title = "agy --resume bdf15cfa-dccc-4ec8-8b5a-6e0449cbd8c5"
+    let twoTabItems = titleWs.tabItems(selected: true)
+    let twoStripTitles = titleWs.headerTitles()
+    r.check("雙 tab workspace：Tab 子列與 Pane Tab Strip 均退回各自資料夾名稱",
+            twoTabItems.map(\.title) == ["lmux-agent-title-proj", "lmux-agent-title-other"]
+            && twoStripTitles[ObjectIdentifier(pA)] == "lmux-agent-title-proj"
+            && twoStripTitles[ObjectIdentifier(pB)] == "lmux-agent-title-other",
+            "tabs=\(twoTabItems.map(\.title)) stripA=\(twoStripTitles[ObjectIdentifier(pA)] ?? "nil") stripB=\(twoStripTitles[ObjectIdentifier(pB)] ?? "nil")")
+
+    // @feature: filter-agent-cli-terminal-title.feature
+    // @scenario: 一般前景指令與包含 agent 字樣的非 CLI 標題仍維持顯示
+    for kept in ["vim notes.md", "running claude", "Claude fix login", "claude fix login", "claude - fix login"] {
+        pA.title = kept
+        let tabTitle = titleWs.tabItems(selected: true).first(where: { $0.id == pA.id })?.title
+        r.check("非 agent CLI 標題「\(kept)」維持顯示",
+                titleWs.title == kept && pA.headerTitle == kept && tabTitle == kept,
+                "ws=\(titleWs.title) header=\(pA.headerTitle) tab=\(tabTitle ?? "nil")")
+    }
+
+    // @feature: filter-agent-cli-terminal-title.feature
+    // @scenario: 手動重新命名的 tab 與 workspace 不受終端機標題過濾影響
+    pA.title = "claude --resume 3683f243-2612-4629-aeff-fec9fd8bf388"
+    c.renamePane(pA, to: "my-task")
+    let manualTabTitle = titleWs.tabItems(selected: true).first(where: { $0.id == pA.id })?.title
+    let manualStripTitle = titleWs.headerTitles()[ObjectIdentifier(pA)]
+    r.check("手動重新命名的 tab 維持手動名稱",
+            titleWs.title == "my-task"
+            && pA.headerTitle == "my-task"
+            && manualTabTitle == "my-task"
+            && manualStripTitle == "my-task",
+            "ws=\(titleWs.title) header=\(pA.headerTitle) tab=\(manualTabTitle ?? "nil") strip=\(manualStripTitle ?? "nil")")
+
+    c.renamePane(pA, to: nil)
+    titleWs.customTitle = "my-workspace"
+    pA.title = "claude --resume 3683f243-2612-4629-aeff-fec9fd8bf388"
+    r.check("手動重新命名的 workspace 維持手動名稱，未手動命名的 tab 退回資料夾名稱",
+            titleWs.title == "my-workspace" && pA.headerTitle == "lmux-agent-title-proj",
+            "ws=\(titleWs.title) header=\(pA.headerTitle)")
+
     // ------------------------------------------------------------- 存檔（這一段留在最後）
     // @feature: sidebar-tab-tree.feature
     // @scenario: 重開 lmux 後維持展開狀態
