@@ -208,6 +208,10 @@ Claude Code 在助理回覆中交給使用者執行的完整指令。標記為 `
 **Beat Handoff**:
 助理回覆中的 Beat 交接摘要。`next:` 列記載接續工作的 Beat 斜線指令與參數，可從 **待確認指令** 檢視並複製。
 
+**指令解析日誌**:
+每次解析 Claude Code 助理回覆產生 **待確認指令** 時，以 JSONL 寫入本機狀態目錄的結構化診斷紀錄，記載每條規則採用、略過或去重候選的依據，供日後排查誤判或漏抓。
+_Avoid_: 解析 log、debug log
+
 ## Relationships
 
 - 一個 **workspace** 有一個或多個 **tab**；同一時間最多一個 **focused tab**。

@@ -185,6 +185,8 @@ public final class LmuxController: NSObject, NSWindowDelegate {
     let notificationsPanel = NotificationsPanel()
     /// lmux's app settings (appearance, quit warning, notifications, cmux import).
     public lazy var settings = LmuxSettings(url: paths.stateDir.appendingPathComponent("settings.plist"))
+    /// Structured JSONL diagnostic log writer for command handoff parsing.
+    public lazy var commandHandoffLogWriter = CommandHandoffLogWriter(fileURL: paths.commandHandoffLogFile)
     var dockBadgeShown: String?
     /// Config reloads done by lmux (Theme / Font / import), for tests.
     public internal(set) var configReloads = 0

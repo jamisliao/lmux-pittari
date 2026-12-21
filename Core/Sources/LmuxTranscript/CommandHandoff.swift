@@ -2,7 +2,7 @@ import Foundation
 
 /// A command handoff candidate extracted from an assistant's Markdown reply.
 public struct CommandHandoff: Equatable, Sendable {
-    public enum Kind: String, Equatable, Sendable {
+    public enum Kind: String, Codable, Equatable, Sendable {
         case marked
         case legacy
         case ambiguous
@@ -21,19 +21,58 @@ public struct CommandHandoff: Equatable, Sendable {
 
     /// Extracts command handoffs from a complete or streaming Markdown reply.
     public static func extract(from markdown: String) -> [CommandHandoff] {
-        guard !markdown.isEmpty else { return [] }
+        extractWithTrace(from: markdown).handoffs
+    }
+
+    /// Extracts command handoffs together with a structured trace of parser decisions.
+    public static func extractWithTrace(from markdown: String) -> CommandHandoffExtraction {
+        guard !markdown.isEmpty else {
+            return CommandHandoffExtraction(handoffs: [], trace: CommandHandoffTrace(events: []))
+        }
         let fences = MarkdownFenceScanner.scan(markdown)
         var candidates: [ExtractedCommandCandidate] = []
+        var traceEvents: [CommandHandoffTraceEvent] = []
 
         let beatResult = BeatHandoffNext.extract(from: markdown, fences: fences)
         candidates.append(contentsOf: beatResult.candidates)
+        for item in beatResult.candidates {
+            traceEvents.append(CommandHandoffTraceEvent(
+                source: .beatNext,
+                outcome: .accepted,
+                reason: "beat_handoff_next",
+                kind: item.handoff.kind,
+                commandPreview: item.handoff.command,
+                snippetPreview: item.handoff.sourceText
+            ))
+        }
 
-        for fence in fences where fence.isClosed && fence.infoLanguage == "lmux-command" {
+        for fence in fences where fence.infoLanguage == "lmux-command" {
+            guard fence.isClosed else {
+                traceEvents.append(CommandHandoffTraceEvent(
+                    source: .marked,
+                    outcome: .skipped,
+                    reason: "unclosed_marked_fence",
+                    snippetPreview: String(markdown[fence.fullRange])
+                ))
+                continue
+            }
             if beatResult.reservedRanges.contains(where: { $0.contains(fence.fullRange.lowerBound) }) {
+                traceEvents.append(CommandHandoffTraceEvent(
+                    source: .marked,
+                    outcome: .skipped,
+                    reason: "reserved_in_beat_handoff",
+                    snippetPreview: String(markdown[fence.fullRange])
+                ))
                 continue
             }
             let body = String(markdown[fence.bodyRange])
             guard !body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+                traceEvents.append(CommandHandoffTraceEvent(
+                    source: .marked,
+                    outcome: .skipped,
+                    reason: "empty_marked_fence",
+                    snippetPreview: String(markdown[fence.fullRange])
+                ))
                 continue
             }
             let handoff = CommandHandoff(
@@ -42,19 +81,32 @@ public struct CommandHandoff: Equatable, Sendable {
                 kind: .marked
             )
             candidates.append(ExtractedCommandCandidate(handoff: handoff, location: fence.fullRange.lowerBound))
+            traceEvents.append(CommandHandoffTraceEvent(
+                source: .marked,
+                outcome: .accepted,
+                reason: "marked_fence",
+                kind: .marked,
+                commandPreview: body,
+                snippetPreview: handoff.sourceText
+            ))
         }
 
         let legacy = LegacyCommandHandoff.extract(
             from: markdown,
             fences: fences,
-            excludedRanges: beatResult.reservedRanges
+            excludedRanges: beatResult.reservedRanges,
+            traceEvents: &traceEvents
         )
         candidates.append(contentsOf: legacy)
 
-        return mergeCandidates(candidates)
+        let merged = mergeCandidates(candidates, traceEvents: &traceEvents)
+        return CommandHandoffExtraction(handoffs: merged, trace: CommandHandoffTrace(events: traceEvents))
     }
 
-    static func mergeCandidates(_ candidates: [ExtractedCommandCandidate]) -> [CommandHandoff] {
+    static func mergeCandidates(
+        _ candidates: [ExtractedCommandCandidate],
+        traceEvents: inout [CommandHandoffTraceEvent]
+    ) -> [CommandHandoff] {
         let sorted = candidates.sorted { $0.location < $1.location }
         var orderedKeys: [String] = []
         var bestByKey: [String: CommandHandoff] = [:]
@@ -65,6 +117,21 @@ public struct CommandHandoff: Equatable, Sendable {
             if let existing = bestByKey[key] {
                 if priority(of: item.handoff.kind) > priority(of: existing.kind) {
                     bestByKey[key] = item.handoff
+                    traceEvents.append(CommandHandoffTraceEvent(
+                        source: .merge,
+                        outcome: .deduplicated,
+                        reason: "dedup_replaced_with_higher_priority",
+                        kind: item.handoff.kind,
+                        commandPreview: item.handoff.command
+                    ))
+                } else {
+                    traceEvents.append(CommandHandoffTraceEvent(
+                        source: .merge,
+                        outcome: .deduplicated,
+                        reason: "dedup_kept_existing",
+                        kind: existing.kind,
+                        commandPreview: item.handoff.command
+                    ))
                 }
             } else {
                 orderedKeys.append(key)
