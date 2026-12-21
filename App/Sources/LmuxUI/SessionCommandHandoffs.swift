@@ -415,7 +415,7 @@ extension LmuxController {
 
             let extraction = CommandHandoff.extractWithTrace(from: markdown)
             let extracted = extraction.handoffs
-            let timestamp = ISO8601DateFormatter().string(from: Date())
+            let timestamp = Date().formatted(.iso8601)
             self.commandHandoffLogWriter.write(CommandHandoffLogRecord(
                 timestamp: timestamp,
                 paneID: capturedSource.paneID,

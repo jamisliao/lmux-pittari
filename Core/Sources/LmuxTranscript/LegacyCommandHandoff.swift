@@ -281,7 +281,7 @@ enum LegacyCommandHandoff {
 
     private static let markerExcludingPrefixes: [String] = [
         "我", "我會", "我將", "我已", "我剛", "我先", "我來", "讓我", "幫你",
-        "會", "已", "剛", "不", "不用", "無須", "別", "勿", "沒", "沒有",
+        "會", "已", "剛", "不", "不要", "不用", "不必", "無須", "無需", "不需要", "別", "勿", "沒", "沒有",
     ]
 
     private static let englishMarkerExcludingSingleWords: Set<String> = [
@@ -340,10 +340,11 @@ enum LegacyCommandHandoff {
         let prefix = text[..<range.lowerBound].trimmingCharacters(in: .whitespaces)
         guard !prefix.isEmpty else { return false }
         if marker.unicodeScalars.first?.isASCII == true {
-            guard let lastChar = prefix.last, lastChar.isLetter || lastChar == "'" else {
+            let normalized = prefix.replacingOccurrences(of: "\u{2019}", with: "'")
+            guard let lastChar = normalized.last, lastChar.isLetter || lastChar == "'" else {
                 return false
             }
-            let words = prefix
+            let words = normalized
                 .lowercased()
                 .split { !($0.isLetter || $0 == "'") }
             if let last = words.last, englishMarkerExcludingSingleWords.contains(String(last)) {
@@ -566,14 +567,13 @@ enum LegacyCommandHandoff {
         if tokens.count == 1 && firstToken.contains("=") {
             return false
         }
-        // Reject bare numbers or numeric counters followed by non-ASCII prose (e.g. "2 次").
+        // Reject bare numbers, numeric counters (e.g. "2 次", "2 times"), and digit-leading non-ASCII counters (e.g. "2次").
         if firstToken.allSatisfy(\.isNumber) {
-            if tokens.count == 1 {
-                return false
-            }
-            if tokens[1].unicodeScalars.contains(where: { !$0.isASCII }) {
-                return false
-            }
+            return false
+        }
+        if first.isASCII && CharacterSet.decimalDigits.contains(first)
+            && firstToken.unicodeScalars.contains(where: { !$0.isASCII }) {
+            return false
         }
         return true
     }

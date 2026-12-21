@@ -90,17 +90,22 @@ public final class CommandHandoffLogWriter: Sendable {
             return
         }
 
-        // Rotate to `.1` if adding this line would exceed `maxBytes`.
-        if let attrs = try? fm.attributesOfItem(atPath: url.path),
-           let currentSize = attrs[.size] as? UInt64,
-           currentSize + UInt64(data.count) > maxBytes {
-            let backupURL = URL(fileURLWithPath: url.path + ".1")
-            try? fm.removeItem(at: backupURL)
-            try? fm.moveItem(at: url, to: backupURL)
-            _ = chmod(backupURL.path, 0o600)
+        // Atomically rotate regular non-empty active log to `.1` when appending would exceed `maxBytes`.
+        var st = stat()
+        if lstat(url.path, &st) == 0,
+           (st.st_mode & S_IFMT) == S_IFREG,
+           st.st_size > 0 {
+            let currentSize = UInt64(st.st_size)
+            let incomingSize = UInt64(data.count)
+            if currentSize > maxBytes || incomingSize > maxBytes - currentSize {
+                let backupPath = url.path + ".1"
+                if Darwin.rename(url.path, backupPath) == 0 {
+                    _ = chmod(backupPath, 0o600)
+                }
+            }
         }
 
-        let fd = open(url.path, O_WRONLY | O_CREAT | O_APPEND | O_NOFOLLOW, 0o600)
+        let fd = open(url.path, O_WRONLY | O_CREAT | O_APPEND | O_NOFOLLOW | O_CLOEXEC, 0o600)
         guard fd >= 0 else { return }
         defer { close(fd) }
         _ = fchmod(fd, 0o600)
@@ -111,7 +116,12 @@ public final class CommandHandoffLogWriter: Sendable {
             var offset = 0
             while remaining > 0 {
                 let written = Darwin.write(fd, base.advanced(by: offset), remaining)
-                if written <= 0 { break }
+                if written < 0 {
+                    if errno == EINTR { continue }
+                    break
+                } else if written == 0 {
+                    break
+                }
                 offset += written
                 remaining -= written
             }
