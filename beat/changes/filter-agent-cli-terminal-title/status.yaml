@@ -1,7 +1,8 @@
 name: filter-agent-cli-terminal-title
 created: 2026-12-21
-phase: implement
+phase: verify
 preset: minimal
+verification: { status: passed, critical: 0, warning: 0, date: 2026-12-21, sha: cd405f3, mode: incremental, round: 2 }
 pipeline:
   proposal: { status: skipped }
   gherkin: { status: done }
