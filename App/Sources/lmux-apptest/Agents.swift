@@ -8,6 +8,8 @@ import LmuxTerminal
 
 @MainActor
 func runAgents() async -> Int32 {
+    // 編譯記憶體：單一 async 函式過長時，SIL/LLVM 階段的記憶體約與長度平方成正比（P2Tests.rewindChecks 曾用到 13.6 GB）。
+    // 因此每約 120 行包成一層巢狀 async 函式；每段回傳 `return await` 下一段，提早 return 與 defer 的語意不變。
     let r = Report()
     let c = makeController()
     let fm = FileManager.default
@@ -133,6 +135,7 @@ func runAgents() async -> Int32 {
     c.programStatus(p, report(.error))
     r.check("error: failed, notified once", p.display == .failed(nil) && c.notifier.postedCount == n0 + 4
             && c.notifier.posted.last?.kind == "failed", "\(p.display)")
+    func runAgentsPart1() async -> Int32 {
     let unread0 = p.unread, entries0 = c.model.notifications.count
     for _ in 0..<5 { c.programStatus(p, report(.error)) }
     r.check("…the same error printed again (a redraw, a retry): no more notifications, unread or list entries",
@@ -253,6 +256,7 @@ func runAgents() async -> Int32 {
             lp.programArgv?.group == lp.surface!.foregroundPID && lp.programArgvWatch?.isCancelled == false)
     c.programStatus(lp, report(.working, app: "imposter"))
     r.check("…another name from the shell: ignored", lp.programApp == "my-agent" && lp.agent.state == .running)
+    func runAgentsPart2() async -> Int32 {
     let n2 = c.notifier.postedCount
     c.programStatus(lp, report(.blocked, "question"))
     c.programStatus(lp, report(.working))
@@ -385,6 +389,7 @@ func runAgents() async -> Int32 {
                 cleaned && originalLabel == "grouped-agent" && groupPane.view.header.label.stringValue != "grouped-agent")
     }
     c.closeWorkspace(groupWS)
+    func runAgentsPart3() async -> Int32 {
     if let prevWS { c.select(prevWS) }
 
     // A job's leader that execs in place (same group): its argv is looked at again, from the kernel's
@@ -508,6 +513,7 @@ func runAgents() async -> Int32 {
     c.closeWorkspace(fws)
     // A file named like the app it claims, shown by a program that takes it as an argument, and a
     // wrapper running a printer under its own name: `sort notes`, `xargs cat`.
+    func runAgentsPart4() async -> Int32 {
     let notes = dir.appendingPathComponent("notes")
     try? "\u{1b}]7501;state=blocked:app=notes\u{1b}\\\u{1b}]7501;state=blocked:app=sort\u{1b}\\\u{1b}]7501;state=blocked:app=xargs\u{1b}\\\n"
         .write(to: notes, atomically: true, encoding: .utf8)
@@ -639,6 +645,7 @@ func runAgents() async -> Int32 {
                 pane.existingView?.header.onDoubleClick != nil && pane.surface?.superview === pane.existingView)
         if let selected0, let original = c.model.workspaces.first(where: { $0.id == selected0 }) { c.select(original) }
     }
+    func runAgentsPart5() async -> Int32 {
     let neverShown = c.newWorkspace(select: false)
     let neverShownPane = neverShown.panes[0]
     c.closeWorkspace(neverShown)
@@ -775,6 +782,7 @@ func runAgents() async -> Int32 {
         r.check("a raw client connects", false)
     }
     // Exit 2 only when lmux says gone (lmux quitting too); a connection it refuses is exit 3.
+    func runAgentsPart6() async -> Int32 {
     let altPath = paths.stateDir.appendingPathComponent("alt.sock").path
     let alt = ControlServer(path: altPath) { _ in ["ok": true] }
     alt.handleWait = { _, _ in {} }  // (never answers on its own)
@@ -862,4 +870,16 @@ func runAgents() async -> Int32 {
 
     print("agents: \(r.passed) passed, \(r.failed) failed")
     return r.failed == 0 ? 0 : 1
+    }
+    return await runAgentsPart6()
+    }
+    return await runAgentsPart5()
+    }
+    return await runAgentsPart4()
+    }
+    return await runAgentsPart3()
+    }
+    return await runAgentsPart2()
+    }
+    return await runAgentsPart1()
 }
