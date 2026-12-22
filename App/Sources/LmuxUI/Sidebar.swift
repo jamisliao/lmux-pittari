@@ -591,6 +591,7 @@ struct StateGlyph: View {
                     .foregroundStyle(T.Colors.stateRunning.color)
             case .running:
                 Spinner(color: T.Colors.stateRunning)
+                    .frame(width: 10, height: 10)
             case .done:
                 Image(systemName: "checkmark").font(.system(size: 10, weight: .bold))
                     .foregroundStyle((emphasized ? T.Colors.accent : T.Colors.stateDone).color)
@@ -635,17 +636,39 @@ struct Spinner: NSViewRepresentable {
             arc.strokeEnd = 0.75
             layer?.addSublayer(arc)
             setAccessibilityElement(false)
+            updateArc()
         }
         required init?(coder: NSCoder) { fatalError() }
         override var intrinsicContentSize: NSSize { NSSize(width: 10, height: 10) }
         override func hitTest(_ point: NSPoint) -> NSView? { nil }
 
+        override func setFrameSize(_ newSize: NSSize) {
+            super.setFrameSize(newSize)
+            updateArc()
+        }
+
         override func layout() {
             super.layout()
+            updateArc()
+        }
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            updateArc()
+            applyColor()
+            if window != nil { needsLayout = true }
+        }
+
+        func updateArc() {
+            guard let hostLayer = layer else { return }
             CATransaction.begin()
             CATransaction.setDisableActions(true)
-            arc.frame = bounds
-            let d: CGFloat = 10, r = NSRect(x: (bounds.width - d) / 2, y: (bounds.height - d) / 2, width: d, height: d)
+            if arc.superlayer !== hostLayer { hostLayer.addSublayer(arc) }
+            arc.contentsScale = window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2
+            let size = bounds.width > 0 && bounds.height > 0 ? bounds.size : NSSize(width: 10, height: 10)
+            arc.bounds = CGRect(origin: .zero, size: size)
+            arc.position = CGPoint(x: bounds.midX, y: bounds.midY)
+            let d: CGFloat = 10, r = NSRect(x: (size.width - d) / 2, y: (size.height - d) / 2, width: d, height: d)
             arc.path = CGPath(ellipseIn: r.insetBy(dx: 0.75, dy: 0.75), transform: nil)
             CATransaction.commit()
         }
@@ -654,7 +677,10 @@ struct Spinner: NSViewRepresentable {
 
         func applyColor() {
             guard let color else { return }
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
             effectiveAppearance.performAsCurrentDrawingAppearance { self.arc.strokeColor = color.nsColor.cgColor }
+            CATransaction.commit()
         }
 
         var isSpinning: Bool { arc.animation(forKey: "spin") != nil }
@@ -679,6 +705,7 @@ struct Spinner: NSViewRepresentable {
 
     func updateNSView(_ v: Arc, context: Context) {
         v.color = color
+        v.updateArc()
         v.setSpinning(motion)
     }
 
