@@ -1,6 +1,6 @@
 name: tab-child-idle-glyph-and-unread-badge
 created: 2026-12-22
-phase: verify
+phase: archive
 preset: minimal
 verification: { status: passed, critical: 0, warning: 0, date: 2026-12-22, sha: 6328bfa, mode: full, round: 1 }
 pipeline:

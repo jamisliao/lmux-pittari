@@ -5,7 +5,7 @@ sha: 6328bfa
 mode: full
 round: 1
 findings:
-  - { id: F1, severity: SUGGESTION, dimension: 1A, scenario: "有未讀通知的終端機 tab 以未讀數字徽章取代狀態圖示", file: "beat/changes/tab-child-idle-glyph-and-unread-badge/features/sidebar-tab-tree.feature:113", fix: "Optionally clarify the Given step to specify an unfocused tab with unread notifications so it explicitly matches tabItems(selected:).", status: open, reach: reachable }
+  - { id: F1, severity: SUGGESTION, dimension: 1A, scenario: "有未讀通知的終端機 tab 以未讀數字徽章取代狀態圖示", file: "beat/changes/archive/2026-12-22-tab-child-idle-glyph-and-unread-badge/features/sidebar-tab-tree.feature:113", fix: "Optionally clarify the Given step to specify an unfocused tab with unread notifications so it explicitly matches tabItems(selected:).", status: open, reach: reachable }
   - { id: F2, severity: SUGGESTION, dimension: 1C, scenario: "Tab 子列顯示該 tab 自己的 agent 狀態", file: "App/Sources/lmux-apptest/SidebarTabs.swift:302", fix: "Assert representative ring pixels or match a reference Circle().stroke(...) rendering if stricter color/shape guarding is desired.", status: open, reach: reachable }
   - { id: F3, severity: SUGGESTION, dimension: 1C, scenario: "有未讀通知的終端機 tab 以未讀數字徽章取代狀態圖示", file: "App/Sources/lmux-apptest/SidebarTabs.swift:336", fix: "Add a dark-mode and double-digit (e.g., unread: 12) row-level assertion to catch horizontal crowding or contrast regressions.", status: open, reach: reachable }
   - { id: F4, severity: SUGGESTION, dimension: 1C, scenario: "", file: "App/Sources/lmux-apptest/SidebarTabs.swift:265", fix: "Reuse a single offscreen helper returning NSBitmapImageRep? and derive raw bytes from bitmapData so each view is rendered once.", status: open, reach: reachable }
@@ -31,7 +31,7 @@ findings:
 | Gate | Status | Exit Code | Evidence |
 |------|--------|-----------|----------|
 | `validate-beat.mjs --change tab-child-idle-glyph-and-unread-badge` | PASS | 0 | 0 errors, 1 advisory warning (6 active changes) |
-| `lint-features.mjs --require-covered-by beat/changes/tab-child-idle-glyph-and-unread-badge/features/sidebar-tab-tree.feature` | PASS | 0 | 0 errors, 0 warnings |
+| `lint-features.mjs --require-covered-by beat/changes/archive/2026-12-22-tab-child-idle-glyph-and-unread-badge/features/sidebar-tab-tree.feature` | PASS | 0 | 0 errors, 0 warnings |
 | `App/scripts/apptest.sh --sidebar-tabs` | PASS | 0 | `RESULT: PASS (111/111 checks passed)` (run on exact `Sidebar.swift` + `SidebarTabs.swift` bytes committed at `6328bfa`) |
 | `App/scripts/apptest.sh --sidebar-tabs-restore` | PASS | 0 | `RESULT: PASS (5/5 checks passed)` |
 | `test-trust-audit` | SKIPPED — non-Python Swift change | N/A | N/A |
@@ -51,7 +51,7 @@ None.
 None.
 
 ### SUGGESTION
-- `[F1]` (`1A`, reachable) — `beat/changes/tab-child-idle-glyph-and-unread-badge/features/sidebar-tab-tree.feature:113`: Optionally clarify the Given step to specify an unfocused tab with unread notifications to explicitly match `tabItems(selected:)`.
+- `[F1]` (`1A`, reachable) — `beat/changes/archive/2026-12-22-tab-child-idle-glyph-and-unread-badge/features/sidebar-tab-tree.feature:113`: Optionally clarify the Given step to specify an unfocused tab with unread notifications to explicitly match `tabItems(selected:)`.
 - `[F2]` (`1C`, reachable) — `App/Sources/lmux-apptest/SidebarTabs.swift:302`: Assert representative ring pixels or match a reference `Circle().stroke(...)` rendering if stricter color/shape guarding is desired.
 - `[F3]` (`1C`, reachable) — `App/Sources/lmux-apptest/SidebarTabs.swift:336`: Add a dark-mode and double-digit (e.g., `unread: 12`) row-level assertion to catch horizontal crowding or contrast regressions.
 - `[F4]` (`1C`, reachable) — `App/Sources/lmux-apptest/SidebarTabs.swift:265`: Reuse a single offscreen helper returning `NSBitmapImageRep?` and derive raw bytes from `bitmapData` so each view is rendered once.

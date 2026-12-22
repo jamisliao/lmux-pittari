@@ -13,7 +13,7 @@
 - Only change Tab sub-row rendering through `StateGlyph` and `StateIndicator` in `App/Sources/LmuxUI/Sidebar.swift` (do not alter `WorkspaceStatusPill`).
 - Preview tabs (`item.isPreview == true`) must show neither a status glyph nor an unread badge.
 - `.needsInput` with `unread == 0` stays a 7×7 solid `stateNeedsInput` circle.
-- Keep `// @feature:` and `// @scenario:` annotations in `App/Sources/lmux-apptest/SidebarTabs.swift` aligned with `beat/changes/tab-child-idle-glyph-and-unread-badge/features/sidebar-tab-tree.feature`.
+- Keep `// @feature:` and `// @scenario:` annotations in `App/Sources/lmux-apptest/SidebarTabs.swift` aligned with `beat/changes/archive/2026-12-22-tab-child-idle-glyph-and-unread-badge/features/sidebar-tab-tree.feature`.
 
 ## Quality Principles
 
@@ -73,7 +73,7 @@ If the main assertion is `toHaveBeenCalledWith`, rewrite to assert on the functi
   Run:
   ```bash
   App/scripts/apptest.sh --sidebar-tabs
-  node /Users/jamis.liao/.agents/skills/upbeat-design/scripts/lint-features.mjs --require-covered-by beat/changes/tab-child-idle-glyph-and-unread-badge/features/sidebar-tab-tree.feature
+  node /Users/jamis.liao/.agents/skills/upbeat-design/scripts/lint-features.mjs --require-covered-by beat/changes/archive/2026-12-22-tab-child-idle-glyph-and-unread-badge/features/sidebar-tab-tree.feature
   ```
   Expected: `--sidebar-tabs` exits 0 and `--sidebar-tabs-restore` exits 0 (`5/5` checks passed); `lint-features.mjs` reports 0 errors and 0 warnings.
 
