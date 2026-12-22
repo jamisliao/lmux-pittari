@@ -453,6 +453,106 @@ private func runSessionCommandDockSource() async -> Int32 {
     let published8 = await waitFor { pane.commandHandoffs.items.map(\.handoff.command) == ["echo dedup-ok"] }
     report.check("deduplicated reply read still publishes items once resolved", published8)
 
+    // 11. Background subagent <task-notification> UserPromptSubmit mid-turn (with interim text already cached)
+    // must preserve HUD activity timing, ignore the stale interim reply, and publish the final reply under the same turn UUID.
+    _ = sendHook(pane: pane.id, hook("UserPromptSubmit", session: "s1", "\"prompt\":\"review with subagent\",\"transcript_path\":\"\(tp)\""))
+    _ = await waitFor { pane.commandHandoffs.turnGeneration == 8 }
+    let turn9Activity = pane.openHUDActivityID
+    let lines9Interim = lines8 + [
+        jsonlEntry(["parentUuid": "as8", "isSidechain": false, "sessionId": "s1", "type": "user",
+                    "message": ["role": "user", "content": "review with subagent"], "uuid": "u9", "timestamp": "T18", "turnOrigin": "human"]),
+        jsonlEntry(["parentUuid": "u9", "isSidechain": false, "sessionId": "s1", "type": "assistant",
+                    "message": ["id": "m9-pre", "role": "assistant", "content": [["type": "text", "text": "```lmux-command\necho stale-interim\n```"]]],
+                    "uuid": "as9-pre", "timestamp": "T19"]),
+        jsonlEntry(["parentUuid": "as9-pre", "isSidechain": false, "sessionId": "s1", "type": "assistant",
+                    "message": ["id": "m9-pre", "role": "assistant", "content": [["type": "tool_use", "id": "tu9", "name": "Agent", "input": ["description": "review"]]]],
+                    "uuid": "as9-tool", "timestamp": "T19"]),
+    ]
+    writeJSONL(lines9Interim, to: tpURL)
+    _ = await controller.loadTurns(pane)
+    report.check("turn 9 loaded into hover cache before task-notification", pane.hover.turns.last?.uuid == "u9")
+
+    _ = sendHook(pane: pane.id, hook("UserPromptSubmit", session: "s1",
+                                     "\"prompt\":\"<task-notification>\\n<task-id>sub-9</task-id>\\n</task-notification>\",\"transcript_path\":\"\(tp)\""))
+    _ = await waitFor { pane.commandHandoffs.turnGeneration == 9 }
+    report.check("task-notification UserPromptSubmit mid-turn preserves open HUD activity",
+                 turn9Activity != nil && pane.openHUDActivityID == turn9Activity)
+
+    let cmd9Final = "echo after-subagent"
+    let reply9Final = "Review passed.\n\n```lmux-command\n\(cmd9Final)\n```"
+    let reply9FinalJSON = String(decoding: (try? JSONSerialization.data(withJSONObject: [reply9Final])) ?? Data(), as: UTF8.self)
+        .dropFirst().dropLast()
+    _ = sendHook(pane: pane.id, hook("Stop", session: "s1",
+                                     "\"transcript_path\":\"\(tp)\",\"last_assistant_message\":\(reply9FinalJSON)"))
+    await sleepMs(80)
+    report.check("stale interim reply before final flush is not published after task-notification",
+                 pane.commandHandoffs.items.isEmpty)
+
+    let lines9Final = lines9Interim + [
+        jsonlEntry(["parentUuid": "as9-tool", "isSidechain": false, "sessionId": "s1", "type": "user",
+                    "message": ["role": "user", "content": [["type": "tool_result", "tool_use_id": "tu9", "content": "done"]]],
+                    "uuid": "tr9", "timestamp": "T20"]),
+        jsonlEntry(["parentUuid": "tr9", "isSidechain": false, "sessionId": "s1", "type": "attachment",
+                    "attachment": ["type": "queued_command", "prompt": "<task-notification>done</task-notification>"],
+                    "uuid": "att9", "timestamp": "T21"]),
+        jsonlEntry(["parentUuid": "att9", "isSidechain": false, "sessionId": "s1", "type": "assistant",
+                    "message": ["id": "m9-final", "role": "assistant", "content": [["type": "text", "text": reply9Final]]],
+                    "uuid": "as9-final", "timestamp": "T22"]),
+    ]
+    writeJSONL(lines9Final, to: tpURL)
+    let published9 = await waitFor(4) { pane.commandHandoffs.items.map(\.handoff.command) == [cmd9Final] }
+    report.check("same-turn final reply after task-notification publishes lmux-command", published9)
+
+    // 12. Same-turn <task-notification> when turn had NO interim text (previousReplyVersion == nil) also publishes.
+    _ = sendHook(pane: pane.id, hook("UserPromptSubmit", session: "s1", "\"prompt\":\"no interim text\",\"transcript_path\":\"\(tp)\""))
+    _ = await waitFor { pane.commandHandoffs.turnGeneration == 10 }
+    let lines10NoText = lines9Final + [
+        jsonlEntry(["parentUuid": "as9-final", "isSidechain": false, "sessionId": "s1", "type": "user",
+                    "message": ["role": "user", "content": "no interim text"], "uuid": "u10", "timestamp": "T23", "turnOrigin": "human"]),
+        jsonlEntry(["parentUuid": "u10", "isSidechain": false, "sessionId": "s1", "type": "assistant",
+                    "message": ["id": "m10-tool", "role": "assistant", "content": [["type": "tool_use", "id": "tu10", "name": "Agent", "input": ["description": "check"]]]],
+                    "uuid": "as10-tool", "timestamp": "T24"]),
+    ]
+    writeJSONL(lines10NoText, to: tpURL)
+    _ = await controller.loadTurns(pane)
+    report.check("turn 10 loaded without reply before task-notification",
+                 pane.hover.turns.last?.uuid == "u10" && pane.hover.turns.last?.hasReply == false)
+    _ = sendHook(pane: pane.id, hook("UserPromptSubmit", session: "s1",
+                                     "\"prompt\":\"<task-notification>\\n<task-id>sub-10</task-id>\\n</task-notification>\",\"transcript_path\":\"\(tp)\""))
+    _ = await waitFor { pane.commandHandoffs.turnGeneration == 11 }
+    let cmd10 = "echo no-interim-subagent"
+    let reply10 = "```lmux-command\n\(cmd10)\n```"
+    let lines10Final = lines10NoText + [
+        jsonlEntry(["parentUuid": "as10-tool", "isSidechain": false, "sessionId": "s1", "type": "assistant",
+                    "message": ["id": "m10-final", "role": "assistant", "content": [["type": "text", "text": reply10]]],
+                    "uuid": "as10-final", "timestamp": "T25"]),
+    ]
+    writeJSONL(lines10Final, to: tpURL)
+    _ = sendHook(pane: pane.id, hook("Stop", session: "s1", "\"transcript_path\":\"\(tp)\""))
+    let published10 = await waitFor(4) { pane.commandHandoffs.items.map(\.handoff.command) == [cmd10] }
+    report.check("same-turn reply after task-notification with nil previousReplyVersion publishes", published10)
+
+    // 13. <task-notification> waking up an already-done pane starts a new HUD activity and publishes the follow-up reply under the same turn UUID.
+    let wasDone = pane.agent.state == .done && pane.openHUDActivityID == nil
+    _ = sendHook(pane: pane.id, hook("UserPromptSubmit", session: "s1",
+                                     "\"prompt\":\"<task-notification>\\n<task-id>bg-shell-10</task-id>\\n</task-notification>\",\"transcript_path\":\"\(tp)\""))
+    _ = await waitFor { pane.commandHandoffs.turnGeneration == 12 }
+    report.check("task-notification on a done pane opens a new HUD activity and clears old items",
+                 wasDone && pane.openHUDActivityID != nil && pane.commandHandoffs.items.isEmpty)
+    let cmd10Follow = "echo after-done-wake"
+    let lines10Follow = lines10Final + [
+        jsonlEntry(["parentUuid": "as10-final", "isSidechain": false, "sessionId": "s1", "type": "user",
+                    "message": ["role": "user", "content": "<task-notification>\ndone\n</task-notification>"],
+                    "uuid": "tn10", "timestamp": "T26", "turnOrigin": "task_notification"]),
+        jsonlEntry(["parentUuid": "tn10", "isSidechain": false, "sessionId": "s1", "type": "assistant",
+                    "message": ["id": "m10-follow", "role": "assistant", "content": [["type": "text", "text": "```lmux-command\n\(cmd10Follow)\n```"]]],
+                    "uuid": "as10-follow", "timestamp": "T27"]),
+    ]
+    writeJSONL(lines10Follow, to: tpURL)
+    _ = sendHook(pane: pane.id, hook("Stop", session: "s1", "\"transcript_path\":\"\(tp)\""))
+    let published10Follow = await waitFor(4) { pane.commandHandoffs.items.map(\.handoff.command) == [cmd10Follow] }
+    report.check("follow-up reply after task-notification wake from done publishes new command", published10Follow)
+
     return finish(report, controller)
 }
 
