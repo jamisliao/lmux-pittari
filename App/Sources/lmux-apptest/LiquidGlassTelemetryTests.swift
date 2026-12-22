@@ -13,6 +13,8 @@ import Observation
 
 @MainActor
 func runLiquidGlassTelemetry() async -> Int32 {
+    // 編譯記憶體：單一 async 函式過長時，SIL/LLVM 階段的記憶體約與長度平方成正比（P2Tests.rewindChecks 曾用到 13.6 GB）。
+    // 因此每約 120 行包成一層巢狀 async 函式；每段回傳 `return await` 下一段，提早 return 與 defer 的語意不變。
     let r = Report()
     r.section = "liquid-glass-telemetry"
     let missingGit = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString).path
@@ -134,6 +136,7 @@ func runLiquidGlassTelemetry() async -> Int32 {
     +++y;
      return;
     """
+    func runLiquidGlassTelemetryPart1() async -> Int32 {
     let headerLikeParsed = GitDiffService.parseUnifiedDiff(headerLikeHunkDiff)
     r.check("parseUnifiedDiff preserves ---/+++ hunk lines and deleted path when hunk contains --- a/...",
             headerLikeParsed.count == 2
@@ -254,6 +257,7 @@ func runLiquidGlassTelemetry() async -> Int32 {
             "added=\(unbornEntry?.added ?? -1) deleted=\(unbornEntry?.deleted ?? -1) total=\(svc.snapshot.totalAdded)")
 
     // 2e. extensions.worktreeConfig + .git/info/attributes + [filter "a=b"] + filter.*.process/required never execute filter RCE
+    func runLiquidGlassTelemetryPart2() async -> Int32 {
     let wtRepo = fm.temporaryDirectory.appendingPathComponent("wt-rce-\(UUID().uuidString)")
     let pwnedWtPath = "/tmp/pwned_wt_\(UUID().uuidString)"
     let pwnedEqPath = "/tmp/pwned_eq_\(UUID().uuidString)"
@@ -374,6 +378,7 @@ func runLiquidGlassTelemetry() async -> Int32 {
 
     // 2h. Isolated GIT_DIR neutralizes TOCTOU config mutations, non-UTF-8/NFC/NFD filter keys, and hash-object failures
     let toctouRepo = fm.temporaryDirectory.appendingPathComponent("toctou-rce-\(UUID().uuidString)")
+    func runLiquidGlassTelemetryPart3() async -> Int32 {
     let toctouPwned = "/tmp/pwned_toctou_\(UUID().uuidString)"
     let toctouGit = fm.temporaryDirectory.appendingPathComponent("toctou-git-\(UUID().uuidString)")
     defer {
@@ -498,6 +503,7 @@ func runLiquidGlassTelemetry() async -> Int32 {
             && benignSvc.snapshot.files.contains(where: { $0.path == "ok.txt" && $0.added == 1 }),
             "isGitRepo=\(benignSvc.snapshot.isGitRepo) files=\(benignSvc.snapshot.files.map(\.path))")
 
+    func runLiquidGlassTelemetryPart4() async -> Int32 {
     let nfcNfdRepo = fm.temporaryDirectory.appendingPathComponent("nfcnfd-rce-\(UUID().uuidString)")
     let pwnedNfcPath = "/tmp/pwned_nfc_\(UUID().uuidString)"
     let pwnedNfdPath = "/tmp/pwned_nfd_\(UUID().uuidString)"
@@ -686,6 +692,7 @@ func runLiquidGlassTelemetry() async -> Int32 {
     await checkInheritedGitEnvStripping()
 
     // GitDiffService disables repo color.ui/color.diff + diff.relative and strips GIT_DIR/GIT_WORK_TREE/GIT_INDEX_FILE
+    func runLiquidGlassTelemetryPart5() async -> Int32 {
     func checkColorAndRelativeNeutralized() async {
         let colorRepo = fm.temporaryDirectory.appendingPathComponent("color-rel-\(UUID().uuidString)")
         let bogusGitDir = fm.temporaryDirectory.appendingPathComponent("bogus-gitdir-\(UUID().uuidString)")
@@ -810,6 +817,7 @@ func runLiquidGlassTelemetry() async -> Int32 {
     try? Data([0x00, 0x01, 0x02, 0x03]).write(to: histRepo.appendingPathComponent("img.bin"))
     _ = await runProcess("/usr/bin/git", ["-C", histRepo.path, "add", "."])
     _ = await runProcess("/usr/bin/git", ["-C", histRepo.path, "-c", "user.name=test", "-c", "user.email=t@e.com", "commit", "-m", "base"])
+    func runLiquidGlassTelemetryPart6() async -> Int32 {
     let headShaRes = await runProcess("/usr/bin/git", ["-C", histRepo.path, "rev-parse", "--short", "HEAD"])
     let expectedDetached = "(detached: \(headShaRes.out.trimmingCharacters(in: .whitespacesAndNewlines)))"
     _ = await runProcess("/usr/bin/git", ["-C", histRepo.path, "checkout", "-q", "--detach", "HEAD"])
@@ -947,6 +955,7 @@ func runLiquidGlassTelemetry() async -> Int32 {
             !svc.isLoading && svc.snapshot.cwd == missingDir.path && !svc.snapshot.isGitRepo && svc.snapshot.files.isEmpty)
 
     // 6. LayoutFile backwards-compatible decoding & out-of-bounds clamping
+    func runLiquidGlassTelemetryPart7() async -> Int32 {
     let legacyJSON = """
     {
       "version": 1,
@@ -1070,6 +1079,7 @@ func runLiquidGlassTelemetry() async -> Int32 {
     // Verify Codex in codexReport mode still captures tool events via HookEvent
     pane.codexReport = .working
     pane.agentKind = .codex
+    func runLiquidGlassTelemetryPart8() async -> Int32 {
     var toolEvent = try! HookEvent(paneID: pane.id, payload: [
         "hook_event_name": "PreToolUse",
         "session_id": "codex-1",
@@ -1192,6 +1202,7 @@ func runLiquidGlassTelemetry() async -> Int32 {
     var cdxCompact = try! HookEvent(paneID: pane.id, payload: ["hook_event_name": "SessionStart", "session_id": "codex-prev", "source": "compact"])
     cdxCompact.agent = .codex
     c.handleHook(cdxCompact)
+    func runLiquidGlassTelemetryPart9() async -> Int32 {
     let compactRetainedTools = pane.agent.toolStream.entries.count == 1 && pane.agent.toolStream.turnCount == 1
 
     pane.restoredDoneSession = "codex-resume"
@@ -1312,6 +1323,7 @@ func runLiquidGlassTelemetry() async -> Int32 {
 
     // Deterministic epoch check for loadTurns(_:): pause transcripts.queue after loadTurns captures telemetryGen,
     // clearStatus while in-flight, then release and confirm stale telemetry snapshot is dropped.
+    func runLiquidGlassTelemetryPart10() async -> Int32 {
     let releaseQueue = DispatchSemaphore(value: 0)
     await withCheckedContinuation { (started: CheckedContinuation<Void, Never>) in
         c.transcripts.queue.async {
@@ -1438,6 +1450,7 @@ func runLiquidGlassTelemetry() async -> Int32 {
     ])
     codexStop.agent = .codex
     c.handleHook(codexStop)
+    func runLiquidGlassTelemetryPart11() async -> Int32 {
     let codexSynced = await waitFor(8) { store.display(for: pane).model == "gpt-5.3-codex" }
     r.check("Codex rollout path wired through handleHook(.stop) updates AgentTelemetryStore",
             CodexRollout.isRollout(rolloutFile.path)
@@ -1558,6 +1571,7 @@ func runLiquidGlassTelemetry() async -> Int32 {
     _ = await waitFor(8) { !optSvc.isLoading }
     let summaryAdded = optSvc.snapshot.totalAdded
     let summaryHasHunks = optSvc.snapshotHasHunks
+    func runLiquidGlassTelemetryPart12() async -> Int32 {
     let summaryLines = optSvc.snapshot.files.first?.lines.count ?? -1
     let summaryInvocations = ((try? String(contentsOf: optLog, encoding: .utf8)) ?? "").split(separator: "\n").map(String.init)
     let summaryDiffCount = summaryInvocations.filter { $0.contains(" diff ") }.count
@@ -1753,6 +1767,30 @@ func runLiquidGlassTelemetry() async -> Int32 {
     }
 
     return finish(r, c)
+    }
+    return await runLiquidGlassTelemetryPart12()
+    }
+    return await runLiquidGlassTelemetryPart11()
+    }
+    return await runLiquidGlassTelemetryPart10()
+    }
+    return await runLiquidGlassTelemetryPart9()
+    }
+    return await runLiquidGlassTelemetryPart8()
+    }
+    return await runLiquidGlassTelemetryPart7()
+    }
+    return await runLiquidGlassTelemetryPart6()
+    }
+    return await runLiquidGlassTelemetryPart5()
+    }
+    return await runLiquidGlassTelemetryPart4()
+    }
+    return await runLiquidGlassTelemetryPart3()
+    }
+    return await runLiquidGlassTelemetryPart2()
+    }
+    return await runLiquidGlassTelemetryPart1()
 }
 
 @MainActor
