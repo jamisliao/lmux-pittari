@@ -368,6 +368,57 @@ func runSidebarTabs() async -> Int32 {
     r.check("…鍵盤焦點沒有被箭頭拿走", keyboard != nil && firstResponderPane(c) === keyboard)
 
     // 進行中的 tab：收合時只有 workspace 列轉圈；展開後 workspace 列照常轉圈，那個 tab 的 Tab 子列也轉圈。
+    func spinnerArcs(in root: NSView) -> [Spinner.Arc] {
+        var out: [Spinner.Arc] = []
+        if let a = root as? Spinner.Arc { out.append(a) }
+        for s in root.subviews { out += spinnerArcs(in: s) }
+        return out
+    }
+    let standaloneArc = Spinner.Arc(frame: NSRect(x: 0, y: 0, width: 10, height: 10))
+    standaloneArc.color = LmuxTokens.Colors.stateRunning
+    r.check("Spinner.Arc 初始化後即有 path、bounds 與 superlayer（不依賴 layout）",
+            standaloneArc.arc.path != nil
+            && standaloneArc.arc.superlayer === standaloneArc.layer
+            && standaloneArc.arc.bounds.size == NSSize(width: 10, height: 10)
+            && standaloneArc.arc.position == CGPoint(x: 5, y: 5),
+            "pathNil=\(standaloneArc.arc.path == nil) bounds=\(standaloneArc.arc.bounds) pos=\(standaloneArc.arc.position)")
+    let expectedScale = NSScreen.main?.backingScaleFactor ?? 2
+    r.check("Spinner.Arc 初始化後同步 contentsScale",
+            standaloneArc.arc.contentsScale == expectedScale,
+            "scale=\(standaloneArc.arc.contentsScale) expected=\(expectedScale)")
+    standaloneArc.setSpinning(true)
+    standaloneArc.setFrameSize(NSSize(width: 12, height: 12))
+    r.check("Spinner.Arc 轉動中改尺寸仍維持 spinning 並更新 bounds/position",
+            standaloneArc.isSpinning
+            && standaloneArc.arc.bounds.size == NSSize(width: 12, height: 12)
+            && standaloneArc.arc.position == CGPoint(x: 6, y: 6)
+            && standaloneArc.arc.path != nil,
+            "spinning=\(standaloneArc.isSpinning) bounds=\(standaloneArc.arc.bounds) pos=\(standaloneArc.arc.position)")
+    let appearWin = NSWindow(contentRect: NSRect(x: -10000, y: -10000, width: 40, height: 40),
+                             styleMask: [.borderless], backing: .buffered, defer: false)
+    let darkApp = NSAppearance(named: .darkAqua)!
+    appearWin.appearance = darkApp
+    let preAttachArc = Spinner.Arc(frame: NSRect(x: 0, y: 0, width: 10, height: 10))
+    let prevApp = NSApp.appearance
+    NSApp.appearance = NSAppearance(named: .aqua)
+    preAttachArc.color = LmuxTokens.Colors.stateRunning
+    let expectedDarkStroke = {
+        var cg: CGColor?
+        darkApp.performAsCurrentDrawingAppearance { cg = LmuxTokens.Colors.stateRunning.nsColor.cgColor }
+        return cg
+    }()
+    appearWin.contentView?.addSubview(preAttachArc)
+    NSApp.appearance = prevApp
+    let strokeMatches: Bool = {
+        guard let a = preAttachArc.arc.strokeColor?.components,
+              let b = expectedDarkStroke?.components, a.count == b.count else { return false }
+        return zip(a, b).allSatisfy { abs($0 - $1) < 0.005 }
+    }()
+    r.check("Spinner.Arc 掛上視窗後更新 strokeColor 與視窗外觀及 contentsScale",
+            strokeMatches
+            && preAttachArc.arc.contentsScale == appearWin.backingScaleFactor,
+            "stroke=\(String(describing: preAttachArc.arc.strokeColor)) expected=\(String(describing: expectedDarkStroke)) scale=\(preAttachArc.arc.contentsScale) winScale=\(appearWin.backingScaleFactor)")
+
     c.reduceMotionOverride = false
     c.updatePulseMotion()
     ws = await stageTabWorkspaces(c, [("R", 2)])
@@ -379,7 +430,18 @@ func runSidebarTabs() async -> Int32 {
     await settle()
     let spinsCollapsed = spinningViews(c)
     r.check("收合：workspace 列有 1 個轉圈圖示", spinsCollapsed == 1, "\(spinsCollapsed)")
-    await clickDisclosure(rw)
+    c.toggleTabsExpanded(rw)
+    await sleepMs(150)
+    let arcsBeforeLayout = spinnerArcs(in: host)
+    r.check("展開後（未強制 layoutSubtreeIfNeeded）：所有 Spinner.Arc 皆有 path、strokeColor 與正確 scale",
+            arcsBeforeLayout.count == 2 && arcsBeforeLayout.allSatisfy {
+                $0.arc.superlayer === $0.layer
+                && $0.arc.path != nil
+                && $0.arc.strokeColor != nil
+                && $0.arc.bounds.width >= 10
+                && $0.arc.contentsScale == (host.window?.backingScaleFactor ?? $0.arc.contentsScale)
+            },
+            "count=\(arcsBeforeLayout.count) details=\(arcsBeforeLayout.map { "pathNil=\($0.arc.path == nil),strokeNil=\($0.arc.strokeColor == nil),bounds=\($0.arc.bounds),scale=\($0.arc.contentsScale)" })")
     r.check("展開：workspace 列照常轉圈，進行中的 tab 的 Tab 子列也轉圈（共 2 個）", spinningViews(c) == 2, "\(spinningViews(c))")
 
     // ------------------------------------------------------------- 截圖（給人看；不是檢查）
