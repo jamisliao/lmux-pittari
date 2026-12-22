@@ -36,7 +36,7 @@ If the main assertion is `toHaveBeenCalledWith`, rewrite to assert on the functi
   - `StateGlyph(display: .idle)` renders `Circle().stroke(T.Colors.textTertiary.color, lineWidth: 1).frame(width: 6, height: 6)` inside the 12×12 slot.
   - `StateIndicator.plain` renders `Badge(count: unread)` for any `AgentDisplay` when `unread > 0`, otherwise `StateGlyph`.
 
-- [ ] **Step 1: Update render and content checks in `App/Sources/lmux-apptest/SidebarTabs.swift` (RED)**
+- [x] **Step 1: Update render and content checks in `App/Sources/lmux-apptest/SidebarTabs.swift` (RED)**
 
   - In `tab tree: content` (`SidebarTabs.swift:178-184`), update line 178 description to `閒置的 tab：狀態為 idle`, and exercise an unfocused terminal pane with `done.unread = 2` (resetting `done.unread = 0` after the check) through `t.tabItems(selected: true)` to verify `item(done)?.unread == 2` while `item(idle)?.unread == 0`.
   - In `tab tree: render` annotation header (`SidebarTabs.swift:248-252`), add:
@@ -46,12 +46,12 @@ If the main assertion is `toHaveBeenCalledWith`, rewrite to assert on the functi
     - `預覽 tab 的 Tab 子列沒有狀態圖示` — preview `SidebarTabChildRow` trailing slice has no visible pixels, both with `display: .idle, unread: 0` and with `display: .done(nil), unread: 2`.
     - `有未讀通知的終端機 tab 以未讀數字徽章取代狀態圖示` — assert `Badge(count: 2)` itself renders visible pixels in both light and dark modes; for all five states (`idle`, `running(nil)`, `done(nil)`, `failed(nil)`, `needsInput(nil)`) plus `.running(nil)` with `waiting: true`, verify `StateIndicator(display: state, unread: 2, pulse: false, reduceMotion: true, waiting: waiting)` equals `Badge(count: 2)` and differs from `unread: 0`; also render a terminal `SidebarTabChildRow` with `display: .done(nil), unread: 2` and verify it differs from `unread: 0` and has visible trailing pixels.
 
-- [ ] **Step 2: Run `--sidebar-tabs` to confirm the new checks fail before production changes**
+- [x] **Step 2: Run `--sidebar-tabs` to confirm the new checks fail before production changes**
 
   Run: `App/scripts/apptest.sh --sidebar-tabs`
   Expected: FAIL on the idle hollow circle check and `.running` / `.done` / `.failed` unread badge replacement checks.
 
-- [ ] **Step 3: Implement minimal change in `App/Sources/LmuxUI/Sidebar.swift`**
+- [x] **Step 3: Implement minimal change in `App/Sources/LmuxUI/Sidebar.swift`**
 
   In `StateIndicator` (`App/Sources/LmuxUI/Sidebar.swift:542-571`), update the doc comment for `unread` and replace the `switch display` inside `plain` with:
   ```swift
@@ -68,7 +68,7 @@ If the main assertion is `toHaveBeenCalledWith`, rewrite to assert on the functi
       .frame(width: 6, height: 6)
   ```
 
-- [ ] **Step 4: Run `--sidebar-tabs` and Beat lint checks**
+- [x] **Step 4: Run `--sidebar-tabs` and Beat lint checks**
 
   Run:
   ```bash
@@ -77,7 +77,7 @@ If the main assertion is `toHaveBeenCalledWith`, rewrite to assert on the functi
   ```
   Expected: `--sidebar-tabs` exits 0 and `--sidebar-tabs-restore` exits 0 (`5/5` checks passed); `lint-features.mjs` reports 0 errors and 0 warnings.
 
-- [ ] **Step 5: Commit implementation and tests**
+- [x] **Step 5: Commit implementation and tests**
 
   ```bash
   git add App/Sources/LmuxUI/Sidebar.swift App/Sources/lmux-apptest/SidebarTabs.swift

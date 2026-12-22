@@ -132,6 +132,7 @@ func runSidebarTabs() async -> Int32 {
     // @scenario: 分割出來的 tab 也列在同一層
     // @scenario: Tab 子列顯示 tab 的類型與標題
     // @scenario: Tab 子列顯示該 tab 自己的 agent 狀態
+    // @scenario: 有未讀通知的終端機 tab 以未讀數字徽章取代狀態圖示
     // @scenario: 預覽 tab 的 Tab 子列沒有狀態圖示
     // @scenario: 只有 focused tab 的 Tab 子列有標示
     r.section = "tab tree: content"
@@ -175,13 +176,20 @@ func runSidebarTabs() async -> Int32 {
     r.check("進行中的 tab：Tab 子列是進行中", isRunning(item(run)?.display), "\(String(describing: item(run)?.display))")
     r.check("完成的 tab：Tab 子列是完成", isDone(item(done)?.display), "\(String(describing: item(done)?.display))")
     r.check("等待回應的 tab：Tab 子列是等待回應", isNeedsInput(item(need)?.display), "\(String(describing: item(need)?.display))")
-    r.check("閒置的 tab：沒有狀態", item(idle)?.display == .idle)
+    r.check("閒置的 tab：狀態為 idle", item(idle)?.display == .idle)
     r.check("預覽 tab：沒有狀態，也沒有未讀數", item(pv)?.display == .idle && item(pv)?.unread == 0)
 
     let marked = t.tabItems(selected: true).filter(\.focused).map(\.id)
     r.check("選取中的 workspace：只有 focused tab 的 Tab 子列有標示", marked == [idle.id], "\(marked)")
     r.check("…有標示的那一列不顯示未讀數", item(idle)?.unread == 0)
     r.check("沒選取的 workspace：Tab 子列都沒有標示", t.tabItems(selected: false).allSatisfy { !$0.focused })
+    done.unread = 2
+    idle.unread = 2
+    r.check("未讀數傳遞：未 focus 的完成 tab 保留未讀數，focused tab 歸零",
+            item(done)?.unread == 2 && item(idle)?.unread == 0,
+            "done=\(item(done)?.unread ?? -1) idle=\(item(idle)?.unread ?? -1)")
+    done.unread = 0
+    idle.unread = 0
 
     // ------------------------------------------------------------- 點 Tab 子列
     // @feature: sidebar-tab-tree.feature
@@ -248,16 +256,37 @@ func runSidebarTabs() async -> Int32 {
     // @feature: sidebar-tab-tree.feature
     // @scenario: Tab 子列顯示 tab 的類型與標題
     // @scenario: Tab 子列顯示該 tab 自己的 agent 狀態
+    // @scenario: 有未讀通知的終端機 tab 以未讀數字徽章取代狀態圖示
     // @scenario: 預覽 tab 的 Tab 子列沒有狀態圖示
     // @scenario: 只有 focused tab 的 Tab 子列有標示
     r.section = "tab tree: render"
     let anyPane = z.panes[0]
     /// 把一列 Tab 子列畫到畫面外，回傳像素。
+    func shotRep<V: View>(_ view: V, size: NSSize, dark: Bool = false) -> NSBitmapImageRep? {
+        let v = NSHostingView(rootView: view.frame(width: size.width, height: size.height))
+        v.frame = NSRect(origin: .zero, size: size)
+        let holder = NSWindow(contentRect: NSRect(x: -10000, y: -10000, width: size.width, height: size.height),
+                              styleMask: [.borderless], backing: .buffered, defer: false)
+        holder.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+        holder.contentView = v
+        v.layoutSubtreeIfNeeded()
+        guard let rep = v.bitmapImageRepForCachingDisplay(in: v.bounds) else { return nil }
+        v.cacheDisplay(in: v.bounds, to: rep)
+        return rep
+    }
     func shot(preview: Bool, _ display: AgentDisplay, focused: Bool = false) -> Data? {
         let item = SidebarTabItem(id: anyPane.id, title: "x", isPreview: preview, display: display, waiting: false,
                                   unread: 0, focused: focused, closable: true)
         return renderBytes(SidebarTabChildRow(item: item, pane: anyPane, hover: false, controller: c),
                            size: NSSize(width: 240, height: LmuxTokens.Layout.tabChildRowHeight), dark: false)
+    }
+    func hasVisiblePixels(_ rep: NSBitmapImageRep, xRange: Range<Int>) -> Bool {
+        for y in 0..<rep.pixelsHigh {
+            for x in xRange {
+                if (rep.colorAt(x: x, y: y)?.alphaComponent ?? 0) > 0.05 { return true }
+            }
+        }
+        return false
     }
     let plain = shot(preview: false, .idle)
     r.check("完成的終端機 tab 畫出來與閒置的不同（有 ✓）", plain != nil && shot(preview: false, .done(nil)) != plain)
@@ -265,6 +294,78 @@ func runSidebarTabs() async -> Int32 {
     r.check("預覽 tab 的類型圖示與終端機 tab 的不同", shot(preview: true, .idle) != plain)
     r.check("預覽 tab 不畫狀態圖示（給它完成狀態，畫出來仍與閒置相同）", shot(preview: true, .done(nil)) == shot(preview: true, .idle))
     r.check("有標示的那一列畫出來與沒有標示的不同", shot(preview: false, .idle, focused: true) != plain)
+    for dark in [false, true] {
+        let mode = dark ? "dark" : "light"
+        let glyphSize = NSSize(width: 12, height: 12)
+        let idleRep = shotRep(StateGlyph(display: .idle), size: glyphSize, dark: dark)
+        let needRep = shotRep(StateGlyph(display: .needsInput(nil)), size: glyphSize, dark: dark)
+        let idleHollow: Bool = {
+            guard let rep = idleRep else { return false }
+            let centerAlpha = rep.colorAt(x: rep.pixelsWide / 2, y: rep.pixelsHigh / 2)?.alphaComponent ?? 1
+            return centerAlpha < 0.05 && hasVisiblePixels(rep, xRange: 0..<rep.pixelsWide)
+        }()
+        let needFilled: Bool = {
+            guard let rep = needRep else { return false }
+            return (rep.colorAt(x: rep.pixelsWide / 2, y: rep.pixelsHigh / 2)?.alphaComponent ?? 0) > 0.5
+        }()
+        r.check("閒置狀態圖示 (\(mode)) 畫出空心圓（有邊框、中心透明）", idleHollow)
+        r.check("等待回應狀態圖示 (\(mode)) 維持實心點（中心不透明）", needFilled)
+    }
+    let rowSize = NSSize(width: 240, height: LmuxTokens.Layout.tabChildRowHeight)
+    let idleRowItem = SidebarTabItem(id: anyPane.id, title: "x", isPreview: false, display: .idle, waiting: false,
+                                     unread: 0, focused: false, closable: true)
+    let previewRowItem = SidebarTabItem(id: anyPane.id, title: "x", isPreview: true, display: .idle, waiting: false,
+                                        unread: 0, focused: false, closable: true)
+    let idleRowTrailingDrawn = shotRep(SidebarTabChildRow(item: idleRowItem, pane: anyPane, hover: false, controller: c),
+                                       size: rowSize).map { hasVisiblePixels($0, xRange: ($0.pixelsWide * 5 / 6)..<$0.pixelsWide) } ?? false
+    let previewRowTrailingDrawn = shotRep(SidebarTabChildRow(item: previewRowItem, pane: anyPane, hover: false, controller: c),
+                                          size: rowSize).map { hasVisiblePixels($0, xRange: ($0.pixelsWide * 5 / 6)..<$0.pixelsWide) } ?? true
+    r.check("閒置的終端機 tab 列尾端有畫出空心圓", idleRowTrailingDrawn)
+    r.check("預覽 tab 列尾端沒有畫出狀態圖示", !previewRowTrailingDrawn)
+
+    // @scenario: 有未讀通知的終端機 tab 以未讀數字徽章取代狀態圖示
+    let badgeSize = NSSize(width: 24, height: 20)
+    let allStates: [(String, AgentDisplay, Bool)] = [
+        ("idle", .idle, false),
+        ("running", .running(nil), false),
+        ("running-waiting", .running(nil), true),
+        ("done", .done(nil), false),
+        ("failed", .failed(nil), false),
+        ("needsInput", .needsInput(nil), false),
+    ]
+    for dark in [false, true] {
+        let mode = dark ? "dark" : "light"
+        let expectedBadge = renderBytes(Badge(count: 2), size: badgeSize, dark: dark)
+        let badgeVisible = shotRep(Badge(count: 2), size: badgeSize, dark: dark)
+            .map { hasVisiblePixels($0, xRange: 0..<$0.pixelsWide) } ?? false
+        r.check("未讀徽章 (\(mode)) 本身有畫出可見像素", expectedBadge != nil && badgeVisible)
+        for (label, state, waiting) in allStates {
+            let withUnread = renderBytes(StateIndicator(display: state, unread: 2, pulse: false, reduceMotion: true, waiting: waiting),
+                                         size: badgeSize, dark: dark)
+            let withoutUnread = renderBytes(StateIndicator(display: state, unread: 0, pulse: false, reduceMotion: true, waiting: waiting),
+                                            size: badgeSize, dark: dark)
+            r.check("未讀數 > 0 (\(label), \(mode))：以未讀徽章取代狀態圖示",
+                    expectedBadge != nil && withUnread == expectedBadge && withUnread != withoutUnread)
+        }
+    }
+    let doneReadItem = SidebarTabItem(id: anyPane.id, title: "x", isPreview: false, display: .done(nil), waiting: false,
+                                      unread: 0, focused: false, closable: true)
+    let doneUnreadItem = SidebarTabItem(id: anyPane.id, title: "x", isPreview: false, display: .done(nil), waiting: false,
+                                        unread: 2, focused: false, closable: true)
+    let doneReadBytes = renderBytes(SidebarTabChildRow(item: doneReadItem, pane: anyPane, hover: false, controller: c),
+                                    size: rowSize, dark: false)
+    let doneUnreadRep = shotRep(SidebarTabChildRow(item: doneUnreadItem, pane: anyPane, hover: false, controller: c),
+                                size: rowSize, dark: false)
+    let doneUnreadBytes = renderBytes(SidebarTabChildRow(item: doneUnreadItem, pane: anyPane, hover: false, controller: c),
+                                      size: rowSize, dark: false)
+    let doneUnreadTrailing = doneUnreadRep.map { hasVisiblePixels($0, xRange: ($0.pixelsWide * 5 / 6)..<$0.pixelsWide) } ?? false
+    r.check("完成的終端機 tab 列有未讀數時與無未讀數不同且尾端有畫出徽章",
+            doneReadBytes != nil && doneUnreadBytes != nil && doneUnreadBytes != doneReadBytes && doneUnreadTrailing)
+    let previewUnreadItem = SidebarTabItem(id: anyPane.id, title: "x", isPreview: true, display: .done(nil), waiting: false,
+                                           unread: 2, focused: false, closable: true)
+    let previewUnreadTrailingDrawn = shotRep(SidebarTabChildRow(item: previewUnreadItem, pane: anyPane, hover: false, controller: c),
+                                               size: rowSize).map { hasVisiblePixels($0, xRange: ($0.pixelsWide * 5 / 6)..<$0.pixelsWide) } ?? true
+    r.check("預覽 tab 即使有未讀數也不畫徽章或狀態圖示", !previewUnreadTrailingDrawn)
 
     ws = await stageTabWorkspaces(c, [("A", 2), ("B", 2)])
     c.toggleTabsExpanded(ws[0])

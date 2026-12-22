@@ -541,7 +541,7 @@ public struct WorkspaceStatusPill: View {
 /// The one state indicator in a row's trailing 12×12 slot.
 struct StateIndicator: View {
     let display: AgentDisplay
-    /// Unread alerts (0 on the selected row): a needs-input row shows the badge instead of the dot.
+    /// Unread alerts (0 on the focused tab row): replaces the state glyph with the count badge.
     let unread: Int
     /// Left unattended: the indicator breathes (accent check, a soft accent halo behind it), or a
     /// static accent ring under Reduce Motion.
@@ -561,12 +561,9 @@ struct StateIndicator: View {
     }
 
     @ViewBuilder private var plain: some View {
-        switch display {
-        case .needsInput where unread > 0:
+        if unread > 0 {
             Badge(count: unread)
-        case .idle where unread > 0:
-            Badge(count: unread)
-        default:
+        } else {
             StateGlyph(display: display, emphasized: unattended, waiting: waiting)
         }
     }
@@ -598,7 +595,9 @@ struct StateGlyph: View {
                 Image(systemName: "xmark").font(.system(size: 10, weight: .bold))
                     .foregroundStyle(T.Colors.stateFailed.color)
             case .idle:
-                EmptyView()
+                Circle()
+                    .stroke(T.Colors.textTertiary.color, lineWidth: 1)
+                    .frame(width: 6, height: 6)
             }
         }
         .frame(width: 12, height: 12)
