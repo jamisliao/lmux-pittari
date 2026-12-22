@@ -76,6 +76,10 @@ _Avoid_: running、working、busy、執行中
 tab 的 agent 回合已結束、結果等使用者看的狀態（sidebar 顯示 ✓）。
 _Avoid_: done、結束
 
+**失敗**:
+tab 的 agent 回合或任務以失敗結束的狀態（**Tab 子列**顯示 ×）。
+_Avoid_: failed、error、錯誤
+
 **等待回應**:
 tab 裡的 agent 停下來等使用者回答或核准的狀態。
 _Avoid_: 待回應、待輸入、needs input、等待確認
