@@ -1,9 +1,9 @@
 name: tab-child-idle-glyph-and-unread-badge
 created: 2026-12-22
-phase: gherkin
+phase: implement
 preset: minimal
 pipeline:
   proposal: { status: skipped }
   gherkin: { status: done, modified: ["beat/features/sidebar-tab-tree/sidebar-tab-tree.feature"] }
   design: { status: skipped }
-  tasks: { status: pending }
+  tasks: { status: done }
