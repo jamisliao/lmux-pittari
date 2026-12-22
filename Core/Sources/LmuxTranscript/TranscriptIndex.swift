@@ -289,8 +289,7 @@ public final class TranscriptIndex: @unchecked Sendable {
         } else {
             return false
         }
-        let trimmed = text.drop { $0.isWhitespace }
-        return !Transcript.nonPromptPrefixes.contains { trimmed.hasPrefix($0) }
+        return !Transcript.isNonHumanPromptText(text)
     }
 
     /// `[Request interrupted by user]` / `… for tool use]`, as a string or a text block.

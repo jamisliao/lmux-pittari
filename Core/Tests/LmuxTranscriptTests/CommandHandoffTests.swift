@@ -712,4 +712,13 @@ final class CommandHandoffTests: XCTestCase {
         let decoded = try JSONDecoder().decode(CommandHandoffTrace.self, from: data)
         XCTAssertEqual(decoded, extraction.trace)
     }
+
+    func testIsNonHumanPromptTextMatchesSystemAndTaskNotificationPrefixes() {
+        XCTAssertTrue(Transcript.isNonHumanPromptText("<task-notification>\n<task-id>a1</task-id>\n</task-notification>"))
+        XCTAssertTrue(Transcript.isNonHumanPromptText("  \n<task-notification>done</task-notification>"))
+        XCTAssertTrue(Transcript.isNonHumanPromptText("<local-command-caveat>cmd</local-command-caveat>"))
+        XCTAssertTrue(Transcript.isNonHumanPromptText("[Request interrupted by user]"))
+        XCTAssertFalse(Transcript.isNonHumanPromptText("你用一個 subagent 在 review 一次"))
+        XCTAssertFalse(Transcript.isNonHumanPromptText("請處理 <task-notification> 的 bug"))
+    }
 }

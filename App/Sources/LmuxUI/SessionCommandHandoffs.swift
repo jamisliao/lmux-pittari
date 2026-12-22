@@ -50,6 +50,7 @@ public struct SessionCommandHandoffState: Equatable, Sendable {
     public var generation: UInt64 = 0
     public var turnGeneration: UInt64 = 0
     public var previousTurnUUID: String?
+    public var previousReplyVersion: String?
     public var completedTurnUUID: String?
     public var completedTurnIndex: Int?
     public var completedAtUptime: TimeInterval?
@@ -63,6 +64,7 @@ public struct SessionCommandHandoffState: Equatable, Sendable {
             || transcriptPath != nil
             || turnGeneration != 0
             || previousTurnUUID != nil
+            || previousReplyVersion != nil
             || completedTurnUUID != nil
             || completedTurnIndex != nil
             || completedAtUptime != nil
@@ -83,6 +85,7 @@ public struct SessionCommandHandoffState: Equatable, Sendable {
         self.transcriptPath = transcriptPath
         turnGeneration = 0
         previousTurnUUID = nil
+        previousReplyVersion = nil
         completedTurnUUID = nil
         completedTurnIndex = nil
         completedAtUptime = nil
@@ -99,6 +102,7 @@ public struct SessionCommandHandoffState: Equatable, Sendable {
             transcriptPath = path
             turnGeneration = 0
             previousTurnUUID = nil
+            previousReplyVersion = nil
             completedTurnUUID = nil
             completedTurnIndex = nil
             completedAtUptime = nil
@@ -110,7 +114,8 @@ public struct SessionCommandHandoffState: Equatable, Sendable {
     public mutating func noteUserPromptSubmit(
         sessionID: String?,
         transcriptPath: String?,
-        existingLastTurnUUID: String?
+        existingLastTurnUUID: String?,
+        existingLastReplyVersion: String? = nil
     ) {
         if let sessionID, !sessionID.isEmpty, self.sessionID == nil {
             self.sessionID = sessionID
@@ -119,7 +124,13 @@ public struct SessionCommandHandoffState: Equatable, Sendable {
         if let transcriptPath, !transcriptPath.isEmpty {
             noteTranscriptPath(transcriptPath)
         }
-        previousTurnUUID = existingLastTurnUUID ?? completedTurnUUID ?? previousTurnUUID
+        if let existingLastTurnUUID {
+            previousTurnUUID = existingLastTurnUUID
+            previousReplyVersion = existingLastReplyVersion
+        } else if let completedTurnUUID {
+            previousTurnUUID = completedTurnUUID
+            previousReplyVersion = replyVersion
+        }
         turnGeneration &+= 1
         completedTurnUUID = nil
         completedTurnIndex = nil
@@ -150,6 +161,7 @@ public struct SessionCommandHandoffState: Equatable, Sendable {
         transcriptPath = nil
         turnGeneration = 0
         previousTurnUUID = nil
+        previousReplyVersion = nil
         completedTurnUUID = nil
         completedTurnIndex = nil
         completedAtUptime = nil
@@ -300,7 +312,8 @@ extension LmuxController {
 
         if pane.commandHandoffs.turnGeneration > 0,
            let previousUUID = pane.commandHandoffs.previousTurnUUID,
-           lastTurn.uuid == previousUUID {
+           lastTurn.uuid == previousUUID,
+           Self.commandHandoffReplyVersion(for: lastTurn) == pane.commandHandoffs.previousReplyVersion {
             if tracker?.awaitingTurnReply == true {
                 scheduleCommandHandoffReload(pane, path: path)
             }
