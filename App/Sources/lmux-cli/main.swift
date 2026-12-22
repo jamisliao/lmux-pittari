@@ -12,8 +12,8 @@
 //                                   inspect this workspace's right Inspector terminal state
 //   lmux inspector open [--background] [--json] [--workspace ID]
 //                                   launch/reveal this workspace's Inspector terminal without stealing focus
-//   lmux inspector read [--lines N | --viewport | --all] [--json] [--workspace ID]
-//                                   read plain-text output (capped at trailing 10,000 rows / 1 MiB UTF-8)
+//   lmux inspector read [--raw] [--lines N | --viewport | --all] [--json] [--workspace ID]
+//                                   read output redacted locally by default (--raw returns unredacted; capped at trailing 10,000 rows / 1 MiB UTF-8)
 //   lmux inspector send [--background] [--no-open] [--workspace ID] [--] TEXT
 //                                   type text/keys ("\n", "\x03", ...) into this workspace's Inspector terminal
 //                                   (--workspace is only for external callers when allowExternalSend is enabled)
@@ -36,8 +36,9 @@ func usage() -> Never {
            lmux ask (--spec PATH|- | --wait ID) [--timeout SECS] [--pane ID] [--lenient]
            lmux inspector status [--json] [--workspace ID]
            lmux inspector open [--background] [--json] [--workspace ID]
-           lmux inspector read [--lines N | --viewport | --all] [--json] [--workspace ID]
+           lmux inspector read [--raw] [--lines N | --viewport | --all] [--json] [--workspace ID]
            lmux inspector send [--background] [--no-open] [--workspace ID] [--] TEXT
+             (inspector read redacts sensitive output by default; --raw returns unredacted output)
              (--workspace is for external callers when allowExternalSend is enabled; read caps at trailing 10,000 rows / 1 MiB)
 
     """.utf8))
@@ -195,10 +196,10 @@ func readResponse(_ fd: Int32, timeout: Double?) -> [String: Any]? {
     return (try? JSONSerialization.jsonObject(with: resp) as? [String: Any]) ?? [:]
 }
 
-func request(_ obj: [String: Any]) -> [String: Any] {
+func request(_ obj: [String: Any], timeout: Double = 5) -> [String: Any] {
     let fd = connectAndSend(obj)
     defer { close(fd) }
-    guard let r = readResponse(fd, timeout: 5), !r.isEmpty else { fail("no response from lmux") }
+    guard let r = readResponse(fd, timeout: timeout), !r.isEmpty else { fail("no response from lmux") }
     return r
 }
 
@@ -396,14 +397,18 @@ func inspector(_ args: ArraySlice<String>) -> Never {
         if let ws = o["--workspace"], !ws.isEmpty { req["workspace"] = ws }
     case "read":
         let (o, rest) = parse(tail, options: ["--lines", "--workspace"])
-        guard rest.allSatisfy({ $0 == "--viewport" || $0 == "--all" || $0 == "--json" }) else { usage() }
+        guard rest.allSatisfy({ $0 == "--viewport" || $0 == "--all" || $0 == "--json" || $0 == "--raw" }) else { usage() }
         jsonOutput = rest.contains("--json")
+        let rawMode = rest.contains("--raw")
         let viewport = rest.contains("--viewport")
         let all = rest.contains("--all")
         if (viewport ? 1 : 0) + (all ? 1 : 0) + (o["--lines"] != nil ? 1 : 0) > 1 {
             fail("inspector read accepts at most one of --lines, --viewport, or --all")
         }
         req = ["cmd": "inspector-read"]
+        if rawMode {
+            req["raw"] = true
+        }
         if viewport {
             req["mode"] = "viewport"
         } else if all {
@@ -468,7 +473,9 @@ func inspector(_ args: ArraySlice<String>) -> Never {
         usage()
     }
     if let token = currentPaneToken() { req["token"] = token }
-    let r = request(req)
+    let requestTimeout: Double = (sub == "read" && (req["raw"] as? Bool) != true) ? 30 : 5
+    let r = request(req, timeout: requestTimeout)
+    if r["gone"] as? Bool == true { fail("lmux terminated before inspector \(sub) completed") }
     guard r["ok"] as? Bool == true else { fail(r["error"] as? String ?? "inspector \(sub) failed") }
     if jsonOutput {
         var out = r
@@ -491,6 +498,19 @@ func inspector(_ args: ArraySlice<String>) -> Never {
     case "open":
         print("inspector open \(clean(r["workspace"]))")
     case "read":
+        let rawRequested = (req["raw"] as? Bool) == true
+        if let redaction = r["redaction"] as? [String: Any],
+           let mode = redaction["mode"] as? String {
+            if mode == "regex-only" {
+                let reason = (redaction["fallbackReason"] as? String).flatMap { $0.isEmpty ? nil : clean($0) }
+                let detail = reason.map { "regex-only: \($0)" } ?? "regex-only"
+                FileHandle.standardError.write(Data("lmux: semantic redaction degraded (\(detail))\n".utf8))
+            } else if !rawRequested && mode != "hybrid" {
+                FileHandle.standardError.write(Data("lmux: warning: unexpected redaction mode (\(clean(mode)))\n".utf8))
+            }
+        } else if !rawRequested {
+            FileHandle.standardError.write(Data("lmux: warning: redaction metadata missing from inspector read response\n".utf8))
+        }
         let text = clean(r["text"], keepNewlines: true)
         if !text.isEmpty {
             if text.hasSuffix("\n") {

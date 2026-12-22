@@ -28,6 +28,7 @@ App/scripts/apptest.sh --quick   # main pass only (incl. preview checks); script
 App/scripts/apptest.sh --preview # Markdown/HTML/plain-text preview suite alone (preview-check, WKWebView checks, preview UI)
 App/scripts/apptest.sh --liquid-glass # Liquid Glass chrome, telemetry, workbench, and layout-restore checks
 App/scripts/apptest.sh --statusline   # Claude bridge, Agent HUD quota and mounted window checks
+App/scripts/apptest.sh --inspector-redaction # Inspector read two-layer local redaction behavior & CLI smoke checks
 App/scripts/apptest.sh --agy-native   # Antigravity OSC 7501 approval with the installed agy and a local Gemini mock
 App/scripts/apptest.sh --screenshots DIR   # + DIR/p1-*.png, DIR/p2-*.png, dark and light (offscreen render)
 App/scripts/apptest.sh --real-window [DIR] # CI ONLY (refuses unless GITHUB_ACTIONS=true): VISIBLE window driven by real
@@ -60,7 +61,7 @@ App/scripts/readme.sh hero       # site hero video (2000 px, H.264 CRF 21 / VP9 
 | `LmuxTerminal` | libghostty runtime + `SurfaceView` (adapted from Ghostty, MIT) |
 | `LmuxTokens` | design tokens (`App/Sources/LmuxTokens/Tokens.swift`) |
 | `LmuxNotificationBar` | sidebar bottom Inbox & notification cards (`NotificationBarPlugin`, `BarLayout`, collapse/drag-threshold persistence, card rendering) |
-| `LmuxUI` | window, unified glass titlebar, sidebar, workspaces/splits (`Pane Tab Strip`), Right Inspector (`InspectorPreviewPane` / `InspectorDigestView` / `InspectorTraceView` / Terminal), keyboard focus routing between the Inspector shell and the central pane, Window Footer, optional-`surface` panes (`Pane.Content`: terminal or Markdown/HTML/plain-text `PreviewView`), dual-track `⌘`-click open menu, `AgentTelemetryStore`, `GitDiffService`, persistence, CLI socket, hooks onboarding |
+| `LmuxUI` | window, unified glass titlebar, sidebar, workspaces/splits (`Pane Tab Strip`), Right Inspector (`InspectorPreviewPane` / `InspectorDigestView` / `InspectorTraceView` / Terminal), keyboard focus routing between the Inspector shell and the central pane, Window Footer, optional-`surface` panes (`Pane.Content`: terminal or Markdown/HTML/plain-text `PreviewView`), dual-track `⌘`-click open menu, `AgentTelemetryStore`, `GitDiffService`, `InspectorOutputRedactor` (two-layer local read redaction: `InspectorRedactionTypes`, `Layer1RegexRedactor` / `Layer1Scanners` / `Layer1RedactionRules` / `Layer1HostScanner` / `Layer1Fields` / `Layer1CredentialCopies`, `Layer2SemanticRedactor` / `RedactionInferenceGate`, `SemanticSpanApplier`), persistence, CLI socket, hooks onboarding |
 | `lmux` | the app (`main.swift` only) |
 | `lmux-cli` | the `lmux` command, bundled as `Contents/Resources/bin/lmux` (on PATH inside panes) |
 | `lmux-apptest`, `lmux-imetest` | headless harnesses |
@@ -261,6 +262,9 @@ App/scripts/readme.sh hero       # site hero video (2000 px, H.264 CRF 21 / VP9 
   process that leaves the pane's terminal (`setsid`) counts as outside.
   The Inspector terminal has no pane token. Its controlling TTY identifies it for both `send` and
   `ask-create`. Requests from that TTY to a central pane require both external-send and cross-pane permission.
+  `lmux inspector read [--raw] [--lines N | --viewport | --all] [--json]` applies local two-layer redaction
+  (deterministic regex/env + Apple FoundationModels semantic scan with graceful fallback) by default; pass `--raw`
+  to return unredacted output (password-input protection still rejects both).
 
 ## Environment
 
