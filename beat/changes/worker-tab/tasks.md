@@ -1166,7 +1166,7 @@ libghostty 每隔一段時間看一次 tty，發現「收整行、不回顯」�
 - Consumes: `SurfaceView.ttyPath`（private，同檔）
 - Produces: `SurfaceView.asksForPassword: Bool`；測試共用 `startPasswordPrompt(_:_:) async -> Bool`、`endPasswordPrompt(_:_:) async -> Bool`
 
-- [ ] **Step 1: 寫失敗測試**
+- [x] **Step 1: 寫失敗測試**
 
 `WorkerTabsSend.swift`：
 
@@ -1210,12 +1210,12 @@ func checkHiddenPasswordPrompt(_ b: WorkerBench) async {
 
 `runWorkerTabs` 加 `await checkHiddenPasswordPrompt(b)`。
 
-- [ ] **Step 2: 跑到失敗**
+- [x] **Step 2: 跑到失敗**
 
 Run: `cd App && scripts/apptest.sh --worker-tabs`
 Expected: build 失敗，`value of type 'SurfaceView' has no member 'asksForPassword'`。
 
-- [ ] **Step 3: 實作**
+- [x] **Step 3: 實作**
 
 ```swift
     /// lmux: the program in this terminal is reading a password now: its tty takes whole lines and
@@ -1234,12 +1234,12 @@ Expected: build 失敗，`value of type 'SurfaceView' has no member 'asksForPass
 
 tty 開不起來或讀不到時，退回 `passwordInput`。
 
-- [ ] **Step 4: 跑到通過**
+- [x] **Step 4: 跑到通過**
 
 Run: `cd App && scripts/apptest.sh --worker-tabs`
 Expected: `RESULT: PASS`。
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add App/Sources/LmuxTerminal/SurfaceView.swift App/Sources/lmux-apptest/{WorkerTabs,WorkerTabsSend}.swift

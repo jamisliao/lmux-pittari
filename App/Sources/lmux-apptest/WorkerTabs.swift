@@ -20,6 +20,7 @@ func runWorkerTabs() async -> Int32 {
     await checkNewTabCommand(b)
     await checkWorkerMetadata(b)
     await checkWorkerRelease(b)
+    await checkHiddenPasswordPrompt(b)
     return finish(r, c)
 }
 
