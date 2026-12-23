@@ -2623,7 +2623,7 @@ git commit -m "feat(worker-tab): mark worker tabs in the sidebar"
 - Consumes: Task 6 的 `spawnedBy`／`title` 欄位
 - Produces: `printJSON(_ obj: Any, pretty: Bool = false)`：不跳脫 `/`，去掉 DEL 與 C1
 
-- [ ] **Step 1: 寫失敗測試**
+- [x] **Step 1: 寫失敗測試**
 
 ```swift
 import AppKit
@@ -2655,12 +2655,12 @@ func checkWorkerCLIOutput(_ b: WorkerBench) async {
 
 `runWorkerTabs` 加 `await checkWorkerCLIOutput(b)`。
 
-- [ ] **Step 2: 跑到失敗**
+- [x] **Step 2: 跑到失敗**
 
 Run: `cd App && scripts/apptest.sh --worker-tabs`
 Expected: `FAIL  [worker tabs: cli output] list --json：路徑不跳脫`。
 
-- [ ] **Step 3: 實作**
+- [x] **Step 3: 實作**
 
 `readResponse`：緩衝區改 `64 * 1024`，迴圈內兩處錯誤處理改成：
 
@@ -2698,12 +2698,12 @@ func printJSON(_ obj: Any, pretty: Bool = false) {
 
 `wait`（第 237-238 行）與 `list`（第 574-575 行）自己組 JSON 的兩行，分別改成 `printJSON(out, pretty: true)` 與 `printJSON(wss, pretty: true)`。`request(req)` 之後的錯誤改成 `fail(clean(r["error"] ?? "failed", keepNewlines: true))`。
 
-- [ ] **Step 4: 跑到通過**
+- [x] **Step 4: 跑到通過**
 
 Run: `cd App && scripts/apptest.sh --worker-tabs && scripts/apptest.sh --agents && scripts/apptest.sh --quick`
 Expected: 三次都沒有 `FAIL`（`--quick` 含 66 KB 的 `list`）。
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add App/Sources/lmux-cli/main.swift App/Sources/lmux-apptest/{WorkerTabs,WorkerTabsCLI}.swift

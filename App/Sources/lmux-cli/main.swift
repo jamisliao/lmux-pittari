@@ -179,15 +179,19 @@ private func tryConnectAndSendResult(_ obj: [String: Any]) -> ConnectResult {
 func readResponse(_ fd: Int32, timeout: Double?) -> [String: Any]? {
     let deadline = timeout.map { Date().addingTimeInterval($0) }
     var resp = Data()
-    var buf = [UInt8](repeating: 0, count: 4096)
+    var buf = [UInt8](repeating: 0, count: 64 * 1024)
     while true {
         // Blocked in poll(2) until the app answers: nothing runs meanwhile, here or in the app.
         var p = pollfd(fd: fd, events: Int16(POLLIN), revents: 0)
         let ms = deadline.map { Int32(max(0, min(Double(Int32.max), $0.timeIntervalSinceNow * 1000))) } ?? -1
         let ready = poll(&p, 1, ms)
-        if ready < 0, errno == EINTR { continue }
+        if ready < 0 {
+            if errno == EINTR { continue }
+            break
+        }
         if ready == 0 { return nil }
         let n = buf.withUnsafeMutableBytes { read(fd, $0.baseAddress, $0.count) }
+        if n < 0, errno == EINTR { continue }
         if n <= 0 { break }
         resp.append(buf, count: n)
         if resp.last == 0x0A { break }
@@ -234,8 +238,7 @@ func wait(_ args: ArraySlice<String>) -> Never {
     if json {
         var out = r
         out["ok"] = nil
-        let d = (try? JSONSerialization.data(withJSONObject: out, options: [.prettyPrinted, .sortedKeys])) ?? Data()
-        print(String(decoding: d, as: UTF8.self))
+        printJSON(out, pretty: true)
     } else {
         // Then the reply of a done turn, else what the row says (the question asked, the error).
         print(clean(r["state"]))
@@ -250,8 +253,20 @@ func currentPaneToken() -> String? {
     [env["LMUX_PANE_NONCE"], env["LMUX_PANE_TOKEN"]].compactMap { $0 }.first(where: { !$0.isEmpty })
 }
 
-func printJSON(_ obj: [String: Any]) {
-    let data = (try? JSONSerialization.data(withJSONObject: obj, options: [.sortedKeys])) ?? Data("{}".utf8)
+/// `v` with its strings fit to print. JSON escapes C0 but not DEL and C1, which a terminal obeys too.
+func printable(_ v: Any) -> Any {
+    if let s = v as? String {
+        return String(String.UnicodeScalarView(s.unicodeScalars.map { (0x7F...0x9F).contains($0.value) ? "?" : $0 }))
+    }
+    if let a = v as? [Any] { return a.map(printable) }
+    if let d = v as? [String: Any] { return d.mapValues(printable) }
+    return v
+}
+
+func printJSON(_ obj: Any, pretty: Bool = false) {
+    var options: JSONSerialization.WritingOptions = [.sortedKeys, .withoutEscapingSlashes]
+    if pretty { options.insert(.prettyPrinted) }
+    let data = (try? JSONSerialization.data(withJSONObject: printable(obj), options: options)) ?? Data("{}".utf8)
     print(String(decoding: data, as: UTF8.self))
 }
 
@@ -567,12 +582,11 @@ default:
 // LMUX_PANE_NONCE (Codex can strip *TOKEN* names from what it runs); LMUX_PANE_TOKEN for one more release.
 if let t = [env["LMUX_PANE_NONCE"], env["LMUX_PANE_TOKEN"]].compactMap({ $0 }).first(where: { !$0.isEmpty }) { req["token"] = t }
 let r = request(req)
-guard r["ok"] as? Bool == true else { fail(r["error"] as? String ?? "failed") }
+guard r["ok"] as? Bool == true else { fail(clean(r["error"] ?? "failed", keepNewlines: true)) }
 if cmd == "list" {
     let wss = r["workspaces"] as? [[String: Any]] ?? []
     if args.contains("--json") {
-        let d = (try? JSONSerialization.data(withJSONObject: wss, options: [.prettyPrinted, .sortedKeys])) ?? Data()
-        print(String(decoding: d, as: UTF8.self))
+        printJSON(wss, pretty: true)
     } else {
         for ws in wss {
             print("\((ws["selected"] as? Bool) == true ? "*" : " ") workspace \(clean(ws["id"]))  \(clean(ws["title"]))")
