@@ -42,6 +42,14 @@ _Avoid_: pinned tab、固定分頁
 位於視窗統一標題列中央的玻璃膠囊元件，顯示目前選取 **workspace** 的狀態燈、名稱、Git 分支與工作目錄路徑，寬度依內容在左右標題列按鈕之間的可用空間內展開。
 _Avoid_: top pill、header chip、center pill
 
+**Worker tab**:
+由某個 **父 tab** 透過 `lmux new-tab` 在同一 **workspace** 內派出的受管子 **終端機 tab**，具有單層父子歸屬權限與輕量圖示標記，可執行 AI agent 或 shell 工作，並在歸屬解除後回復為一般 **終端機 tab**。
+_Avoid_: 子 tab、child pane、worker pane、背景工作
+
+**父 tab**:
+透過 `lmux new-tab` 在同一 **workspace** 內派出一個或多個 **Worker tab** 的來源 **終端機 tab**，對自己派出的 **Worker tab** 擁有單向讀取、輸入與關閉控制權。
+_Avoid_: 主 tab、parent pane、orchestrator tab
+
 ### 預覽
 
 **可預覽檔案**:
@@ -227,6 +235,7 @@ _Avoid_: 解析 log、debug log
 - 一個 **預覽 tab** 同一時間顯示一個 **可預覽檔案**；在預覽裡點連結換頁後，仍是同一個預覽 tab。
 - 每次 lmux 啟動對應一份 **hook 設定檔**；每個 **終端機 tab** 都指向同一份。
 - 一個 **shell 啟動檔** 最多有一個 **lmux 啟動區塊**；**Claude hook** 不在 **全域 settings** 裡，只在 **hook 設定檔** 裡。
+- 一個 **父 tab** 在同一個 **workspace** 內可同時擁有零到 16 個存活的 **Worker tab**；每個 **Worker tab** 最多屬於一個 **父 tab** 且不可再派出子 **Worker tab**。**父 tab** 關閉或任一方移至其他 **workspace** 時，**Worker tab** 立即解除歸屬並回復為一般 **終端機 tab**。
 
 ## Example dialogue
 
@@ -245,3 +254,4 @@ _Avoid_: 解析 log、debug log
 - 「文字檔」：可能指任何文字內容的檔案（含 Markdown、HTML），也可能只指不渲染、直接顯示原文的檔案。規格中後者叫 **純文字檔**；Markdown 與 HTML 雖然 macOS 也判斷為文字，不算純文字檔。系統判斷不是文字的副檔名（例如被認成影片的 `.ts`、沒有對應類型的 `.env`）也不算，即使內容是文字（2026-11-16 本機實測）。
 - 「標題」：可能指 workspace 名稱、終端機標題（OSC 0/2）或 session 標題。規格中 session 標題一律叫 **任務名稱**；workspace 的叫「workspace 名稱」。
 - 「tab 沒顯示進行中」：進行中的轉圈圖示畫在 sidebar 的 workspace 列（`App/Sources/LmuxUI/Sidebar.swift:400`）；**tab 列** 只畫等待回應／未讀徽章（`App/Sources/LmuxUI/Tabs.swift:542`）。規格中「顯示進行中」沒寫位置時指 workspace 列的轉圈圖示；指 **Tab 子列** 時要寫明「Tab 子列顯示進行中」。狀態本身屬於 **tab**。
+- 「Worker tab」與「背景子 agent／子 agent」：**子 agent** 與 **背景子 agent** 存在於單一 Claude Code session 內部；**Worker tab** 則是 lmux 中獨立的 **終端機 tab**（可執行 Claude Code、Codex、**Antigravity** 或 shell 指令），只限由 **父 tab** 透過 `lmux new-tab` 派出，手動以 `⌘T`／`+` 或外部程式開出的分頁都不是 **Worker tab**。

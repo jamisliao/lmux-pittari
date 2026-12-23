@@ -1,0 +1,9 @@
+name: worker-tab
+created: 2026-12-23
+phase: design
+preset: full
+pipeline:
+  proposal: { status: done }
+  gherkin: { status: done }
+  design: { status: done }
+  tasks: { status: pending }
