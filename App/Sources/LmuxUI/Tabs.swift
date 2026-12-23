@@ -20,14 +20,22 @@ private typealias T = LmuxTokens
 
 extension LmuxController {
     /// ⌘T / `lmux new-tab` / the strip's + / New Terminal Tab to Right: a new terminal tab in `pane`'s
-    /// leaf, right after `after` (default: the shown tab), never among the pinned ones. It starts
-    /// where a split would (`LmuxConfig.splitInherits`). `select: false` opens it behind.
+    /// leaf, right after `after` (default: the shown tab), never among the pinned ones. It starts in
+    /// `cwd`, else where a split would (`LmuxConfig.splitInherits`). `select: false` opens it behind.
+    /// `title` is locked like a rename; `spawnedBy` makes it that tab's Worker tab.
     @discardableResult
-    public func newTab(_ pane: Pane, after: Pane? = nil, command: String? = nil, program: String? = nil, select: Bool = true) -> Pane? {
+    public func newTab(_ pane: Pane, after: Pane? = nil, cwd: String? = nil, title: String? = nil, spawnedBy: Pane? = nil,
+                       command: String? = nil, program: String? = nil, select: Bool = true) -> Pane? {
         guard let ws = pane.workspace, let leaf = ws.root.find(pane) else { return nil }
         let from = after ?? leaf.shownTab ?? pane
-        let cwd = (LmuxConfig.splitInherits() ? from.cwd : nil) ?? LmuxConfig.workingDirectory()
-        let tab = makePane(cwd: cwd, initialInput: command.map { $0.hasSuffix("\n") ? $0 : $0 + "\n" }, command: program)
+        let dir = cwd ?? (LmuxConfig.splitInherits() ? from.cwd : nil) ?? LmuxConfig.workingDirectory()
+        let tab = makePane(cwd: dir, initialInput: command.map { $0.hasSuffix("\n") ? $0 : $0 + "\n" }, command: program,
+                           startHidden: !select || ws !== model.selected)
+        // (`lmux wait` right after this waits for what the command starts, not for the idle shell.)
+        if command != nil { tab.lastSentAt = Date() }
+        // Before the insert: the strip's first drawing already has both.
+        if let title { tab.titleState.setManualTitle(title) }
+        tab.spawnedByPaneID = spawnedBy?.id
         let at = (leaf.tabs.firstIndex { $0 === from } ?? leaf.tabs.count - 1) + 1
         insert(tab, into: leaf, at: at, ws, select: select)
         return tab

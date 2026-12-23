@@ -630,7 +630,7 @@ git commit -m "fix(tabs): keep keyboard focus when a background tab opens or clo
 - Consumes: `Pane.spawnedByPaneID`、`TitleState.setManualTitle(_:)`
 - Produces: 測試共用 `workerDir(_ name: String) -> String`；`newTab(_ pane: Pane, after: Pane? = nil, cwd: String? = nil, title: String? = nil, spawnedBy: Pane? = nil, command: String? = nil, program: String? = nil, select: Bool = true) -> Pane?`
 
-- [ ] **Step 1: 寫失敗測試**
+- [x] **Step 1: 寫失敗測試**
 
 ```swift
 import AppKit
@@ -680,12 +680,12 @@ func checkWorkerCreation(_ b: WorkerBench) async {
 
 `runWorkerTabs` 加 `await checkWorkerCreation(b)`。
 
-- [ ] **Step 2: 跑到失敗**
+- [x] **Step 2: 跑到失敗**
 
 Run: `cd App && scripts/apptest.sh --worker-tabs`
 Expected: build 失敗，`extra arguments at positions … in call`（`cwd`、`title`、`spawnedBy`）。
 
-- [ ] **Step 3: 實作**
+- [x] **Step 3: 實作**
 
 ```swift
     /// ⌘T / `lmux new-tab` / the strip's + / New Terminal Tab to Right: a new terminal tab in `pane`'s
@@ -711,12 +711,12 @@ Expected: build 失敗，`extra arguments at positions … in call`（`cwd`、`t
     }
 ```
 
-- [ ] **Step 4: 跑到通過**
+- [x] **Step 4: 跑到通過**
 
 Run: `cd App && scripts/apptest.sh --worker-tabs && scripts/apptest.sh --pane-tabs`
 Expected: 兩次都是 `RESULT: PASS`。
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add App/Sources/LmuxUI/Tabs.swift App/Sources/lmux-apptest/{WorkerTabs,WorkerTabsCreate}.swift
