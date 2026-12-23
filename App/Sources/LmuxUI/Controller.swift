@@ -1873,7 +1873,7 @@ public final class LmuxController: NSObject, NSWindowDelegate {
 
     // MARK: - CLI
 
-    public enum SendResult: Equatable { case sent, noSuchPane, notTerminal, crossPaneDenied, externalDenied, paneBusy, invalidToken }
+    public enum SendResult: Equatable { case sent, noSuchPane, notTerminal, crossPaneDenied, externalDenied, paneBusy, invalidToken, secureInput }
 
     private func ownsInspectorTTY(_ deviceID: UInt32) -> Bool {
         model.workspaces.contains { $0.inspectorTerminal?.ttyDeviceID == deviceID }
@@ -1886,32 +1886,25 @@ public final class LmuxController: NSObject, NSWindowDelegate {
 
     func sendDenial(to target: Pane, tokenPane: Pane?, peerPID: Int?,
                     allowExternal: Bool, allowCrossPane: Bool) -> SendResult? {
-        if tokenPane == nil, !allowExternal { return .externalDenied }
-        guard !allowCrossPane else { return nil }
-        if let tokenPane { return tokenPane === target ? nil : .crossPaneDenied }
-        guard let peerPID, let pid = pid_t(exactly: peerPID), let peer = Self.terminalPeer(pid) else { return nil }
-        // The Inspector is an input origin, not a CLI target. Its tty device stays
-        // the same when the foreground job changes.
-        if ownsInspectorTTY(peer.deviceID) {
-            return .crossPaneDenied
-        }
-        if let caller = peer.foregroundGroup.flatMap(pane(inTerminalGroup:)) {
-            return caller === target ? nil : .crossPaneDenied
-        }
-        return nil
+        let caller = tokenPane.map(ControlCaller.pane) ?? resolveCaller(token: nil, peerPID: peerPID)
+        return accessDenial(caller, to: target.id, allowExternal: allowExternal, allowCrossPane: allowCrossPane)
     }
 
-    /// `lmux send`: type text into a pane. A process inside pane X (its token) may only type into X
-    /// (unless `allowCrossPaneSend`); a caller without a valid token only when `allowExternalSend`
-    /// is on, and then still not from inside another pane (its tty says which).
+    /// `lmux send`: type text into a pane. A process inside pane X (its token) may type into X and the
+    /// Worker tabs X opened (anywhere with `allowCrossPaneSend`); a caller without a token only when
+    /// `allowExternalSend` is on, and then still not from inside another pane (its tty says which).
     public func send(text: String, toPane id: String, token: String? = nil, peerPID: Int? = nil) -> SendResult {
+        send(text: text, toPane: id, caller: resolveCaller(token: token, peerPID: peerPID))
+    }
+
+    func send(text: String, toPane id: String, caller: ControlCaller) -> SendResult {
+        if let denial = accessDenial(caller, to: id) { return denial }
         guard let p = panesByID[id] else { return .noSuchPane }
-        if let denial = sendDenial(to: p, tokenPane: pane(token: token), peerPID: peerPID,
-                                   allowExternal: allowExternalSend, allowCrossPane: allowCrossPaneSend) { return denial }
         // 預覽 tab 沒有終端機，不能打字進去（beat: preview-tab.feature）。
         guard let surface = p.surface else { return .notTerminal }
-        // lmux is driving Claude Code's rewind menu there: typed text would land in it.
-        if surface.inputHeld { return .paneBusy }
+        if surface.asksForPassword || secureKeyboardEntry { return .secureInput }
+        // lmux is driving Claude Code's rewind menu there (or about to): typed text would land in it.
+        if p.busy || surface.inputHeld { return .paneBusy }
         surface.sendText(text)
         // Input that presses Return is the one that can start a turn (`lmux wait` waits for what comes after).
         if text.hasSuffix("\n") || text.hasSuffix("\r") {

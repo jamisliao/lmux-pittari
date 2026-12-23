@@ -21,6 +21,7 @@ func runWorkerTabs() async -> Int32 {
     await checkWorkerMetadata(b)
     await checkWorkerRelease(b)
     await checkHiddenPasswordPrompt(b)
+    await checkWorkerSend(b)
     return finish(r, c)
 }
 
@@ -94,7 +95,11 @@ struct WorkerBench {
     /// 這個 workspace 的 Inspector 終端機，不拿焦點。
     func openInspector() async -> SurfaceView? {
         c.openInspectorTerminal(in: ws, command: "/bin/sh", focus: false)
-        _ = await waitFor(10) { (ws.inspectorTerminal?.foregroundPID ?? 0) > 0 }
+        // 剛開時前景可能還認不出來（啟動中的 login）：等到它的行程查得到這個 tty。
+        _ = await waitFor(10) {
+            guard let pid = ws.inspectorTerminal?.foregroundPID, pid > 0 else { return false }
+            return c.isInspectorPeer(Int(ClaudeProcess.representative(ofGroup: pid) ?? 0))
+        }
         return ws.inspectorTerminal
     }
 }

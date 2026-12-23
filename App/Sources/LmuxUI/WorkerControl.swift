@@ -166,4 +166,23 @@ extension LmuxController {
         tab.spawnedByPaneID = nil
         releaseWorkers(of: tab)
     }
+
+    /// A refusal as the CLI prints it.
+    func denialMessage(_ result: SendResult, pane id: String) -> String {
+        switch result {
+        case .sent: return ""
+        case .noSuchPane: return "no such pane: \(id)"
+        case .notTerminal: return "not a terminal: \(id)"
+        case .invalidToken: return Self.invalidPaneToken
+        case .crossPaneDenied:
+            return "sending to another pane from inside lmux is off "
+                + "(defaults write dev.lmux.app allowCrossPaneSend -bool true)"
+        case .externalDenied: return Self.externalSendOff
+        case .paneBusy: return "that pane is busy rewinding Claude Code; try again in a moment"
+        case .secureInput:
+            return secureKeyboardEntry
+                ? "Secure Keyboard Entry is on (lmux menu), so every tab counts as password input"
+                : "that pane is in secure password input mode"
+        }
+    }
 }

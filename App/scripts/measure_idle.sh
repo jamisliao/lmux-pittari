@@ -82,6 +82,7 @@ done < "$STATE/layout.json.panes"
 echo "history isolation: verified for $PANES panes"
 if [ "$RUNNING" -gt 0 ]; then
   CLI="$APP/Contents/Resources/bin/lmux"; HOOK="$APP/Contents/Resources/bin/lmux-hook"
+  unset LMUX_PANE_ID LMUX_PANE_NONCE LMUX_PANE_TOKEN  # another lmux's pane, if run inside one
   n=0
   for PANE_ID in $(cat "$STATE/layout.json.first"); do
     [ $n -ge "$RUNNING" ] && break

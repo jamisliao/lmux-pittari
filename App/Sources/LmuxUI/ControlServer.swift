@@ -11,7 +11,7 @@ import LmuxHooks
 ///     (spawnedBy: opened by a tab of the same workspace, it is that tab's Worker tab, see WorkerControl.swift;
 ///      a token no pane has is refused by every command, never taken for a caller from outside)
 ///   {"cmd":"send","pane":"<id>","text":"ls\n","token":".."}     -> {"ok":true}
-///     (token = the caller's LMUX_PANE_NONCE; inside a pane, only that pane may be the target;
+///     (token = the caller's LMUX_PANE_NONCE; inside a pane, only that pane and the Worker tabs it opened may be the target;
 ///      without a valid token only when the user turned on `allowExternalSend`, which also
 ///      gates `new-workspace` with a command)
 ///   {"cmd":"notify","text":"..","title":"..","pane":"<id>"}     -> {"ok":true}
@@ -411,21 +411,8 @@ extension LmuxController {
             guard let pane = req["pane"] as? String, let text = req["text"] as? String else {
                 return ["ok": false, "error": "send needs pane and text"]
             }
-            switch send(text: text, toPane: pane, token: req["token"] as? String, peerPID: req["_peerpid"] as? Int) {
-            case .sent: return ["ok": true]
-            case .noSuchPane: return ["ok": false, "error": "no such pane: \(pane)"]
-            case .crossPaneDenied:
-                return ["ok": false, "error": "sending to another pane from inside lmux is off "
-                        + "(defaults write dev.lmux.app allowCrossPaneSend -bool true)"]
-            case .externalDenied:
-                return ["ok": false, "error": Self.externalSendOff]
-            case .invalidToken:
-                return ["ok": false, "error": "invalid pane token"]
-            case .paneBusy:
-                return ["ok": false, "error": "that pane is busy rewinding Claude Code; try again in a moment"]
-            case .notTerminal:
-                return ["ok": false, "error": "not a terminal: \(pane)"]
-            }
+            let result = send(text: text, toPane: pane, caller: resolveCaller(req))
+            return result == .sent ? ["ok": true] : Self.refused(denialMessage(result, pane: pane))
         case "notify":
             guard let text = req["text"] as? String else { return ["ok": false, "error": "notify needs text"] }
             // The calling pane is the one its token names; LMUX_PANE_ID alone is only a hint.

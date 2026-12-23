@@ -1266,7 +1266,7 @@ git commit -m "feat(terminal): tell a password prompt in a hidden tab"
 
 `sendDenial` 改完後只剩 `InspectorTerminalWindowTests.swift:195` 在用。保留它，讓那個回歸測試不用改。
 
-- [ ] **Step 1: 寫失敗測試**
+- [x] **Step 1: 寫失敗測試**
 
 ```swift
 // @feature: worker-tab.feature
@@ -1327,12 +1327,12 @@ func checkWorkerSend(_ b: WorkerBench) async {
 
 `runWorkerTabs` 加 `await checkWorkerSend(b)`。
 
-- [ ] **Step 2: 跑到失敗**
+- [x] **Step 2: 跑到失敗**
 
 Run: `cd App && scripts/apptest.sh --worker-tabs`
 Expected: `FAIL  [worker tabs: send] 父 tab 送字到藏著的 Worker tab`。
 
-- [ ] **Step 3: 實作**
+- [x] **Step 3: 實作**
 
 `measure_idle.sh` 的 `n=0` 之前、`bench.sh` 的 `[ -x "$LMUX_CLI" ] || die …` 之前各加一行。這兩支腳本會操作另一個 lmux，不能把目前 pane 的 token 帶過去（以前會被當成外部呼叫，現在會被拒絕）：
 
@@ -1400,12 +1400,12 @@ unset LMUX_PANE_ID LMUX_PANE_NONCE LMUX_PANE_TOKEN  # another lmux's pane, if ru
 
 檔頭協定說明的 `inside a pane, only that pane may be the target` 改成 `inside a pane, only that pane and the Worker tabs it opened may be the target`。
 
-- [ ] **Step 4: 跑到通過**
+- [x] **Step 4: 跑到通過**
 
 Run: `cd App && scripts/apptest.sh --worker-tabs && scripts/apptest.sh --quick && scripts/apptest.sh --inspector-terminal window`
 Expected: 三次都沒有 `FAIL`。`--quick` 含既有的跨 tab 送字與忙碌檢查（`Tests.swift:487-590`、`P2Tests.swift:2045`）。
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add App/Sources/LmuxUI/{Controller,WorkerControl,ControlServer}.swift App/Sources/lmux-apptest/{WorkerTabs,WorkerTabsSend}.swift App/scripts/measure_idle.sh scripts/bench.sh

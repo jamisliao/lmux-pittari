@@ -237,6 +237,7 @@ LAYOUT
   WL_ACTUAL_PANES="$(count_lmux_panes)"
   WL_ACTUAL_WORKSPACES="$WL_WORKSPACES"
   # Make sure every pane's shell is up and has run something: type `true` into each one.
+  unset LMUX_PANE_ID LMUX_PANE_NONCE LMUX_PANE_TOKEN  # another lmux's pane, if run inside one
   [ -x "$LMUX_CLI" ] || die "no lmux CLI in the bundle: $LMUX_CLI"
   sleep 2
   while read -r PANE_ID; do
