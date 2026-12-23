@@ -1181,7 +1181,7 @@ public final class LmuxController: NSObject, NSWindowDelegate {
         guard let ws = pane.workspace, let node = ws.root.find(pane) else { return }
         if node.tabs.count > 1 { closeTab(pane, in: node); return }
         let prevFocused = ws.focusedPane
-        let focusedInspector = focusedInspectorTerminal
+        let restoreFocus = focusRestorer(closing: pane)
         ws.zoomedPane = nil  // closing while zoomed unzooms first, then closes as normal
         guard removeLeaf(node, in: ws, leaving: pane) || replaceLastPaneForInspector(in: ws) else {
             closeWorkspace(ws)
@@ -1191,7 +1191,7 @@ public final class LmuxController: NSObject, NSWindowDelegate {
         ws.structureChanged()
         if ws === model.selected {
             rebuildContent()
-            restoreFocusAfterCentralClose(focusedInspector)
+            restoreFocus()
             if ws.focusedPane !== prevFocused { activePaneDidChange(to: ws.focusedPane, in: ws) }
         }
         scheduleSave()
@@ -1366,12 +1366,26 @@ public final class LmuxController: NSObject, NSWindowDelegate {
         return false
     }
 
-    func restoreFocusAfterCentralClose(_ inspector: SurfaceView?) {
-        if let inspector, inspector === visibleInspectorTerminal {
-            window.makeFirstResponder(inspector)
-            refreshPaneChrome()
-        } else {
-            focusCurrent()
+    /// Call before a central close that rebuilds the content; run what it returns afterwards. Whatever
+    /// the user was typing in keeps the keyboard if it outlives the close: the Inspector terminal, or,
+    /// while another pane closes, a text field (the find bar with its caret, a panel, the dock).
+    func focusRestorer(closing pane: Pane) -> () -> Void {
+        var owner = window.firstResponder as? NSView
+        var caret: NSRange?
+        if let editor = owner as? NSText, editor.isFieldEditor {
+            owner = editor.delegate as? NSView
+            caret = editor.selectedRange
+        }
+        let isInspector = owner != nil && owner === visibleInspectorTerminal
+        let goesAway = pane.existingView.map { owner?.isDescendant(of: $0) == true } ?? false
+        // A terminal, or the focused pane closing: `focusCurrent` picks the pane, as always.
+        if !isInspector, goesAway || owner is SurfaceView || pane.workspace?.focusedPane === pane { owner = nil }
+        return { [weak self, weak owner] in
+            guard let self else { return }
+            guard let owner, owner.window === self.window, !owner.isHiddenOrHasHiddenAncestor else { return self.focusCurrent() }
+            self.window.makeFirstResponder(owner)
+            if let caret { (owner as? NSControl)?.currentEditor()?.selectedRange = caret }
+            self.refreshPaneChrome()
         }
     }
 

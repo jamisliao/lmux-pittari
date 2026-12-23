@@ -79,3 +79,50 @@ func checkWorkerFocus(_ b: WorkerBench) async {
     c.closePane(shown)
     r.check("關掉顯示中的 tab 維持原行為：換鄰居顯示並取得焦點", isShown(b.parent) && w.firstResponder === b.parent.surface)
 }
+
+// @feature: worker-tab.feature
+// @scenario: 已完成的互動式 Agent Worker tab 與已回到閒置 shell 的 Worker tab 可免強制安全關閉並回傳 session 資訊
+@MainActor
+func checkWorkerSplitClose(_ b: WorkerBench) async {
+    let c = b.c, r = b.r, w = c.window!
+    r.section = "worker tabs: close a split"
+    func splitWorker() async -> Pane {
+        let p = await b.adopt()
+        c.moveTab(p, splitting: b.parent, .right)
+        c.focus(b.parent)
+        return p
+    }
+    var worker = await splitWorker()
+    r.check("佈置：Worker tab 自成一格，仍屬於父 tab", b.ws.isSplit && worker.isWorker)
+    _ = openFindBar(b)
+    let closed = b.ask(.tab(b.parent), "close", ["pane": worker.id, "force": true])
+    let editor = b.parent.view.overlay.findBar?.field.currentEditor()
+    r.check("搜尋列還在編輯，游標位置不變", closed["closed"] as? Bool == true && editor != nil && w.firstResponder === editor
+            && editor?.selectedRange == NSRange(location: 1, length: 0), String(describing: w.firstResponder))
+    c.searchEnded(b.parent)
+
+    worker = await splitWorker()
+    c.openInspectorTerminal(in: b.ws, command: "/bin/sh")
+    c.model.inspectorVisible = true
+    c.showInspectorTab(.terminal)
+    c.root.layoutSubtreeIfNeeded()
+    if let inspector = b.ws.inspectorTerminal {
+        w.makeFirstResponder(inspector)
+        _ = b.ask(.tab(b.parent), "close", ["pane": worker.id, "force": true])
+        r.check("Inspector 終端機保有焦點", w.firstResponder === inspector)
+        c.closeInspectorTerminal(inspector, restoringFocus: true)
+    } else {
+        r.check("佈置：Inspector 終端機開得起來", false)
+    }
+
+    worker = await splitWorker()
+    let answer = addAnswerField(b)
+    _ = b.ask(.tab(b.parent), "close", ["pane": worker.id, "force": true])
+    r.check("正在回答待確認問答：保有焦點，游標位置不變", w.firstResponder === answer && answer.selectedRange == NSRange(location: 1, length: 0))
+    answer.removeFromSuperview()
+
+    worker = await splitWorker()
+    c.focus(worker)
+    c.closePane(worker)
+    r.check("關掉自己正在用的那一格：維持原行為，焦點到鄰格", w.firstResponder === b.parent.surface)
+}

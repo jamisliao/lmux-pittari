@@ -155,7 +155,7 @@ extension LmuxController {
     func closeTab(_ tab: Pane, in leaf: SplitNode) {
         guard let ws = tab.workspace, let i = leaf.tabs.firstIndex(where: { $0 === tab }) else { return }
         let prevFocused = ws.focusedPane
-        let focusedInspector = focusedInspectorTerminal
+        let restoreFocus = focusRestorer(closing: tab)
         let wasShown = leaf.shownTab === tab
         leaf.tabs.remove(at: i)
         if wasShown {
@@ -171,7 +171,7 @@ extension LmuxController {
         if ws === model.selected {
             if wasShown {
                 rebuildContent()
-                restoreFocusAfterCentralClose(focusedInspector)
+                restoreFocus()
                 if ws.focusedPane !== prevFocused { activePaneDidChange(to: ws.focusedPane, in: ws) }
             } else {
                 refreshStripInPlace(leaf, in: ws)

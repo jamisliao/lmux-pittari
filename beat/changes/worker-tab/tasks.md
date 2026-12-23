@@ -2275,7 +2275,7 @@ Worker tab 可能已被拖成獨立分割格。關它要重建中央畫面，搜
 
 design 寫的是擴充 `restoreFocusAfterCentralClose`。這裡改成「關閉前先記、關閉後還原」：搜尋列的游標位置在畫面重建後就讀不到了。
 
-- [ ] **Step 1: 寫失敗測試**
+- [x] **Step 1: 寫失敗測試**
 
 ```swift
 // @feature: worker-tab.feature
@@ -2328,12 +2328,12 @@ func checkWorkerSplitClose(_ b: WorkerBench) async {
 
 `runWorkerTabs` 加 `await checkWorkerSplitClose(b)`。
 
-- [ ] **Step 2: 跑到失敗**
+- [x] **Step 2: 跑到失敗**
 
 Run: `cd App && scripts/apptest.sh --worker-tabs`
 Expected: `FAIL  [worker tabs: close a split] 搜尋列還在編輯，游標位置不變`。
 
-- [ ] **Step 3: 實作**
+- [x] **Step 3: 實作**
 
 `Controller.swift`，取代 `restoreFocusAfterCentralClose`：
 
@@ -2364,12 +2364,12 @@ Expected: `FAIL  [worker tabs: close a split] 搜尋列還在編輯，游標位�
 
 `closePane` 與 `closeTab`：`let focusedInspector = focusedInspectorTerminal` 改成 `let restoreFocus = focusRestorer(closing: pane)`（`closeTab` 是 `closing: tab`），`restoreFocusAfterCentralClose(focusedInspector)` 改成 `restoreFocus()`。兩處都要在改動樹之前取得。
 
-- [ ] **Step 4: 跑到通過**
+- [x] **Step 4: 跑到通過**
 
 Run: `cd App && scripts/apptest.sh --worker-tabs && scripts/apptest.sh --pane-tabs && scripts/apptest.sh --inspector-terminal lifecycle launch-focus last-tab window && scripts/apptest.sh --session-command-dock dock-focus`
 Expected: 四次都沒有 `FAIL`。
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add App/Sources/LmuxUI/{Controller,Tabs}.swift App/Sources/lmux-apptest/{WorkerTabs,WorkerTabsFocus}.swift
