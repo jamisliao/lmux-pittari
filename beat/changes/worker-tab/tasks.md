@@ -3384,7 +3384,7 @@ git commit -m "docs(worker-tab): say what outside callers and panes may do now"
 
 **Files:** 無
 
-- [ ] **Step 1: 目視**
+- [x] **Step 1: 目視**
 
 ```bash
 cd App && LMUX_TABTREE_SHOTS="$TMPDIR/worker-shots" scripts/apptest.sh --worker-tabs
@@ -3397,7 +3397,7 @@ cd App && LMUX_TABTREE_SHOTS="$TMPDIR/worker-shots" scripts/apptest.sh --worker-
 - sidebar（`worker-sidebar.png`）：箭頭在標題左邊，狀態燈在右邊。
 - 解除後（`worker-strip-released-*.png`、`worker-sidebar-released.png`）：沒有箭頭，和一般終端機 tab 相同。
 
-- [ ] **Step 2: 完整套件，整個 change 只跑這一次**
+- [x] **Step 2: 完整套件，整個 change 只跑這一次**
 
 ```bash
 cd App && scripts/apptest.sh; echo "exit $?"
@@ -3405,7 +3405,7 @@ cd App && scripts/apptest.sh; echo "exit $?"
 
 Expected: 沒有 `FAIL`，`exit 0`，輸出含 `[security]`、`[status-extras]` 與 `[worker tabs: …]` 段落。有 `FAIL` 時，先在 `main` 的 worktree 跑同一個套件，確認是不是既有問題。這個 repo 沒有 `beat/config.yaml`，`/upbeat:apply` 不一定會自己跑完整套件，所以在這裡跑；之後沒有再改程式就不重跑。
 
-- [ ] **Step 3: 請使用者用真的 agent 走一遍**
+- [ ] **Step 3: 請使用者用真的 agent 走一遍**（未驗證）
 
 自動測試用假的 agent。需要使用者用 `App/scripts/bundle.sh` 建出的 app，對 Claude Code、Codex、Antigravity 各做一次：
 

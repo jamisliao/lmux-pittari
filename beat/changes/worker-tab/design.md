@@ -41,7 +41,7 @@
 
 ### 2. 授權順序防探測與一致的密碼輸入保護
 - **決定**：`new-tab`、`read`、`send`、`close` 一律先驗證 `.invalidToken` 與無條件未授權呼叫者，再查 `pane(id:)`，再查 `surface != nil`，避免對未授權呼叫者洩漏分頁 ID 是否存在或是否為 **預覽 tab**。
-- `send` 與 `read` 一致檢查 `!(surface.passwordInput || secureKeyboardEntry)`（對 self 與 **Worker tab** 一視同仁）；`send` 另檢查 `!(pane.busy || surface.inputHeld)` 修補 `undoSend` 非同步空窗，`read` 比照 `inspector-read` 不擋 `inputHeld`。
+- `send` 與 `read` 一致檢查 `!(surface.asksForPassword || secureKeyboardEntry)`（對 self 與 **Worker tab** 一視同仁）；`asksForPassword` 直接查 tty（canonical 且不回顯），因為沒有焦點的 tab 上 `passwordInput` 是舊值；`send` 另檢查 `!(pane.busy || surface.inputHeld)` 修補 `undoSend` 非同步空窗，`read` 比照 `inspector-read` 不擋 `inputHeld`。
 - `ask-wait` / `ask-ack` 維持將 `.invalidToken` 映射為統一的未授權錯誤訊息，不破壞既有安全回歸測試。
 
 ### 3. `lmux close` 分層守衛（Hard Invariants vs Soft Guards＋`.done` 正向豁免）
@@ -95,6 +95,6 @@
 
 - **新增 headless 測試套件**：`App/Sources/lmux-apptest/WorkerTabs.swift`，註冊於 `App/Sources/lmux-apptest/main.swift`（`--worker-tabs`）與 `App/scripts/apptest.sh`（獨立 `run_worker_tabs_suite`，使用隔離 zsh + `GHOSTTY_RESOURCES_DIR`，不設 `LMUX_PANE_COMMAND=sink.sh`；測試內明確設 `c.allowExternalSendAtLaunch = false` 避免被環境變數掩蓋）。
 - **核心覆蓋面**：
-  1. 權限與安全：`.invalidToken` fail-closed、`.tokenlessPane` 無 ownership 且不可 `close`、單層 worker containment（`inspector-*`、全 `new-workspace`、遞迴 `new-tab`）、16 上限與 `discard`/跨 workspace 移動釋放、授權順序防探測、`passwordInput` 封鎖 `read`/`send`。
+  1. 權限與安全：`.invalidToken` fail-closed、`.tokenlessPane` 無 ownership 且不可 `close`、單層 worker containment（`inspector-*`、全 `new-workspace`、遞迴 `new-tab`）、16 上限與 `discard`/跨 workspace 移動釋放、授權順序防探測、`asksForPassword` 封鎖 `read`/`send`。
   2. 生命週期與焦點：`new-tab --background --cwd --title --cmd --json`（含 `lastSentAt` 防 `wait` 秒回 `idle`、背景開關不搶 `FindBar` / `Inspector Terminal` / `SurfaceView` 焦點）、occluded 背景 `lmux read`（含 10,000 行 / 1 MiB 上限、非法參數防禦）、`lmux close` Hard/Soft 分層守衛（用 temp `fakebin/claude` + `sendHook` 決定性驗證 `.done` 互動 agent 免 `--force` 關閉、`.idle` 競態與 `.failed` 受 Soft Guard 保護）。
   3. UI 與零回歸：驗證 `SidebarTabItem.isWorker`（含 `SidebarTabs.swift` 像素斷言）與 `TabStripView.Item.worker` 狀態同步，並重跑 `--liquid-glass-workbench`、`--status-extras`、`--preview`、`--sidebar`、`--inspector-terminal`、`--inspector-ask` 與完整 `App/scripts/apptest.sh`（含 `Security`、`Agents`、`PaneTabs`）。
