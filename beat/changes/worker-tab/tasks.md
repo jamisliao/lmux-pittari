@@ -471,7 +471,7 @@ git commit -m "feat(worker-tab): resolve control callers and worker tab ownershi
 - Consumes: `WorkerBench`、既有 `searchStarted(_:needle:)`、`refreshHeaders(_:)`
 - Produces: `refreshStripInPlace(_ leaf: SplitNode, in ws: Workspace)`；測試共用 `openFindBar(_ b: WorkerBench) -> NSText?`、`addAnswerField(_ b: WorkerBench) -> NSTextView`
 
-- [ ] **Step 1: 寫失敗測試**
+- [x] **Step 1: 寫失敗測試**
 
 ```swift
 import AppKit
@@ -559,12 +559,12 @@ func checkWorkerFocus(_ b: WorkerBench) async {
 
 `runWorkerTabs` 在 `checkWorkerCallers(b)` 之後加 `await checkWorkerFocus(b)`。
 
-- [ ] **Step 2: 跑到失敗**
+- [x] **Step 2: 跑到失敗**
 
 Run: `cd App && scripts/apptest.sh --worker-tabs`
 Expected: `FAIL  [worker tabs: focus] 背景開 tab：搜尋列還在編輯，游標沒動`。
 
-- [ ] **Step 3: 實作**
+- [x] **Step 3: 實作**
 
 `insert` 結尾的 `if ws === model.selected { … }` 換成：
 
@@ -605,12 +605,12 @@ Expected: `FAIL  [worker tabs: focus] 背景開 tab：搜尋列還在編輯，�
         scheduleSave()
 ```
 
-- [ ] **Step 4: 跑到通過**
+- [x] **Step 4: 跑到通過**
 
 Run: `cd App && scripts/apptest.sh --worker-tabs && scripts/apptest.sh --pane-tabs`
 Expected: 兩次都是 `RESULT: PASS`。
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add App/Sources/LmuxUI/Tabs.swift App/Sources/lmux-apptest/{WorkerTabs,WorkerTabsFocus}.swift

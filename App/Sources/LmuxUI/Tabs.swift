@@ -80,11 +80,23 @@ extension LmuxController {
             ws.focusedPane = tab
         }
         if ws === model.selected {
-            rebuildContent()
-            focusCurrent()
-            if ws.focusedPane !== prevFocused { activePaneDidChange(to: ws.focusedPane, in: ws) }
+            if select {
+                rebuildContent()
+                focusCurrent()
+                if ws.focusedPane !== prevFocused { activePaneDidChange(to: ws.focusedPane, in: ws) }
+            } else {
+                refreshStripInPlace(leaf, in: ws)
+            }
         }
         scheduleSave()
+    }
+
+    /// A tab came or went behind the shown one: only the strip changes. Nothing leaves the window, so
+    /// whatever has the keyboard (the find bar, the Inspector terminal, the pane) keeps it.
+    private func refreshStripInPlace(_ leaf: SplitNode, in ws: Workspace) {
+        leaf.shownTab?.existingView?.tabStrip = leaf.hasStrip ? leaf.strip : nil
+        refreshHeaders(ws)
+        root.updateHeader()
     }
 
     /// Bring `tab` to the front of its leaf (and focus it there).
@@ -136,8 +148,9 @@ extension LmuxController {
         guard let ws = tab.workspace, let i = leaf.tabs.firstIndex(where: { $0 === tab }) else { return }
         let prevFocused = ws.focusedPane
         let focusedInspector = focusedInspectorTerminal
+        let wasShown = leaf.shownTab === tab
         leaf.tabs.remove(at: i)
-        if leaf.shownTab === tab {
+        if wasShown {
             let next = leaf.tabs[min(i, leaf.tabs.count - 1)]
             leaf.content = .pane(next)
             if ws.focusedPane === tab { ws.focusedPane = next }
@@ -148,9 +161,13 @@ extension LmuxController {
         discard(tab)
         ws.structureChanged()
         if ws === model.selected {
-            rebuildContent()
-            restoreFocusAfterCentralClose(focusedInspector)
-            if ws.focusedPane !== prevFocused { activePaneDidChange(to: ws.focusedPane, in: ws) }
+            if wasShown {
+                rebuildContent()
+                restoreFocusAfterCentralClose(focusedInspector)
+                if ws.focusedPane !== prevFocused { activePaneDidChange(to: ws.focusedPane, in: ws) }
+            } else {
+                refreshStripInPlace(leaf, in: ws)
+            }
         }
         scheduleSave()
     }
