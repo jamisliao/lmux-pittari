@@ -87,6 +87,9 @@
     那麼 系統應將輸入送達該 **Worker tab**，不需開啟全域跨分頁送字設定
 
   @e2e @error-handling
+  # @covered-by: App/Sources/lmux-apptest/WorkerTabsSend.swift
+  # @covered-by: App/Sources/lmux-apptest/WorkerTabsRead.swift
+  # @covered-by: App/Sources/lmux-apptest/WorkerTabsCLI.swift
   場景: 密碼輸入狀態、預覽 tab 與不合法 read 參數應被拒絕
     假設 **Worker tab** 正處於密碼輸入（secure input）狀態
     當 **父 tab** 對該 **Worker tab** 執行 `lmux read` 或 `lmux send`
@@ -135,12 +138,16 @@
     那麼 **父 tab** 執行 `lmux close <shell-worker>` 亦應免 `--force` 正常關閉
 
   @e2e @error-handling
+  # @covered-by: App/Sources/lmux-apptest/WorkerTabsClose.swift
+  # @covered-by: App/Sources/lmux-apptest/WorkerTabsCLI.swift
   場景: close 的硬不變量即使指定 --force 亦不可繞過
     假設 **父 tab** 嘗試關閉自己、已 **釘選的 tab**、**預覽 tab**、正在執行倒帶操作的分頁，或 **workspace** 內最後一個分頁
     當 **父 tab** 執行 `lmux close`（包含省略目標或加上 `--force`）
     那麼 系統應一律拒絕且錯誤訊息不應建議使用 `--force`
 
   @e2e @error-handling
+  # @covered-by: App/Sources/lmux-apptest/WorkerTabsClose.swift
+  # @covered-by: App/Sources/lmux-apptest/WorkerTabsCLI.swift
   場景: close 的軟守衛預設保護前景檢視中、未完成、失敗或執行中前景程式的 Worker tab
     假設 **Worker tab** 符合下列任一狀態：目前正顯示於分割格前景、處於 **進行中** 或 **等待回應**（含待確認問答）、剛進入 **閒置** 競態但前景程式仍在執行、已進入失敗狀態，或正在執行非 agent 的前景程式
     當 **父 tab** 執行不帶 `--force` 的 `lmux close <worker>`

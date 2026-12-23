@@ -64,3 +64,65 @@ func checkWorkerCLICreate(_ b: WorkerBench) async {
     r.check("LMUX_PANE_ID 是空字串：要求 --pane", nowhere.status != 0 && nowhere.err.contains("--pane"), nowhere.err)
     for p in b.ws.panes where p !== b.parent { c.closePane(p) }
 }
+
+// @feature: worker-tab.feature
+// @scenario: 父 tab 讀取背景 Worker tab 的終端畫面並可送出後續輸入與控制鍵
+// @scenario: 密碼輸入狀態、預覽 tab 與不合法 read 參數應被拒絕
+// @scenario: 已完成的互動式 Agent Worker tab 與已回到閒置 shell 的 Worker tab 可免強制安全關閉並回傳 session 資訊
+// @scenario: close 的硬不變量即使指定 --force 亦不可繞過
+// @scenario: close 的軟守衛預設保護前景檢視中、未完成、失敗或執行中前景程式的 Worker tab
+@MainActor
+func checkWorkerCLIReadClose(_ b: WorkerBench) async {
+    let c = b.c, r = b.r
+    r.section = "worker tabs: cli read"
+    let w = await b.adopt()
+    w.surface!.sendText("clear; seq 1 150\n")
+    _ = await waitFor(10) { b.atPrompt(w) && b.text(w).contains("\n150\n") }
+    let plain = await b.lmux(b.parent, ["read", "--pane", w.id])
+    r.check("純文字，最後 100 行", plain.status == 0 && plain.out.contains("\n150\n") && plain.out.split(separator: "\n").count <= 100, plain.err)
+    let three = await b.lmux(b.parent, ["read", "--pane", w.id, "--lines", "3", "--json"])
+    r.check("--lines 3 --json", b.json(three.out)["pane"] as? String == w.id && b.json(three.out)["ok"] == nil
+            && (b.json(three.out)["text"] as? String)?.split(separator: "\n", omittingEmptySubsequences: false).count == 3, three.out)
+    let onScreen = await b.lmux(b.parent, ["read", "--pane", w.id, "--viewport"])
+    let everything = await b.lmux(b.parent, ["read", "--pane", w.id, "--all"])
+    r.check("--viewport 與 --all", onScreen.status == 0 && everything.out.contains("\n1\n2\n"))
+    let own = await b.lmux(b.parent, ["read", "--json"])
+    r.check("tab 內省略 --pane：讀自己", b.json(own.out)["pane"] as? String == b.parent.id, own.err)
+    let wrong: [[String]] = [["--viewport", "--all"], ["--lines", "5", "--all"], ["--lines", "x"], ["--lines", "0"], ["--lines", "1.5"], ["--bogus"], ["--pane", ""]]
+    for args in wrong {
+        let a = await b.lmux(b.parent, ["read"] + args)
+        r.check("read \(args) 被拒絕", a.status != 0 && a.out.isEmpty && !a.err.isEmpty, a.err)
+    }
+    w.surface!.sendText("clear; /usr/bin/awk 'BEGIN{for(i=1;i<=12000;i++) printf \"%05d %0140d\\n\", i, 0}'\n")
+    _ = await waitFor(30) { b.atPrompt(w) && b.text(w).contains("\n12000 ") }
+    let big = await b.lmux(b.parent, ["read", "--pane", w.id, "--all", "--json"])
+    let bigText = b.json(big.out)["text"] as? String ?? ""
+    r.check("接近 1 MiB 的輸出經過 socket 與 CLI 仍完整", big.status == 0 && bigText.utf8.count > 900_000 && bigText.utf8.count <= 1 << 20
+            && bigText.contains("\n12000 "), "\(bigText.utf8.count) bytes \(big.err)")
+    c.allowExternalSendAtLaunch = true
+    let outside = await b.lmux(nil, ["read"])
+    r.check("lmux 外面省略 --pane", outside.status != 0 && outside.err.contains("--pane"), outside.err)
+    c.allowExternalSendAtLaunch = false
+
+    r.section = "worker tabs: cli close"
+    let missing = await b.lmux(b.parent, ["close"]), forced = await b.lmux(b.parent, ["close", "--force"])
+    r.check("省略目標：拒絕，不建議 --force，父 tab 還在", missing.status != 0 && forced.status != 0
+            && !(missing.err + forced.err).contains("--force") && c.pane(id: b.parent.id) != nil, missing.err + forced.err)
+    for args in [["--pane", ""], [""], [w.id, b.parent.id], [w.id, "--bogus"], [w.id, "--pane", w.id]] {
+        let a = await b.lmux(b.parent, ["close"] + args)
+        r.check("close \(args) 被拒絕，什麼都沒關", a.status != 0 && c.pane(id: w.id) != nil, a.err)
+    }
+    w.surface!.sendText("/bin/sleep 600\n")
+    _ = await waitFor(10) { c.runningProcess(w) == "sleep" }
+    let refused = await b.lmux(b.parent, ["close", w.id])
+    r.check("前景程式在跑：說明原因與 --force", refused.status == 1 && refused.err.contains("sleep") && refused.err.contains("--force"), refused.err)
+    let closed = await b.lmux(b.parent, ["close", "--pane", w.id, "--force", "--json"])
+    let info = b.json(closed.out)
+    r.check("--force --json：最終 metadata", closed.status == 0 && info["closed"] as? Bool == true && info["pane"] as? String == w.id
+            && Set(info.keys) == ["closed", "pane", "workspace", "title", "agent", "session", "state"] && c.pane(id: w.id) == nil, closed.out + closed.err)
+    let second = await b.adopt()
+    second.claudeSessionID = "abc-123"
+    second.titleState.setManualTitle("api")
+    let line = await b.lmux(b.parent, ["close", second.id])
+    r.check("純文字：關了哪個、怎麼還原", line.out == "closed \(second.id)  api  (claude abc-123)\n", line.out + line.err)
+}

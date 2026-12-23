@@ -4,6 +4,8 @@
 //   lmux new-workspace [--cwd DIR] [--cmd CMD] [--background]   (--background: not selected, the view stays)
 //   lmux new-tab [--pane ID] [--cwd DIR] [--title TITLE] [--cmd CMD] [--background] [--json]
 //       (a tab in that pane; default: this one, else the focused one; opened from a tab, it is that tab's worker tab)
+//   lmux read [--pane ID] [--lines N | --viewport | --all] [--json]
+//   lmux close (ID | --pane ID) [--force] [--json]
 //   lmux send [--pane ID] [--] TEXT ("\n" in TEXT presses Return; default pane: $LMUX_PANE_ID)
 //   lmux notify [--title T] TEXT    (attributed to $LMUX_PANE_ID when run inside a pane)
 //   lmux list [--json]              workspaces and panes: ids, titles, cwd, agent state
@@ -31,6 +33,8 @@ func usage() -> Never {
     usage: lmux new-workspace [--cwd DIR] [--cmd CMD] [--background]
            lmux new-tab [--pane ID] [--cwd DIR] [--title TITLE] [--cmd CMD] [--background] [--json]
            lmux send [--pane ID] [--] TEXT
+           lmux read [--pane ID] [--lines N | --viewport | --all] [--json]
+           lmux close (ID | --pane ID) [--force] [--json]
            lmux notify [--title TITLE] TEXT
            lmux list [--json]
            lmux wait PANE|WORKSPACE [--until idle|done|needs-you|any] [--timeout SECS] [--json]
@@ -405,6 +409,25 @@ func ask(_ args: ArraySlice<String>) -> Never {
     exit(0)
 }
 
+/// `--lines N`, `--viewport` or `--all` as request fields.
+func readMode(_ opts: [String: String], _ flags: [String], _ name: String) -> [String: Any] {
+    let viewport = flags.contains("--viewport"), all = flags.contains("--all")
+    if [viewport, all, opts["--lines"] != nil].filter({ $0 }).count > 1 {
+        fail("\(name) accepts at most one of --lines, --viewport, or --all")
+    }
+    if viewport { return ["mode": "viewport"] }
+    if all { return ["mode": "all"] }
+    guard let raw = opts["--lines"] else { return ["mode": "lines"] }
+    guard let n = Int(raw), n > 0 else { fail("invalid --lines: \(raw)") }
+    return ["mode": "lines", "lines": n]
+}
+
+/// Terminal text, ending in exactly the newline it has or one of ours.
+func printText(_ value: Any?) {
+    let text = clean(value, keepNewlines: true)
+    if !text.isEmpty { print(text, terminator: text.hasSuffix("\n") ? "" : "\n") }
+}
+
 func inspector(_ args: ArraySlice<String>) -> Never {
     guard let sub = args.first else { usage() }
     let tail = args.dropFirst()
@@ -427,23 +450,8 @@ func inspector(_ args: ArraySlice<String>) -> Never {
         let (o, rest) = parse(tail, options: ["--lines", "--workspace"])
         guard rest.allSatisfy({ $0 == "--viewport" || $0 == "--all" || $0 == "--json" }) else { usage() }
         jsonOutput = rest.contains("--json")
-        let viewport = rest.contains("--viewport")
-        let all = rest.contains("--all")
-        if (viewport ? 1 : 0) + (all ? 1 : 0) + (o["--lines"] != nil ? 1 : 0) > 1 {
-            fail("inspector read accepts at most one of --lines, --viewport, or --all")
-        }
-        req = ["cmd": "inspector-read"]
-        if viewport {
-            req["mode"] = "viewport"
-        } else if all {
-            req["mode"] = "all"
-        } else {
-            req["mode"] = "lines"
-            if let raw = o["--lines"] {
-                guard let n = Int(raw), n > 0 else { fail("invalid --lines: \(raw)") }
-                req["lines"] = n
-            }
-        }
+        req = readMode(o, rest, "inspector read")
+        req["cmd"] = "inspector-read"
         if let ws = o["--workspace"], !ws.isEmpty { req["workspace"] = ws }
     case "send":
         var background = false
@@ -520,14 +528,7 @@ func inspector(_ args: ArraySlice<String>) -> Never {
     case "open":
         print("inspector open \(clean(r["workspace"]))")
     case "read":
-        let text = clean(r["text"], keepNewlines: true)
-        if !text.isEmpty {
-            if text.hasSuffix("\n") {
-                print(text, terminator: "")
-            } else {
-                print(text)
-            }
-        }
+        printText(r["text"])
     case "send":
         break
     default:
@@ -580,6 +581,21 @@ case "send":
         fail("send needs --pane ID (or run it inside a lmux pane)")
     }
     req = ["cmd": "send", "pane": pane, "text": unescape(text.joined(separator: " "))]
+case "read":
+    let (o, rest) = parse(args.dropFirst(), options: ["--pane", "--lines"])
+    guard rest.allSatisfy({ ["--viewport", "--all", "--json"].contains($0) }) else { usage() }
+    req = readMode(o, rest, "read")
+    req["cmd"] = "read"
+    if let p = nonEmpty(o, "--pane") ?? env["LMUX_PANE_ID"].flatMap({ $0.isEmpty ? nil : $0 }) { req["pane"] = p }
+case "close":
+    let (o, rest) = parse(args.dropFirst(), options: ["--pane"])
+    let flags = rest.filter { $0.hasPrefix("-") }
+    if let bad = flags.first(where: { $0 != "--force" && $0 != "--json" }) { fail("unknown option: \(bad)") }
+    let ids = rest.filter { !$0.hasPrefix("-") } + (nonEmpty(o, "--pane").map { [$0] } ?? [])
+    guard ids.count == 1, let id = ids.first, !id.isEmpty else {
+        fail("close needs one pane id (lmux list shows them); it never closes the tab it runs in")
+    }
+    req = ["cmd": "close", "pane": id, "force": flags.contains("--force")]
 case "notify":
     let (o, rest) = parse(args.dropFirst(), options: ["--title"])
     guard !rest.isEmpty else { usage() }
@@ -628,4 +644,16 @@ if cmd == "new-tab", args.contains("--json") {
     printJSON(out)
 } else if cmd == "new-workspace" || cmd == "new-tab" {
     print("workspace \(clean(r["workspace"])) pane \(clean(r["pane"]))")
+}
+if cmd == "read" || cmd == "close" {
+    var out = r
+    out["ok"] = nil
+    if args.contains("--json") {
+        printJSON(out)
+    } else if cmd == "read" {
+        printText(r["text"])
+    } else {
+        let session = clean(r["session"])
+        print("closed \(clean(r["pane"]))  \(clean(r["title"]))" + (session.isEmpty ? "" : "  (\(clean(r["agent"])) \(session))"))
+    }
 }

@@ -2862,7 +2862,7 @@ git commit -m "feat(cli): give new-tab a directory, a title and JSON output"
 - Consumes: Task 11 的 `read`、Task 14 的 `close`、Task 18 的 `printJSON`、Task 19 的 `nonEmpty`
 - Produces: `readMode(_ opts: [String: String], _ flags: [String], _ name: String) -> [String: Any]`、`printText(_ value: Any?)`（`inspector read` 共用）
 
-- [ ] **Step 1: 寫失敗測試**
+- [x] **Step 1: 寫失敗測試**
 
 ```swift
 // @feature: worker-tab.feature
@@ -2929,12 +2929,12 @@ func checkWorkerCLIReadClose(_ b: WorkerBench) async {
 
 `runWorkerTabs` 加 `await checkWorkerCLIReadClose(b)`。
 
-- [ ] **Step 2: 跑到失敗**
+- [x] **Step 2: 跑到失敗**
 
 Run: `cd App && scripts/apptest.sh --worker-tabs`
 Expected: `FAIL  [worker tabs: cli read] 純文字，最後 100 行`（目前印 usage、exit 2）。
 
-- [ ] **Step 3: 實作**
+- [x] **Step 3: 實作**
 
 `inspector` 之前加（內容取自 `inspector read`，並讓它改用這兩個函式）：
 
@@ -3005,12 +3005,12 @@ lmux read [--pane ID] [--lines N | --viewport | --all] [--json]
 lmux close (ID | --pane ID) [--force] [--json]
 ```
 
-- [ ] **Step 4: 跑到通過**
+- [x] **Step 4: 跑到通過**
 
 Run: `cd App && scripts/apptest.sh --worker-tabs && scripts/apptest.sh --inspector-terminal cli-control`
 Expected: 兩次都沒有 `FAIL`。
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add App/Sources/lmux-cli/main.swift App/Sources/lmux-apptest/{WorkerTabs,WorkerTabsCLI}.swift
