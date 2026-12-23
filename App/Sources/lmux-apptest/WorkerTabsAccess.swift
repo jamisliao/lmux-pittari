@@ -133,3 +133,20 @@ func checkWorkerInspector(_ b: WorkerBench) async {
     r.check("父 tab 照舊可用", b.ask(.tab(b.parent), "inspector-status")["ok"] as? Bool == true)
     c.closePane(w)
 }
+
+// @feature: worker-tab.feature
+// @scenario: 無效驗證憑證與無憑證分頁內行程不可取得或行使 Worker tab 歸屬權限
+@MainActor
+func checkNotifyAndAskCallers(_ b: WorkerBench) async {
+    let c = b.c, r = b.r
+    r.section = "worker tabs: notify and ask"
+    let w = await b.adopt()
+    r.check("notify：無效 token 拒絕", b.error(.forged, "notify", ["text": "x"]) == "invalid pane token")
+    r.check("notify：有效 token 照舊", b.ask(.tab(b.parent), "notify", ["text": "x"])["ok"] as? Bool == true)
+    r.check("notify：沒有 token 的外部呼叫照舊", b.ask(.outside, "notify", ["text": "x", "pane": w.id])["ok"] as? Bool == true)
+    let spec: [String: Any] = ["intro": "short", "questions": []]
+    r.check("Worker tab 仍可對自己的 tab 發問（走到 spec 檢查，不是權限錯誤）",
+            ![LmuxController.workerContained, "invalid pane token"].contains(b.error(.tab(w), "ask-create", ["spec": spec])))
+    r.check("ask：無效 token 拒絕", b.error(.forged, "ask-create", ["spec": spec]) == "invalid pane token")
+    c.closePane(w)
+}

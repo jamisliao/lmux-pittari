@@ -1863,7 +1863,7 @@ git commit -m "feat(worker-tab): keep worker tabs out of the inspector terminal"
 - Consumes: `resolveCaller`、`refused`、`invalidPaneToken`
 - Produces: 無新 API
 
-- [ ] **Step 1: 寫失敗測試**
+- [x] **Step 1: 寫失敗測試**
 
 ```swift
 // @feature: worker-tab.feature
@@ -1886,12 +1886,12 @@ func checkNotifyAndAskCallers(_ b: WorkerBench) async {
 
 `runWorkerTabs` 加 `await checkNotifyAndAskCallers(b)`。
 
-- [ ] **Step 2: 跑到失敗**
+- [x] **Step 2: 跑到失敗**
 
 Run: `cd App && scripts/apptest.sh --worker-tabs`
 Expected: `FAIL  [worker tabs: notify and ask] notify：無效 token 拒絕`。
 
-- [ ] **Step 3: 實作**
+- [x] **Step 3: 實作**
 
 `notify` 的 `let from = …` 換成：
 
@@ -1922,12 +1922,12 @@ Expected: `FAIL  [worker tabs: notify and ask] notify：無效 token 拒絕`。
 
 取代開頭的 token 檢查；`let callerTokenPane = pane(token: token)` 改成 `let callerTokenPane = caller.tab`。
 
-- [ ] **Step 4: 跑到通過**
+- [x] **Step 4: 跑到通過**
 
 Run: `cd App && scripts/apptest.sh --worker-tabs && scripts/apptest.sh --inspector-ask && scripts/apptest.sh --quick`
 Expected: 三次都沒有 `FAIL`。
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add App/Sources/LmuxUI/{ControlServer,AskControl}.swift App/Sources/lmux-apptest/{WorkerTabs,WorkerTabsAccess}.swift

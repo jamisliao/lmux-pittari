@@ -423,8 +423,10 @@ extension LmuxController {
             return result == .sent ? ["ok": true] : Self.refused(denialMessage(result, pane: pane))
         case "notify":
             guard let text = req["text"] as? String else { return ["ok": false, "error": "notify needs text"] }
-            // The calling pane is the one its token names; LMUX_PANE_ID alone is only a hint.
-            let from = callerPane(token: req["token"] as? String, peerPID: req["_peerpid"] as? Int)?.id ?? (req["pane"] as? String)
+            let caller = resolveCaller(req)
+            if case .invalidToken = caller { return Self.refused(Self.invalidPaneToken) }
+            // The calling pane is the one its token (or tty) names; LMUX_PANE_ID alone is only a hint.
+            let from = caller.tab?.id ?? (req["pane"] as? String)
             notify(text: text, title: req["title"] as? String, paneID: from)
             return ["ok": true]
         case "ask-create":
