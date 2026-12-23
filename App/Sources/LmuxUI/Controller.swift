@@ -876,6 +876,7 @@ public final class LmuxController: NSObject, NSWindowDelegate {
     public func pane(id: String) -> Pane? { panesByID[id] }
 
     func discard(_ pane: Pane) {
+        releaseWorkers(of: pane)
         if let pendingClaudeMigration, pendingClaudeMigration.paneID == pane.id {
             clearClaudeMigration(pendingClaudeMigration)
         }

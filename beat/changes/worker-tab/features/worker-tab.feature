@@ -112,6 +112,7 @@
     那麼 系統應一律拒絕以維持單層隔離
 
   @e2e @edge-case
+  # @covered-by: App/Sources/lmux-apptest/WorkerTabsAccess.swift
   場景: 父 tab 關閉或任一方跨 workspace 移動時立即解除歸屬並釋放配額
     假設 **父 tab** 已於目前 **workspace** 派出一個 **Worker tab**
     當 **父 tab** 被關閉，或 **父 tab** 與 **Worker tab** 任一方被拖曳移動至另一個 **workspace**

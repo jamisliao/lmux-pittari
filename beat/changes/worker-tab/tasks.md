@@ -1048,7 +1048,7 @@ git commit -m "feat(cli): report a worker tab's parent in list and wait" -m "Con
 - Consumes: `Pane.spawnedByPaneID`、`refreshTabStrips(_:)`、Task 4 的 `newTab(spawnedBy:)`、Task 5 的 `new-tab` 命令
 - Produces: `releaseWorkers(of parent: Pane)`、`clearWorkerOwnershipIfWorkspaceChanged(_ tab: Pane, from old: Workspace?, to new: Workspace)`
 
-- [ ] **Step 1: 寫失敗測試**
+- [x] **Step 1: 寫失敗測試**
 
 ```swift
 // @feature: worker-tab.feature
@@ -1098,12 +1098,12 @@ func checkWorkerRelease(_ b: WorkerBench) async {
 
 `runWorkerTabs` 加 `await checkWorkerRelease(b)`。
 
-- [ ] **Step 2: 跑到失敗**
+- [x] **Step 2: 跑到失敗**
 
 Run: `cd App && scripts/apptest.sh --worker-tabs`
 Expected: `FAIL  [worker tabs: release] Worker tab 移到別的 workspace：解除`。
 
-- [ ] **Step 3: 實作**
+- [x] **Step 3: 實作**
 
 `WorkerControl.swift`：
 
@@ -1139,12 +1139,12 @@ Expected: `FAIL  [worker tabs: release] Worker tab 移到別的 workspace：解�
 
 - `moveTabToNewWorkspace`：建立 `ws` 之後加 `clearWorkerOwnershipIfWorkspaceChanged(tab, from: src, to: ws)`。
 
-- [ ] **Step 4: 跑到通過**
+- [x] **Step 4: 跑到通過**
 
 Run: `cd App && scripts/apptest.sh --worker-tabs && scripts/apptest.sh --pane-tabs`
 Expected: 兩次都是 `RESULT: PASS`。
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add App/Sources/LmuxUI/{WorkerControl,Controller,Tabs}.swift App/Sources/lmux-apptest/{WorkerTabs,WorkerTabsAccess}.swift

@@ -19,6 +19,7 @@ func runWorkerTabs() async -> Int32 {
     await checkWorkerCreation(b)
     await checkNewTabCommand(b)
     await checkWorkerMetadata(b)
+    await checkWorkerRelease(b)
     return finish(r, c)
 }
 

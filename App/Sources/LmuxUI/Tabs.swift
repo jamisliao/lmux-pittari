@@ -304,7 +304,9 @@ extension LmuxController {
         }
         // Index first: the target leaf is looked up again after the detach (a collapse may move it).
         let at = index ?? leaf.tabs.count
+        let old = tab.workspace
         detach(tab)
+        clearWorkerOwnershipIfWorkspaceChanged(tab, from: old, to: ws)
         guard let dest = ws.root.find(target) else { return }
         insert(tab, into: dest, at: at, ws, select: true)
         settle(ws, on: tab)
@@ -313,7 +315,9 @@ extension LmuxController {
     /// A tab dropped on an edge of the pane holding `target`: that pane splits, the tab on that side.
     public func moveTab(_ tab: Pane, splitting target: Pane, _ dir: SplitDirection) {
         guard target !== tab, let ws = target.workspace, ws.root.find(target) != nil else { return }
+        let old = tab.workspace
         detach(tab)
+        clearWorkerOwnershipIfWorkspaceChanged(tab, from: old, to: ws)
         guard let dest = ws.root.find(target) else { return }
         splitLeaf(dest, in: ws, dir, with: tab)
         settle(ws, on: tab)
@@ -324,6 +328,7 @@ extension LmuxController {
         guard let src = tab.workspace, src.panes.count > 1 else { return }
         detach(tab)
         let ws = Workspace(id: UUID().uuidString, accent: nextAccent(), root: SplitNode(pane: tab))
+        clearWorkerOwnershipIfWorkspaceChanged(tab, from: src, to: ws)
         let i = model.workspaces.firstIndex { $0 === src }.map { $0 + 1 } ?? model.workspaces.count
         model.workspaces.insert(ws, at: i)
         select(ws, focusing: tab)

@@ -149,4 +149,21 @@ extension LmuxController {
         if let by = tab.spawnedByPaneID { answer["spawnedBy"] = by }
         return answer
     }
+
+    /// `parent` closes or leaves the workspace: its Worker tabs become ordinary tabs.
+    func releaseWorkers(of parent: Pane) {
+        for ws in model.workspaces {
+            let workers = ws.panes.filter { $0.spawnedByPaneID == parent.id }
+            guard !workers.isEmpty else { continue }
+            for p in workers { p.spawnedByPaneID = nil }
+            refreshTabStrips(ws)
+        }
+    }
+
+    /// A tab moved: ownership holds only inside one workspace, and doesn't come back with the tab.
+    func clearWorkerOwnershipIfWorkspaceChanged(_ tab: Pane, from old: Workspace?, to new: Workspace) {
+        guard old !== new else { return }
+        tab.spawnedByPaneID = nil
+        releaseWorkers(of: tab)
+    }
 }

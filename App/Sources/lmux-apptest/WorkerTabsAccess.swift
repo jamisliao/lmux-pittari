@@ -57,3 +57,47 @@ func checkWorkerCallers(_ b: WorkerBench) async {
     c.closePane(worker)
     c.closePane(other)
 }
+
+// @feature: worker-tab.feature
+// @scenario: 父 tab 關閉或任一方跨 workspace 移動時立即解除歸屬並釋放配額
+@MainActor
+func checkWorkerRelease(_ b: WorkerBench) async {
+    let c = b.c, r = b.r
+    r.section = "worker tabs: release"
+    let ws = c.newWorkspace(cwd: "/tmp"), away = c.newWorkspace(cwd: "/tmp", select: false)
+    let parent = ws.panes[0], dest = away.panes[0]
+    func worker() -> Pane { c.newTab(parent, after: parent, spawnedBy: parent, select: false)! }
+    func owned() -> Int { ws.panes.filter { $0.spawnedByPaneID == parent.id }.count }
+
+    let a = worker()
+    c.moveTab(a, splitting: parent, .right)
+    r.check("同一個 workspace 內拖成分割：歸屬保留", a.spawnedByPaneID == parent.id)
+    c.moveTab(a, into: dest)
+    r.check("Worker tab 移到別的 workspace：解除", !a.isWorker && a.workspace === away)
+    r.check("…不再受隔離限制", b.ask(.tab(a), "new-tab", ["background": true])["ok"] as? Bool == true)
+    c.moveTab(a, into: parent)
+    r.check("…移回來也不復活", !a.isWorker && a.workspace === ws && owned() == 0)
+
+    let s = worker()
+    c.moveTab(s, splitting: dest, .down)
+    r.check("拖到別的 workspace 的邊緣：解除", !s.isWorker && s.workspace === away)
+    let n = worker()
+    c.moveTabToNewWorkspace(n)
+    r.check("移到新的 workspace：解除", !n.isWorker && n.workspace !== ws)
+
+    let kids = [worker(), worker()]
+    r.check("佈置：父 tab 有兩個 Worker tab", owned() == 2)
+    c.moveTab(parent, into: dest)
+    r.check("父 tab 移走：全部解除", kids.allSatisfy { !$0.isWorker })
+    c.moveTab(parent, into: kids[0])
+    r.check("…父 tab 移回來也不復活，配額歸零", kids.allSatisfy { !$0.isWorker } && owned() == 0)
+
+    let last = worker()
+    c.closePane(parent)
+    r.check("父 tab 關閉：Worker tab 留著，變成一般 tab", last.workspace === ws && !last.isWorker)
+    r.check("…可以自己再開 tab", b.ask(.tab(last), "new-tab", ["background": true])["ok"] as? Bool == true)
+    let saved = (try? JSONEncoder().encode(c.snapshotLayout())).map { String(decoding: $0, as: UTF8.self) } ?? ""
+    r.check("歸屬不寫進 layout.json", !saved.isEmpty && !saved.lowercased().contains("spawnedby"))
+    for x in [ws, away, n.workspace!] { c.closeWorkspace(x) }
+    c.select(b.ws)
+}
