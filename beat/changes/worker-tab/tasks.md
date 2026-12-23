@@ -83,7 +83,7 @@ design.md 的元件表把 read／close 也放在 `WorkerControl.swift`。這裡�
 - Consumes: `makeController()`、`waitFor(_:_:)`、`runProcess(_:_:env:stdin:)`、`runningProcess(_:)`（皆既有）
 - Produces: `lmux-apptest --worker-tabs`、`apptest.sh --worker-tabs`、`WorkerBench`（`request`、`ask`、`error`、`lmux`、`json`、`text`、`atPrompt`）
 
-- [ ] **Step 1: 準備 vendor symlink 並確認基線可以 build**
+- [x] **Step 1: 準備 vendor symlink 並確認基線可以 build**
 
 ```bash
 main="$(cd "$(git rev-parse --git-common-dir)/.." && pwd)"
@@ -94,7 +94,7 @@ cd App && swift build --product lmux-apptest
 
 Expected: `diff` 沒有輸出，build 結尾是 `Build complete!`。`git status --short` 不出現 `vendor`。
 
-- [ ] **Step 2: 建立套件**
+- [x] **Step 2: 建立套件**
 
 不要先跑 `apptest.sh --worker-tabs`：腳本還不認得這個參數，會直接跑完整套件。
 
@@ -207,12 +207,12 @@ fi
 
 預設完整執行段落的 `run_sidebar_tabs_suite`（原第 621 行）下一行加 `run_worker_tabs_suite`。
 
-- [ ] **Step 3: 跑到通過**
+- [x] **Step 3: 跑到通過**
 
 Run: `cd App && scripts/apptest.sh --worker-tabs`
 Expected: `PASS  [worker tabs: setup] 佈置：父 tab 的 shell 停在提示字元` 與 `RESULT: PASS (1/1 checks passed)`。
 
-- [ ] **Step 4: Commit**
+- [x] **Step 4: Commit**
 
 ```bash
 git add App/Sources/lmux-apptest/{WorkerTabs,main}.swift App/scripts/apptest.sh

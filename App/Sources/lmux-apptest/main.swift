@@ -16,6 +16,7 @@
 //   lmux-apptest --bell          the bell's notification list (rows, read state, keys, cap)
 //   lmux-apptest --sidebar       row × on hover, ⌘/⇧-click multi-selection, closing (idle shells, busy panes)
 //   lmux-apptest --sidebar-tabs  sidebar 展開 workspace 的 tab（接著跑 --sidebar-tabs-restore）
+//   lmux-apptest --worker-tabs   Worker tab：派出、權限、讀寫、關閉、圖示
 //   lmux-apptest --zoom-clear-reorder  split zoom, Clear Status, sidebar drag-to-reorder
 //   lmux-apptest --pane-tabs     tabs in a pane (keys, strip, status, splits, CLI, layout); --pane-tabs-restore: the relaunch
 //   lmux-apptest --new-workspace-dir   where ⌘N / splits start (Ghostty's working-directory keys);
@@ -175,6 +176,8 @@ final class Delegate: NSObject, NSApplicationDelegate {
                 code = await runSidebarTabsRestore()
             } else if args.contains("--sidebar-tabs") {
                 code = await runSidebarTabs()
+            } else if args.contains("--worker-tabs") {
+                code = await runWorkerTabs()
             } else if args.contains("--sidebar") {
                 code = await runSidebar()
             } else if args.contains("--new-workspace-dir-restore") {

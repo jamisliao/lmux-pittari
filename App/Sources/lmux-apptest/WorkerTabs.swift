@@ -1,0 +1,76 @@
+import AppKit
+import LmuxHooks
+import LmuxTerminal
+@testable import LmuxUI
+
+// Worker tab（beat: worker-tab.feature）：父 tab 派出、讀、寫、關閉自己的子分頁。
+// 面板跑隔離的 zsh（見 isolated-shell.sh），不是 sink.sh：關閉守衛要看得到提示字元。
+
+@MainActor
+func runWorkerTabs() async -> Int32 {
+    let r = Report()
+    let c = makeController()
+    c.assumeAppActive = true
+    // apptest.sh 替所有套件開了外部送字；這裡預設關閉，個別檢查自己打開。
+    c.allowExternalSendAtLaunch = false
+    _ = await WorkerBench.make(c, r)
+    return finish(r, c)
+}
+
+/// 一個父 tab，加上以各種身分發出控制請求的方法。
+@MainActor
+struct WorkerBench {
+    enum From { case tab(Pane), stripped(Pane), forged, outside }
+
+    let c: LmuxController
+    let r: Report
+    let ws: Workspace
+    let parent: Pane
+    let cli = paths.binDir!.appendingPathComponent("lmux").path
+
+    static func make(_ c: LmuxController, _ r: Report) async -> WorkerBench {
+        let ws = c.newWorkspace(cwd: "/tmp")
+        let b = WorkerBench(c: c, r: r, ws: ws, parent: ws.panes[0])
+        r.section = "worker tabs: setup"
+        r.check("佈置：父 tab 的 shell 停在提示字元", await waitFor(15) { b.atPrompt(b.parent) })
+        return b
+    }
+
+    /// shell 在前景而且停在提示字元（關閉不需要 --force 的狀態）。
+    func atPrompt(_ p: Pane) -> Bool {
+        p.foregroundPID > 0 && c.runningProcess(p) == nil && p.surface?.needsConfirmQuit == false
+    }
+
+    func request(_ from: From, _ cmd: String, _ more: [String: Any] = [:]) -> [String: Any] {
+        var req = more
+        req["cmd"] = cmd
+        switch from {
+        case .tab(let p): req["token"] = c.token(for: p) ?? ""
+        case .stripped(let p): req["_peerpid"] = Int(p.foregroundPID)
+        case .forged: req["token"] = "forged"
+        case .outside: break
+        }
+        return req
+    }
+
+    func ask(_ from: From, _ cmd: String, _ more: [String: Any] = [:]) -> [String: Any] {
+        c.handleControl(request(from, cmd, more))
+    }
+
+    func error(_ from: From, _ cmd: String, _ more: [String: Any] = [:]) -> String {
+        let a = ask(from, cmd, more)
+        return a["ok"] as? Bool == true ? "(accepted)" : a["error"] as? String ?? "(no error text)"
+    }
+
+    /// 真正的 lmux CLI，環境與在 from 這個 tab 裡執行時相同；nil 是 lmux 外面。
+    func lmux(_ from: Pane?, _ args: [String]) async -> (status: Int32, out: String, err: String) {
+        await runProcess(cli, args, env: ["LMUX_CONTROL_SOCKET": paths.controlSocket, "LMUX_PANE_ID": from?.id ?? "",
+                                          "LMUX_PANE_NONCE": from.flatMap { c.token(for: $0) } ?? "", "LMUX_PANE_TOKEN": ""])
+    }
+
+    func json(_ out: String) -> [String: Any] {
+        (try? JSONSerialization.jsonObject(with: Data(out.utf8))) as? [String: Any] ?? [:]
+    }
+
+    func text(_ p: Pane) -> String { p.surface?.readText(viewportOnly: false) ?? "" }
+}
