@@ -78,10 +78,13 @@ lmux send [--pane ID] "text\n"              # type into a pane; \n = Return; def
 lmux new-workspace [--cwd DIR] [--cmd CMD] [--background]  # prints the new workspace and pane ids
 lmux wait ID [--until idle|done|needs-you|any] [--timeout S] [--json]  # block until that agent gets there
 lmux notify [--title T] "text"              # a notification for this pane (max 1 per 5 s)
+lmux new-tab [--pane ID] [--cwd DIR] [--title T] [--cmd CMD] [--background] [--json]  # your worker tab
+lmux read [--pane ID] [--lines N | --viewport | --all] [--json]  # your tab's or a worker tab's text
+lmux close ID [--force] [--json]            # closes a worker tab, prints its session to resume
 ```
 
-- From inside a pane, `send` may only target that same pane. Lift with `defaults write dev.lmux.app allowCrossPaneSend -bool true`.
-- From outside lmux, `send` and `new-workspace --cmd` are refused unless Settings → General → **Allow other apps to send input to lmux** is on (`defaults write dev.lmux.app allowExternalSend -bool true`). Don't turn it on unless the user needs it.
+- From inside a pane, `send` may only target that same pane and the worker tabs it opened. Lift with `defaults write dev.lmux.app allowCrossPaneSend -bool true`.
+- From outside lmux, `send`, `read`, `close` and `new-workspace --cmd` are refused unless Settings → General → **Allow other apps to send input to lmux** is on (`defaults write dev.lmux.app allowExternalSend -bool true`). Don't turn it on unless the user needs it.
 - `lmux wait` exits 0 when the target got there, 1 on `--timeout`, 2 when it's gone, 3 on other errors. Always pass `--timeout`. Details and a worked example: https://lmux.dev/docs/cli/ and `docs/agents.md`.
 - Any agent can show its status with OSC 7501 (`printf '\e]7501;state=blocked:app=my-agent\e\\'`, printed by `my-agent` itself): https://lmux.dev/docs/any-agent/
 

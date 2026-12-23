@@ -3343,13 +3343,13 @@ git commit -m "docs(worker-tab): describe worker tabs for agents and the CLI"
 **Interfaces:**
 - Consumes: Task 11、14 的權限規則
 
-- [ ] **Step 1: 設定畫面**
+- [x] **Step 1: 設定畫面**
 
 ```swift
                         Text("Lets scripts like Raycast or Hammerspoon use `lmux send`, and read or close tabs. Leave off unless you need it.")
 ```
 
-- [ ] **Step 2: 文件**
+- [x] **Step 2: 文件**
 
 | 檔案 | 改成 |
 |---|---|
@@ -3359,7 +3359,7 @@ git commit -m "docs(worker-tab): describe worker tabs for agents and the CLI"
 | `App/README.md` | CLI 清單加 `new-tab` 的新選項、`read`、`close`；`send may only target that pane` 改成同上 |
 | `docs/docs/**`、`docs/llms-full.txt` | 把 Task 22 與本 task 對 `docs/src/{cli,configuration,troubleshooting}.md` 的改動照抄過去，保留 HTML 標籤 |
 
-- [ ] **Step 3: 檢查沒有漏掉的舊說法**
+- [x] **Step 3: 檢查沒有漏掉的舊說法**
 
 ```bash
 grep -rnE "that same pane[^ ]|always work" App/README.md docs skills --include=*.md --include=*.html --include=*.txt
@@ -3369,7 +3369,7 @@ cd App && swift build --product lmux-apptest
 
 Expected: 第一個 `grep` 沒有輸出，第二個看得到 `and the worker tabs it opened`；build 結尾是 `Build complete!`。
 
-- [ ] **Step 4: Commit**
+- [x] **Step 4: Commit**
 
 ```bash
 git add App/Sources/LmuxUI/SettingsWindow.swift App/README.md docs/src/configuration.md docs/src/troubleshooting.md docs/agent-guide.md docs/features.md docs/docs/cli/index.html docs/docs/configuration/index.html docs/docs/troubleshooting/index.html docs/llms-full.txt

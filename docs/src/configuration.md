@@ -59,7 +59,7 @@ Ghostty's own default for the inherit keys is true; lmux's, when they're unset, 
 
 General also has the Claude Code and Codex hooks (install, update, uninstall), **Import from cmux…** and **Open config file**.
 
-**Allow other apps to send input to lmux** lets scripts like Raycast or Hammerspoon use `lmux send` and `lmux new-workspace --cmd` from outside lmux. It's stored as `defaults write dev.lmux.app allowExternalSend -bool true`. Leave it off unless you need it; from inside a pane those commands always work. See [The lmux CLI](cli.md).
+**Allow other apps to send input to lmux** lets scripts like Raycast or Hammerspoon use `lmux send`, `lmux read`, `lmux close` and `lmux new-workspace --cmd` from outside lmux. It's stored as `defaults write dev.lmux.app allowExternalSend -bool true`. Leave it off unless you need it; from inside a pane they work without it (`send`, `read` and `close` reach only that pane and the worker tabs it opened). See [The lmux CLI](cli.md).
 
 ## An example `~/.config/lmux/config`
 
