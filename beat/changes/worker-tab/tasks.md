@@ -1950,7 +1950,7 @@ git commit -m "fix(cli): refuse notify with a token no pane has" -m "notify and 
 
 身分規則：父 tab 只能關自己的 Worker tab。`.tokenlessPane` 與 `.inspector` 一律拒絕。`.external` 需要 `allowExternalSend`。`allowCrossPaneSend` 不影響 `close`：使用者打開它是為了送字，不是為了讓 agent 關掉別的 tab（design Key Decision 1：`.pane` 只行使自己的歸屬）。硬守衛對所有人都成立。
 
-- [ ] **Step 1: 寫失敗測試**
+- [x] **Step 1: 寫失敗測試**
 
 ```swift
 import AppKit
@@ -2155,12 +2155,12 @@ func checkWorkerClose(_ b: WorkerBench) async {
 
 `runWorkerTabs` 加 `await checkWorkerClose(b)`。
 
-- [ ] **Step 2: 跑到失敗**
+- [x] **Step 2: 跑到失敗**
 
 Run: `cd App && scripts/apptest.sh --worker-tabs`
 Expected: `FAIL  [worker tabs: close] 剛啟動（閒置但前景程式在跑）：拒絕並提示 --force`（目前回 `unknown command`）。
 
-- [ ] **Step 3: 實作**
+- [x] **Step 3: 實作**
 
 `ControlServer.swift` 加 `case "close": return handlePaneClose(req)`，檔頭協定說明加：
 
@@ -2246,12 +2246,12 @@ extension LmuxController {
 }
 ```
 
-- [ ] **Step 4: 跑到通過**
+- [x] **Step 4: 跑到通過**
 
 Run: `cd App && scripts/apptest.sh --worker-tabs`
 Expected: `RESULT: PASS`。
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add App/Sources/LmuxUI/{WorkerClose,ControlServer}.swift App/Sources/lmux-apptest/{WorkerTabs,WorkerTabsClose}.swift

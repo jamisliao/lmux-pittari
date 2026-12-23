@@ -16,6 +16,8 @@ import LmuxHooks
 ///      gates `new-workspace` with a command)
 ///   {"cmd":"read","pane":"<id>","mode":"lines|viewport|all","lines":100,"token":".."}
 ///       -> {"ok":true,"pane":"..","workspace":"..","title":"..","state":"..","agent":"..","session":"..","running":"..","text":".."}
+///   {"cmd":"close","pane":"<id>","force":false,"token":".."}
+///       -> {"ok":true,"closed":true,"pane":"..","workspace":"..","title":"..","agent":"..","session":"..","state":".."}
 ///   {"cmd":"notify","text":"..","title":"..","pane":"<id>"}     -> {"ok":true}
 ///   {"cmd":"wait","target":"<pane or workspace id>","until":"done"} -> {"ok":true,"state":"done",..}
 ///     (answered when the target gets there: the connection stays open until then, see Wait.swift;
@@ -415,6 +417,8 @@ extension LmuxController {
             return ["ok": true]
         case "read":
             return handlePaneRead(req)
+        case "close":
+            return handlePaneClose(req)
         case "send":
             guard let pane = req["pane"] as? String, let text = req["text"] as? String else {
                 return ["ok": false, "error": "send needs pane and text"]

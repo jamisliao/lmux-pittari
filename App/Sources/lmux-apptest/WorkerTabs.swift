@@ -26,6 +26,7 @@ func runWorkerTabs() async -> Int32 {
     await checkWorkerReadCommand(b)
     await checkWorkerInspector(b)
     await checkNotifyAndAskCallers(b)
+    await checkWorkerClose(b)
     return finish(r, c)
 }
 
