@@ -6,6 +6,10 @@ import LmuxHooks
 /// response line back:
 ///
 ///   {"cmd":"new-workspace","cwd":"/x","command":"make test","background":true} -> {"ok":true,"workspace":"..","pane":".."}
+///   {"cmd":"new-tab","pane":"<id>","command":"..","cwd":"/x","title":"..","background":true,"token":".."}
+///       -> {"ok":true,"workspace":"..","pane":"..","title":"..","cwd":"..","spawnedBy":"<id>"}
+///     (spawnedBy: opened by a tab of the same workspace, it is that tab's Worker tab, see WorkerControl.swift;
+///      a token no pane has is refused by every command, never taken for a caller from outside)
 ///   {"cmd":"send","pane":"<id>","text":"ls\n","token":".."}     -> {"ok":true}
 ///     (token = the caller's LMUX_PANE_NONCE; inside a pane, only that pane may be the target;
 ///      without a valid token only when the user turned on `allowExternalSend`, which also
@@ -363,31 +367,24 @@ extension LmuxController {
     public func handleControl(_ req: [String: Any]) -> [String: Any] {
         switch req["cmd"] as? String {
         case "new-workspace":
+            let caller = resolveCaller(req)
+            if case .invalidToken = caller { return Self.refused(Self.invalidPaneToken) }
+            if let denial = containmentDenial(caller) { return Self.refused(denial) }
             let cwd = (req["cwd"] as? String).map { ($0 as NSString).expandingTildeInPath }
             if let cwd, !FileManager.default.fileExists(atPath: cwd) {
                 return ["ok": false, "error": "no such directory: \(cwd)"]
             }
             let command = req["command"] as? String
-            if command != nil, pane(token: req["token"] as? String) == nil, !allowExternalSend {
+            var hasToken = false
+            if case .pane = caller { hasToken = true }
+            if command != nil, !hasToken, !allowExternalSend {
                 return ["ok": false, "error": Self.externalSendOff]
             }
             // `background`: the row just appears; the user's view and focus stay where they are.
             let ws = newWorkspace(cwd: cwd, command: command, select: req["background"] as? Bool != true)
             return ["ok": true, "workspace": ws.id, "pane": ws.focusedPane?.id ?? ""]
         case "new-tab":
-            // A tab in the given pane, else the calling one, else the focused one.
-            let named = req["pane"] as? String
-            guard let target = named.map({ self.pane(id: $0) }) ?? pane(token: req["token"] as? String) ?? model.selected?.focusedPane else {
-                return ["ok": false, "error": "no such pane: \(named ?? "")"]
-            }
-            let command = req["command"] as? String
-            if command != nil, pane(token: req["token"] as? String) == nil, !allowExternalSend {
-                return ["ok": false, "error": Self.externalSendOff]
-            }
-            guard let tab = newTab(target, command: command, select: req["background"] as? Bool != true) else {
-                return ["ok": false, "error": "no such pane: \(target.id)"]
-            }
-            return ["ok": true, "workspace": tab.workspace?.id ?? "", "pane": tab.id]
+            return handleNewTab(req)
         case "list":
             return ["ok": true, "workspaces": model.workspaces.map { ws in
                 ["id": ws.id, "title": ws.title, "selected": ws.id == model.selectedID,

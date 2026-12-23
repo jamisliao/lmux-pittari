@@ -41,3 +41,93 @@ func checkWorkerCreation(_ b: WorkerBench) async {
     r.check("沒有指令：不設送出時間，也不是 Worker tab", explicit.lastSentAt == nil && !explicit.isWorker)
     for p in [w, shown, explicit] { c.closePane(p) }
 }
+
+// @feature: worker-tab.feature
+// @scenario: 父 tab 未指定 cwd 時繼承父 tab 的工作目錄並透過 list 與 wait 查得歸屬資訊
+// @scenario: new-tab 拒絕無效目錄、不合法標題控制字元與超過單一父 tab 數量上限
+// @scenario: 無效驗證憑證與無憑證分頁內行程不可取得或行使 Worker tab 歸屬權限
+// @scenario: Worker tab 受單層隔離限制，不可反控父 tab、存取共享 Inspector 或逃逸建立新分頁與 workspace
+@MainActor
+func checkNewTabCommand(_ b: WorkerBench) async {
+    let c = b.c, r = b.r
+    r.section = "worker tabs: new-tab"
+    let dir = workerDir("with space")
+    let file = dir + "/file.txt"
+    FileManager.default.createFile(atPath: file, contents: Data())
+
+    b.parent.cwd = dir
+    let shown = c.newTab(b.parent, after: b.parent, cwd: "/tmp", select: true)!
+    let inherited = b.ask(.tab(b.parent), "new-tab", ["background": true])
+    let heir = c.pane(id: inherited["pane"] as? String ?? "")
+    r.check("沒給目錄：繼承父 tab 的，不是同格顯示中那個 tab 的", inherited["cwd"] as? String == dir && shown.cwd == "/tmp", "\(inherited)")
+    r.check("…插在父 tab 的正後面，顯示中的 tab 沒變",
+            b.ws.root.find(b.parent)?.tabs.map(\.id) == [b.parent.id, heir?.id ?? "", shown.id] && isShown(shown))
+    if let heir { c.closePane(heir) }
+    c.closePane(shown)
+    c.selectTab(b.parent)
+
+    let made = b.ask(.tab(b.parent), "new-tab", ["background": true, "cwd": dir, "title": "fix\n\tlogin\u{1B}\u{07}", "command": "echo hi"])
+    let w = c.pane(id: made["pane"] as? String ?? "")
+    r.check("回應有 workspace、pane、清理後的 title、cwd 與 spawnedBy",
+            made["ok"] as? Bool == true && made["workspace"] as? String == b.ws.id && made["title"] as? String == "fix login"
+            && made["cwd"] as? String == dir && made["spawnedBy"] as? String == b.parent.id, "\(made)")
+    r.check("真的是父 tab 的 Worker tab，藏在後面", w?.spawnedByPaneID == b.parent.id && w.map(isHidden) == true)
+
+    let count = b.ws.panes.count
+    r.check("不存在的目錄", b.error(.tab(b.parent), "new-tab", ["cwd": dir + "/nope"]).contains("no such directory"))
+    r.check("不是目錄", b.error(.tab(b.parent), "new-tab", ["cwd": file]).contains("no such directory"))
+    r.check("相對路徑（CLI 會先展開）", b.error(.tab(b.parent), "new-tab", ["cwd": "relative"]).contains("no such directory"))
+    r.check("清完是空的標題", b.error(.tab(b.parent), "new-tab", ["title": "\n\u{1B} "]).contains("title"))
+    r.check("以上都沒有開出 tab", b.ws.panes.count == count)
+
+    r.check("標題：折疊空白、去掉 C0／C1／DEL", LmuxController.cleanWorkerTitle(" a \r\n\t b\u{7F}\u{9B}c ") == "a bc")
+    r.check("標題：最多 128 字元", LmuxController.cleanWorkerTitle(String(repeating: "字", count: 200))?.count == 128)
+
+    guard let w else { return }
+    // 沒有 token 的呼叫靠 tty 認出是哪個 tab：shell 啟動前 tty 上沒有行程。
+    _ = await waitFor(15) { b.atPrompt(w) }
+    r.check("Worker tab 不能再開 tab", b.error(.tab(w), "new-tab") == LmuxController.workerContained)
+    r.check("…拿掉 token 也不行", b.error(.stripped(w), "new-tab") == LmuxController.workerContained)
+    r.check("Worker tab 不能開 workspace，不帶指令也不行", b.error(.tab(w), "new-workspace") == LmuxController.workerContained
+            && b.error(.stripped(w), "new-workspace") == LmuxController.workerContained)
+    c.allowExternalSendAtLaunch = true
+    r.check("無效 token：外部送字打開也拒絕", b.error(.forged, "new-tab") == "invalid pane token"
+            && b.error(.forged, "new-workspace", ["command": "true"]) == "invalid pane token")
+    c.allowExternalSendAtLaunch = false
+    r.check("…關閉時也拒絕", b.error(.forged, "new-tab") == "invalid pane token")
+
+    let bare = b.ask(.stripped(b.parent), "new-tab", ["background": true])
+    r.check("父 tab 內沒有 token 的行程：開在自己旁邊，但不建立歸屬",
+            bare["ok"] as? Bool == true && bare["spawnedBy"] == nil && c.pane(id: bare["pane"] as? String ?? "")?.isWorker == false, "\(bare)")
+    r.check("…不能指定別的 tab", b.error(.stripped(b.parent), "new-tab", ["pane": w.id]).contains("another pane"))
+    r.check("…不能帶指令", b.error(.stripped(b.parent), "new-tab", ["command": "true"]).contains("allowExternalSend"))
+    let outside = b.ask(.outside, "new-tab", ["pane": b.parent.id, "background": true])
+    r.check("外部不帶指令維持放行，沒有歸屬", outside["ok"] as? Bool == true && outside["spawnedBy"] == nil)
+
+    if let inspector = await b.openInspector() {
+        let made = b.ask(.inspector(inspector), "new-tab", ["pane": b.parent.id, "background": true])
+        r.check("Inspector 終端機不帶指令維持放行，沒有歸屬", made["ok"] as? Bool == true && made["spawnedBy"] == nil)
+        r.check("…帶指令與外部一樣要 allowExternalSend",
+                b.error(.inspector(inspector), "new-tab", ["pane": b.parent.id, "command": "true"]).contains("allowExternalSend"))
+        c.closeInspectorTerminal(inspector, restoringFocus: false)
+    }
+
+    let elsewhere = c.newWorkspace(cwd: "/tmp", select: false)
+    let far = b.ask(.tab(b.parent), "new-tab", ["pane": elsewhere.panes[0].id, "background": true])
+    r.check("開到別的 workspace 維持放行，但不建立歸屬", far["ok"] as? Bool == true && far["spawnedBy"] == nil)
+    c.closeWorkspace(elsewhere)
+
+    while b.ws.panes.filter({ $0.spawnedByPaneID == b.parent.id }).count < LmuxController.maxWorkers {
+        c.newTab(b.parent, after: b.parent, spawnedBy: b.parent, select: false)
+    }
+    r.check("第 17 個被拒絕並說明上限", b.error(.tab(b.parent), "new-tab", ["background": true]).contains("16"))
+    c.defaults.set(true, forKey: "allowCrossPaneSend")
+    r.check("allowCrossPaneSend 不放寬上限", b.error(.tab(b.parent), "new-tab", ["background": true]).contains("16"))
+    let freed = b.ask(.tab(w), "new-tab", ["background": true])
+    r.check("…它讓 Worker tab 可以開 tab，但仍沒有歸屬（深度 1）", freed["ok"] as? Bool == true && freed["spawnedBy"] == nil, "\(freed)")
+    c.defaults.removeObject(forKey: "allowCrossPaneSend")
+    c.closePane(w)
+    let again = b.ask(.tab(b.parent), "new-tab", ["background": true])
+    r.check("關掉一個就能再開一個", again["spawnedBy"] as? String == b.parent.id, "\(again)")
+    for p in b.ws.panes where p !== b.parent { c.closePane(p) }
+}

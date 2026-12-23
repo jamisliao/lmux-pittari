@@ -80,4 +80,73 @@ extension LmuxController {
         guard !allowCrossPaneSend, caller.tab?.isWorker == true else { return nil }
         return Self.workerContained
     }
+
+    /// Live Worker tabs one tab may have. Each is a shell: an agent in a loop must not fill the machine.
+    static let maxWorkers = 16
+    static let maxWorkerTitle = 128
+
+    /// `--title` as one line of text: whitespace (line breaks included) becomes single spaces, other
+    /// control characters go, at most 128 characters. nil when nothing is left to show.
+    static func cleanWorkerTitle(_ raw: String) -> String? {
+        var kept = String.UnicodeScalarView()
+        for u in raw.unicodeScalars {
+            if u == "\n" || u == "\r" || u == "\t" {
+                kept.append(" ")
+            } else if u.value >= 0x20, !(0x7F...0x9F).contains(u.value) {
+                kept.append(u)
+            }
+        }
+        let line = String(kept).split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        let title = String(line.prefix(maxWorkerTitle)).trimmingCharacters(in: .whitespaces)
+        return Pane.displayTitle(title).isEmpty ? nil : title
+    }
+
+    /// `lmux new-tab`: a tab in the named pane, else beside the calling tab, else in the focused pane.
+    /// Opened by a tab in its own workspace, it is that tab's Worker tab.
+    func handleNewTab(_ req: [String: Any]) -> [String: Any] {
+        let caller = resolveCaller(req), named = Self.paneID(in: req), command = req["command"] as? String
+        if case .invalidToken = caller { return Self.refused(Self.invalidPaneToken) }
+        if let denial = containmentDenial(caller) { return Self.refused(denial) }
+        if case .tokenlessPane(let me) = caller, let named, named != me.id {
+            return Self.refused("opening a tab in another pane needs this pane's token")
+        }
+        var owner: Pane?
+        if case .pane(let me) = caller {
+            owner = me
+        } else if command != nil, !allowExternalSend {
+            return Self.refused(Self.externalSendOff)
+        }
+
+        let target: Pane?
+        if let named { target = pane(id: named) } else { target = caller.tab ?? model.selected?.focusedPane }
+        guard let target else { return Self.refused("no such pane: \(named ?? "")") }
+
+        var cwd: String?
+        if let raw = req["cwd"] {
+            let path = ((raw as? String ?? "") as NSString).expandingTildeInPath
+            var isDir: ObjCBool = false
+            guard path.hasPrefix("/"), FileManager.default.fileExists(atPath: path, isDirectory: &isDir), isDir.boolValue else {
+                return Self.refused("no such directory: \(path)")
+            }
+            cwd = path
+        }
+        var title: String?
+        if let raw = req["title"] {
+            title = Self.cleanWorkerTitle(raw as? String ?? "")
+            guard title != nil else { return Self.refused("the title has no visible text") }
+        }
+        // A Worker tab let out by allowCrossPaneSend still owns nothing: one level only.
+        if let me = owner, me.isWorker || target.workspace !== me.workspace { owner = nil }
+        if let me = owner, let ws = me.workspace, ws.panes.filter({ $0.spawnedByPaneID == me.id }).count >= Self.maxWorkers {
+            return Self.refused("this tab already has \(Self.maxWorkers) worker tabs; close one first (lmux close ID)")
+        }
+        guard let tab = newTab(target, after: target, cwd: cwd, title: title, spawnedBy: owner, command: command,
+                               select: req["background"] as? Bool != true) else {
+            return Self.refused("no such pane: \(target.id)")
+        }
+        var answer: [String: Any] = ["ok": true, "workspace": tab.workspace?.id ?? "", "pane": tab.id,
+                                     "title": tab.headerTitle, "cwd": tab.cwd ?? ""]
+        if let by = tab.spawnedByPaneID { answer["spawnedBy"] = by }
+        return answer
+    }
 }

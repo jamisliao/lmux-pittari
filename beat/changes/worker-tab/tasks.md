@@ -741,7 +741,7 @@ git commit -m "feat(tabs): let newTab take a directory, a title and a parent tab
 
 `.inspector` 開 tab 維持現有規則（`ControlServer.swift:384`）：不帶指令放行，帶指令要 `allowExternalSend`，不建立歸屬。design 的「不可操控中央分頁」列的是 `send`／`ask-create`；開新 tab 不碰既有的 tab。
 
-- [ ] **Step 1: 寫失敗測試**（加在 `WorkerTabsCreate.swift`）
+- [x] **Step 1: 寫失敗測試**（加在 `WorkerTabsCreate.swift`）
 
 ```swift
 // @feature: worker-tab.feature
@@ -835,12 +835,12 @@ func checkNewTabCommand(_ b: WorkerBench) async {
 
 `runWorkerTabs` 加 `await checkNewTabCommand(b)`。
 
-- [ ] **Step 2: 跑到失敗**
+- [x] **Step 2: 跑到失敗**
 
 Run: `cd App && scripts/apptest.sh --worker-tabs`
 Expected: build 失敗，`type 'LmuxController' has no member 'cleanWorkerTitle'`。
 
-- [ ] **Step 3: 實作**
+- [x] **Step 3: 實作**
 
 `WorkerControl.swift` 的 extension 內加：
 
@@ -943,12 +943,12 @@ Expected: build 失敗，`type 'LmuxController' has no member 'cleanWorkerTitle'
             }
 ```
 
-- [ ] **Step 4: 跑到通過**
+- [x] **Step 4: 跑到通過**
 
 Run: `cd App && scripts/apptest.sh --worker-tabs && scripts/apptest.sh --pane-tabs`
 Expected: 兩次都是 `RESULT: PASS`。
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add App/Sources/LmuxUI/{WorkerControl,ControlServer}.swift App/Sources/lmux-apptest/{WorkerTabs,WorkerTabsCreate}.swift
