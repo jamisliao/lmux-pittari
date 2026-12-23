@@ -202,7 +202,7 @@ public final class ControlServer {
     }
 
     static func respond(_ fd: Int32, _ response: [String: Any], done: @escaping () -> Void) {
-        var out = (try? JSONSerialization.data(withJSONObject: response)) ?? Data("{\"ok\":false}".utf8)
+        var out = (try? JSONSerialization.data(withJSONObject: response, options: [.withoutEscapingSlashes])) ?? Data("{\"ok\":false}".utf8)
         out.append(0x0A)
         writeAll(fd, out, done: done)
     }
@@ -212,7 +212,7 @@ public final class ControlServer {
         // Done reading: the read source is held still (a hung-up client's EOF would keep it firing
         // until the answer is out), then cancelled (closing the descriptor) once it's written.
         w.src.suspend()
-        var out = (try? JSONSerialization.data(withJSONObject: response)) ?? Data("{\"ok\":false}".utf8)
+        var out = (try? JSONSerialization.data(withJSONObject: response, options: [.withoutEscapingSlashes])) ?? Data("{\"ok\":false}".utf8)
         out.append(0x0A)
         if synchronousShutdown {
             Self.writeSync(fd, out)
@@ -399,6 +399,7 @@ extension LmuxController {
                          e["tabs"] = leaf.tabs.count
                          e["tabShown"] = leaf.shownTab === p
                      }
+                     if let by = p.spawnedByPaneID { e["spawnedBy"] = by }
                      return e
                  }] as [String: Any]
             }]

@@ -131,3 +131,31 @@ func checkNewTabCommand(_ b: WorkerBench) async {
     r.check("關掉一個就能再開一個", again["spawnedBy"] as? String == b.parent.id, "\(again)")
     for p in b.ws.panes where p !== b.parent { c.closePane(p) }
 }
+
+// @feature: worker-tab.feature
+// @scenario: 父 tab 未指定 cwd 時繼承父 tab 的工作目錄並透過 list 與 wait 查得歸屬資訊
+@MainActor
+func checkWorkerMetadata(_ b: WorkerBench) async {
+    let c = b.c, r = b.r
+    r.section = "worker tabs: list and wait"
+    let w = c.newTab(b.parent, after: b.parent, title: "review-auth", spawnedBy: b.parent, select: false)!
+    let all = (b.ask(.outside, "list")["workspaces"] as? [[String: Any]] ?? []).flatMap { $0["panes"] as? [[String: Any]] ?? [] }
+    r.check("list：Worker tab 有 spawnedBy", all.first { $0["id"] as? String == w.id }?["spawnedBy"] as? String == b.parent.id)
+    let plain = all.filter { $0["id"] as? String != w.id }
+    r.check("list：其他 tab 沒有這個 key", !plain.isEmpty && plain.allSatisfy { !$0.keys.contains("spawnedBy") })
+    let answer = c.waitAnswer(w.id), parentAnswer = c.waitAnswer(b.parent.id)
+    r.check("wait：有 title 與 spawnedBy", answer["title"] as? String == "review-auth" && answer["spawnedBy"] as? String == b.parent.id, "\(answer)")
+    r.check("wait：一般 tab 有 title，沒有 spawnedBy", parentAnswer["title"] is String && !parentAnswer.keys.contains("spawnedBy"))
+
+    // 直接看 socket 上的位元組：CLI 會重新排版，看不出跳脫。
+    func raw(_ line: String) async -> String {
+        await runProcess("/usr/bin/nc", ["-U", paths.controlSocket], stdin: Data((line + "\n").utf8)).out
+    }
+    b.parent.cwd = "/private/tmp"
+    let list = await raw(#"{"cmd":"list"}"#)
+    r.check("list 的路徑沒有 \\/", list.contains("/private/tmp") && !list.contains(#"\/"#), String(list.prefix(200)))
+    w.titleState.setManualTitle("a/b")
+    let wait = await raw(#"{"cmd":"wait","target":"\#(w.id)","until":"idle"}"#)
+    r.check("wait 的標題沒有 \\/", wait.contains("a/b"), wait)
+    c.closePane(w)
+}

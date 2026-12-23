@@ -968,7 +968,7 @@ git commit -m "feat(worker-tab): own tabs opened by new-tab and contain worker t
 - Consumes: `Pane.spawnedByPaneID`
 - Produces: `list` 每個 pane 與 `wait` 回應的條件式 `spawnedBy`；`wait` 回應的 `title`
 
-- [ ] **Step 1: 寫失敗測試**
+- [x] **Step 1: 寫失敗測試**
 
 ```swift
 // @feature: worker-tab.feature
@@ -1002,12 +1002,12 @@ func checkWorkerMetadata(_ b: WorkerBench) async {
 
 `runWorkerTabs` 加 `await checkWorkerMetadata(b)`。
 
-- [ ] **Step 2: 跑到失敗**
+- [x] **Step 2: 跑到失敗**
 
 Run: `cd App && scripts/apptest.sh --worker-tabs`
 Expected: `FAIL  [worker tabs: list and wait] list：Worker tab 有 spawnedBy`。
 
-- [ ] **Step 3: 實作**
+- [x] **Step 3: 實作**
 
 `Wait.swift` 的 `if let p { … }` 內加：
 
@@ -1022,12 +1022,12 @@ Expected: `FAIL  [worker tabs: list and wait] list：Worker tab 有 spawnedBy`�
 JSONSerialization.data(withJSONObject: response, options: [.withoutEscapingSlashes])
 ```
 
-- [ ] **Step 4: 跑到通過**
+- [x] **Step 4: 跑到通過**
 
 Run: `cd App && scripts/apptest.sh --worker-tabs && scripts/apptest.sh --agents`
 Expected: 兩次都是 `RESULT: PASS`（`Agents.swift:601` 的精確 key set 仍成立）。
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add App/Sources/LmuxUI/{Wait,ControlServer}.swift App/Sources/lmux-apptest/{WorkerTabs,WorkerTabsCreate}.swift

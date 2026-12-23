@@ -105,6 +105,8 @@ extension LmuxController {
             ?? ws?.panes.filter { $0.display == shown }.max { ($0.lastAlertAt ?? .distantPast) < ($1.lastAlertAt ?? .distantPast) }
         var out: [String: Any] = ["ok": true, "state": waitState(target)?.state ?? "idle", "workspace": ws?.id ?? "", "pane": p?.id ?? ""]
         if let p {
+            out["title"] = p.headerTitle
+            if let by = p.spawnedByPaneID { out["spawnedBy"] = by }
             out["agent"] = p.agentName ?? ""
             out["session"] = p.claudeSessionID ?? ""
             out["reply"] = reply(p) ?? ""
