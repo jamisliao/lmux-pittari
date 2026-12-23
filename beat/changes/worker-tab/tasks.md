@@ -2389,7 +2389,7 @@ git commit -m "fix(focus): keep text fields focused when another pane closes"
 - Consumes: `Pane.isWorker`、Task 4 的 `newTab(title:spawnedBy:)`
 - Produces: `TabStripView.Item.worker: Bool`、`TabStripView.workerIconSpace: CGFloat`（14）
 
-- [ ] **Step 1: 寫失敗測試**
+- [x] **Step 1: 寫失敗測試**
 
 ```swift
 import AppKit
@@ -2463,12 +2463,12 @@ func checkWorkerStrip(_ b: WorkerBench) async {
 
 `runWorkerTabs` 加 `await checkWorkerStrip(b)`。
 
-- [ ] **Step 2: 跑到失敗**
+- [x] **Step 2: 跑到失敗**
 
 Run: `cd App && scripts/apptest.sh --worker-tabs`
 Expected: build 失敗，`value of type 'TabStripView.Item' has no member 'worker'`。
 
-- [ ] **Step 3: 實作**
+- [x] **Step 3: 實作**
 
 `TabStripView` 常數區加：
 
@@ -2498,12 +2498,12 @@ Expected: build 失敗，`value of type 'TabStripView.Item' has no member 'worke
             }
 ```
 
-- [ ] **Step 4: 跑到通過**
+- [x] **Step 4: 跑到通過**
 
 Run: `cd App && scripts/apptest.sh --worker-tabs && scripts/apptest.sh --pane-tabs`
 Expected: 兩次都是 `RESULT: PASS`。
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add App/Sources/LmuxUI/Tabs.swift App/Sources/lmux-apptest/{WorkerTabs,WorkerTabsUI}.swift

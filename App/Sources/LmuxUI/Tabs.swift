@@ -525,6 +525,9 @@ public final class TabStripView: NSView {
     static let maxTabWidth: CGFloat = 220
     private static let padX: CGFloat = 6
     private static let iconSize: CGFloat = 14
+    /// A Worker tab's mark between the state dot and the title: a 10 pt box and a 4 pt gap.
+    private static let workerIcon: CGFloat = 10
+    static let workerIconSpace: CGFloat = 14
     private static let spacing: CGFloat = 6
     private static let slot: CGFloat = 16
     private static let indicator: CGFloat = 1.5
@@ -543,6 +546,8 @@ public final class TabStripView: NSView {
         let title: String
         let agent: Bool
         let preview: Bool
+        /// Opened by another tab (`lmux new-tab`).
+        let worker: Bool
         /// The badge: it needs you, or an alert nobody has seen.
         let badge: Bool
         let pinned: Bool
@@ -595,7 +600,8 @@ public final class TabStripView: NSView {
             let title = !header.isEmpty ? header : p.headerTitle.isEmpty ? "Terminal" : p.headerTitle
             let w = ceil((title as NSString).size(withAttributes: [.font: Self.font]).width)
             let full = Self.padX + Self.iconSize + Self.spacing + w + Self.spacing + Self.slot + Self.padX
-            return Item(id: p.id, title: title, agent: p.runsClaude, preview: p.preview != nil,
+                + (p.isWorker ? Self.workerIconSpace : 0)
+            return Item(id: p.id, title: title, agent: p.runsClaude, preview: p.preview != nil, worker: p.isWorker,
                         badge: (p.needsInput || p.unread > 0) && !(p === shown && p.isFocused), pinned: p.pinned,
                         width: min(Self.maxTabWidth, max(Self.minTabWidth, full)))
         }
@@ -750,7 +756,12 @@ public final class TabStripView: NSView {
             dotColor.setFill()
             NSBezierPath(ovalIn: dotRect).fill()
 
-            let tx = dotRect.maxX + 6
+            var tx = dotRect.maxX + 6
+            if item.worker {
+                symbol("arrow.turn.down.right", 9, T.Colors.textTertiary.nsColor,
+                       in: NSRect(x: tx, y: pillRect.midY - Self.workerIcon / 2, width: Self.workerIcon, height: Self.workerIcon))
+                tx += Self.workerIconSpace
+            }
             let right = (zoomRect(i)?.minX ?? closeRect(i).minX) - 2
             let para = NSMutableParagraphStyle()
             para.lineBreakMode = .byTruncatingTail
