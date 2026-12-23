@@ -3031,7 +3031,7 @@ git commit -m "feat(cli): add lmux read and lmux close"
 - Consumes: Task 1–20 的全部行為
 - Produces: 無
 
-- [ ] **Step 1: 寫測試**
+- [x] **Step 1: 寫測試**
 
 ```swift
 import AppKit
@@ -3143,17 +3143,17 @@ func checkWorkerEndToEnd(_ b: WorkerBench) async {
 
 `runWorkerTabs` 加 `await checkWorkerEndToEnd(b)`。
 
-- [ ] **Step 2: 確認測試真的會抓到問題**
+- [x] **Step 2: 確認測試真的會抓到問題**
 
 暫時把 `containmentDenial` 改成一律 `return nil`，跑 `scripts/apptest.sh --worker-tabs`。
 Expected: `FAIL  [worker tabs: end to end] Worker tab 的 12 次逃逸全部因權限被拒`。還原改動，`git diff App/Sources/LmuxUI` 沒有輸出。
 
-- [ ] **Step 3: 跑到通過**
+- [x] **Step 3: 跑到通過**
 
 Run: `cd App && scripts/apptest.sh --worker-tabs`
 Expected: `RESULT: PASS`。
 
-- [ ] **Step 4: Commit**
+- [x] **Step 4: Commit**
 
 ```bash
 git add App/Sources/lmux-apptest/{WorkerTabs,WorkerTabsE2E}.swift

@@ -33,6 +33,7 @@ func runWorkerTabs() async -> Int32 {
     await checkWorkerCLIOutput(b)
     await checkWorkerCLICreate(b)
     await checkWorkerCLIReadClose(b)
+    await checkWorkerEndToEnd(b)
     return finish(r, c)
 }
 

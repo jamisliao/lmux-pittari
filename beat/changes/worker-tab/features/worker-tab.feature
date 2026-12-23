@@ -38,6 +38,10 @@
   # --- 開啟、命名與 UI 標示 ---
 
   @e2e @happy-path
+  # @covered-by: App/Sources/lmux-apptest/WorkerTabsCLI.swift
+  # @covered-by: App/Sources/lmux-apptest/WorkerTabsE2E.swift
+  # @covered-by: App/Sources/lmux-apptest/WorkerTabsCreate.swift
+  # @covered-by: App/Sources/lmux-apptest/WorkerTabsFocus.swift
   場景: 父 tab 以背景方式開啟具指定目錄與標題的 Worker tab 且不搶走鍵盤焦點
     假設 使用者的鍵盤焦點位於 **父 tab** 或其搜尋列，且同格另有其他分頁處於顯示狀態
     當 **父 tab** 執行 `lmux new-tab --background --cwd <dir> --title <title> --cmd <cmd> --json`
@@ -47,6 +51,9 @@
     而且 緊接在啟動指令後執行 `lmux wait` 不應在目標程式啟動前誤回 **閒置**
 
   @e2e @happy-path
+  # @covered-by: App/Sources/lmux-apptest/WorkerTabsCLI.swift
+  # @covered-by: App/Sources/lmux-apptest/WorkerTabsE2E.swift
+  # @covered-by: App/Sources/lmux-apptest/WorkerTabsCreate.swift
   場景: 父 tab 未指定 cwd 時繼承父 tab 的工作目錄並透過 list 與 wait 查得歸屬資訊
     假設 **父 tab** 位於目錄 A，且同格目前顯示的另一個分頁位於目錄 B
     當 **父 tab** 執行 `lmux new-tab --background --title "review-auth"`
@@ -78,6 +85,10 @@
   # --- 讀取輸出與送出輸入 ---
 
   @e2e @happy-path
+  # @covered-by: App/Sources/lmux-apptest/WorkerTabsSend.swift
+  # @covered-by: App/Sources/lmux-apptest/WorkerTabsCLI.swift
+  # @covered-by: App/Sources/lmux-apptest/WorkerTabsE2E.swift
+  # @covered-by: App/Sources/lmux-apptest/WorkerTabsRead.swift
   場景: 父 tab 讀取背景 Worker tab 的終端畫面並可送出後續輸入與控制鍵
     假設 **父 tab** 已在背景開啟一個處於隱藏狀態的 **Worker tab** 並產生超過 100 行輸出
     當 **父 tab** 執行 `lmux read --pane <worker>`（支援 `--lines`、`--viewport`、`--all` 與 `--json`）
@@ -102,6 +113,12 @@
   # --- 單層歸屬隔離與跨分頁權限 ---
 
   @e2e @error-handling
+  # @covered-by: App/Sources/lmux-apptest/WorkerTabsSend.swift
+  # @covered-by: App/Sources/lmux-apptest/WorkerTabsE2E.swift
+  # @covered-by: App/Sources/lmux-apptest/WorkerTabsCreate.swift
+  # @covered-by: App/Sources/lmux-apptest/WorkerTabsAccess.swift
+  # @covered-by: App/Sources/lmux-apptest/WorkerTabsClose.swift
+  # @covered-by: App/Sources/lmux-apptest/WorkerTabsRead.swift
   場景: 無效驗證憑證與無憑證分頁內行程不可取得或行使 Worker tab 歸屬權限
     假設 外部輸入權限已開啟或關閉，呼叫端送出非空但無效的驗證憑證
     當 該呼叫端執行 `lmux new-tab`、`lmux read`、`lmux send` 或 `lmux close`
@@ -110,6 +127,12 @@
     那麼 系統應拒絕跨分頁與關閉操作，不授予 **Worker tab** 歸屬權限
 
   @e2e @error-handling
+  # @covered-by: App/Sources/lmux-apptest/WorkerTabsSend.swift
+  # @covered-by: App/Sources/lmux-apptest/WorkerTabsE2E.swift
+  # @covered-by: App/Sources/lmux-apptest/WorkerTabsCreate.swift
+  # @covered-by: App/Sources/lmux-apptest/WorkerTabsAccess.swift
+  # @covered-by: App/Sources/lmux-apptest/WorkerTabsClose.swift
+  # @covered-by: App/Sources/lmux-apptest/WorkerTabsRead.swift
   場景: Worker tab 受單層隔離限制，不可反控父 tab、存取共享 Inspector 或逃逸建立新分頁與 workspace
     假設 **父 tab** 已派出一個 **Worker tab**，且全域跨分頁送字未開啟
     當 該 **Worker tab**（無論是否移除自身驗證憑證）嘗試對 **父 tab** 或其他兄弟分頁執行 `lmux send`、`lmux read` 或 `lmux close`
@@ -129,6 +152,10 @@
   # --- 分層安全關閉與 Session 資訊回報 ---
 
   @e2e @happy-path
+  # @covered-by: App/Sources/lmux-apptest/WorkerTabsCLI.swift
+  # @covered-by: App/Sources/lmux-apptest/WorkerTabsE2E.swift
+  # @covered-by: App/Sources/lmux-apptest/WorkerTabsClose.swift
+  # @covered-by: App/Sources/lmux-apptest/WorkerTabsFocus.swift
   場景: 已完成的互動式 Agent Worker tab 與已回到閒置 shell 的 Worker tab 可免強制安全關閉並回傳 session 資訊
     假設 **父 tab** 派出的背景 **Worker tab** 內互動式 AI agent 已進入 **完成** 狀態（前景仍為該 agent），且該分頁未顯示於前景亦未釘選
     當 **父 tab** 執行 `lmux close <worker> --json`
