@@ -3171,7 +3171,7 @@ git commit -m "test(worker-tab): drive the whole flow from inside real tabs"
 **Interfaces:**
 - Consumes: Task 19、20 的 CLI 語法與輸出
 
-- [ ] **Step 1: `skills/lmux/SKILL.md`**
+- [x] **Step 1: `skills/lmux/SKILL.md`**
 
 `description` 的 `open a workspace running another agent` 改成 `open a worker tab or workspace running another agent`，觸發條件加 `split work across background worker tabs`。
 
@@ -3240,7 +3240,7 @@ at its prompt, which lmux knows for zsh and fish; with macOS's own bash it asks 
 
 最後一行 `Don't close or type into panes you didn't open.` 保留。
 
-- [ ] **Step 2: `docs/src/cli.md`**
+- [x] **Step 2: `docs/src/cli.md`**
 
 `## lmux send` 的最後一段 `From inside a pane, send may only target that same pane` 改成 `From inside a pane, send may only target that same pane and the worker tabs it opened`，並加一行 `Text after -- is never read as an option. send is refused while the target asks for a password or Secure Keyboard Entry is on.`
 
@@ -3288,7 +3288,7 @@ lmux close <id> --json     # closed, pane, workspace, title, agent, session, sta
 
 `## lmux wait` 的 `--json` 那行加 `title` 與「`spawnedBy` for a worker tab」。`## From outside lmux` 的受限命令清單加 `lmux read` 與 `lmux close`，並加一句 `To drive another lmux from inside a pane, unset LMUX_PANE_ID, LMUX_PANE_NONCE and LMUX_PANE_TOKEN first: a token that lmux doesn't know is refused.``## lmux list` 加一句 `A worker tab also has spawnedBy, the id of the tab that opened it.`
 
-- [ ] **Step 3: `docs/agents.md`**
+- [x] **Step 3: `docs/agents.md`**
 
 指令區塊的 `new-tab`、`send` 換成並補上：
 
@@ -3312,7 +3312,7 @@ tabs or workspaces, or use the Inspector terminal. These rules prevent mistakes;
 
 `lmux list --json` 的表格加一列 `| spawnedBy | only on a worker tab: the id of the tab that opened it |`（key 加反引號）。`lmux wait` 的 `--json` 說明加 `title`、`spawnedBy`。Worked example 結尾的 `lmux send from Claude's pane can't` 後面加 `; a worker tab, unlike a workspace, could be answered`。
 
-- [ ] **Step 4: 用真的 CLI 核對文件**
+- [x] **Step 4: 用真的 CLI 核對文件**
 
 ```bash
 cd App && "$(swift build --show-bin-path)/lmux-cli" --help 2>&1 | grep -E "new-tab|read|send|close"
@@ -3322,7 +3322,7 @@ claude --help | grep -E -- "--name|--resume"; codex --help | grep resume; agy --
 
 Expected: 文件裡的每個旗標都出現在 `--help`；三個 agent 的旗標都存在。沒安裝的 agent 記為「未驗證」並回報，不算通過。
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add skills/lmux/SKILL.md docs/src/cli.md docs/agents.md
