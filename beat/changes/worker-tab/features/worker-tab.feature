@@ -55,6 +55,7 @@
     而且 `lmux wait --json` 應包含該分頁的 `title` 與 `spawnedBy`
 
   @e2e @happy-path
+  # @covered-by: App/Sources/lmux-apptest/WorkerTabsUI.swift
   場景: Pane Tab Strip 與 Tab 子列為 Worker tab 顯示輕量圖示並在歸屬解除後回復一般終端機外觀
     假設 **父 tab** 在背景派出一個帶有標題的 **Worker tab**
     當 檢視該 **workspace** 的 **Pane Tab Strip** 與展開後的 **Tab 子列**

@@ -2522,7 +2522,7 @@ git commit -m "feat(worker-tab): mark worker tabs in the tab strip"
 - Consumes: `Pane.isWorker`、`renderBytes(_:size:dark:)`、`saveSidebarShot(_:_:)`
 - Produces: `SidebarTabItem.isWorker: Bool = false`、`SidebarTabItem.icon: String`、`SidebarTabItem.spoken: String`
 
-- [ ] **Step 1: 寫失敗測試**
+- [x] **Step 1: 寫失敗測試**
 
 ```swift
 // @feature: worker-tab.feature
@@ -2573,12 +2573,12 @@ func checkWorkerSidebar(_ b: WorkerBench) async {
 
 `runWorkerTabs` 加 `await checkWorkerSidebar(b)`。
 
-- [ ] **Step 2: 跑到失敗**
+- [x] **Step 2: 跑到失敗**
 
 Run: `cd App && scripts/apptest.sh --worker-tabs`
 Expected: build 失敗，`value of type 'SidebarTabItem' has no member 'icon'`。
 
-- [ ] **Step 3: 實作**
+- [x] **Step 3: 實作**
 
 `SidebarTabItem` 結尾加：
 
@@ -2598,12 +2598,12 @@ Expected: build 失敗，`value of type 'SidebarTabItem' has no member 'icon'`�
 
 `tabItems` 的 `closable: !pane.pinned)` 改成 `closable: !pane.pinned,` 換行 `isWorker: pane.isWorker)`。`SidebarTabChildRow` 的 `Image(systemName: item.isPreview ? "doc.text" : "terminal")` 改成 `Image(systemName: item.icon)`，`.accessibilityLabel(item.title)` 改成 `.accessibilityLabel(item.spoken)`。
 
-- [ ] **Step 4: 跑到通過**
+- [x] **Step 4: 跑到通過**
 
 Run: `cd App && scripts/apptest.sh --worker-tabs && scripts/apptest.sh --sidebar-tabs`
 Expected: 兩次都是 `RESULT: PASS`。
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add App/Sources/LmuxUI/SidebarTabs.swift App/Sources/lmux-apptest/{WorkerTabs,WorkerTabsUI}.swift

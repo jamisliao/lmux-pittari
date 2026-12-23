@@ -66,3 +66,48 @@ func checkWorkerStrip(_ b: WorkerBench) async {
     c.closeWorkspace(away)
     c.select(b.ws)
 }
+
+// @feature: worker-tab.feature
+// @scenario: Pane Tab Strip 與 Tab 子列為 Worker tab 顯示輕量圖示並在歸屬解除後回復一般終端機外觀
+@MainActor
+func checkWorkerSidebar(_ b: WorkerBench) async {
+    let c = b.c, r = b.r
+    r.section = "worker tabs: sidebar"
+    let w = c.newTab(b.parent, after: b.parent, title: "review-auth", spawnedBy: b.parent, select: false)!
+    func item(_ p: Pane) -> SidebarTabItem? { b.ws.tabItems(selected: true).first { $0.id == p.id } }
+    r.check("三種 tab 的圖示", item(w)?.icon == "arrow.turn.down.right" && item(b.parent)?.icon == "terminal"
+            && SidebarTabItem(id: "p", title: "x", isPreview: true, display: .idle, waiting: false, unread: 0, focused: false, closable: true).icon == "doc.text")
+    func shot(_ item: SidebarTabItem) -> Data? {
+        renderBytes(SidebarTabChildRow(item: item, pane: w, hover: false, controller: c),
+                    size: NSSize(width: 240, height: LmuxTokens.Layout.tabChildRowHeight), dark: false)
+    }
+    let marked = item(w)!
+    if !b.ws.tabsExpanded { c.toggleTabsExpanded(b.ws) }
+    w.hasPendingAsk = true  // 閒置的列不畫狀態燈，截圖要看得到燈
+    await sleepMs(300)
+    saveSidebarShot(c, "worker-sidebar")
+    w.hasPendingAsk = false
+    await sleepMs(300)
+    let row = b.ws.panes.firstIndex { $0 === w }!
+    let before = sidebarPixels(c, NSRect(x: 0, y: tabChildPoint(c, b.ws, row).y - 8, width: 80, height: 16))
+    w.spawnedByPaneID = nil
+    let plain = item(w)!
+    r.check("VoiceOver 唸得出是 Worker tab，解除後不再唸", marked.spoken == "review-auth, worker tab" && plain.spoken == "review-auth")
+    r.check("歸屬解除：回到一般終端機圖示，其他內容不變", plain.icon == "terminal" && plain.title == marked.title && plain.display == marked.display)
+    r.check("畫出來不同", shot(marked) != nil && shot(marked) != shot(plain))
+    await sleepMs(300)
+    r.check("畫面上的那一列也自己更新了", before != nil
+            && before != sidebarPixels(c, NSRect(x: 0, y: tabChildPoint(c, b.ws, row).y - 8, width: 80, height: 16)))
+    saveSidebarShot(c, "worker-sidebar-released")
+    c.toggleTabsExpanded(b.ws)
+    c.closePane(w)
+
+    let ws = c.newWorkspace(cwd: "/tmp"), parent = ws.panes[0]
+    let child = c.newTab(parent, after: parent, spawnedBy: parent, select: false)!
+    func icon() -> String? { ws.tabItems(selected: true).first { $0.id == child.id }?.icon }
+    let before2 = icon()
+    c.closePane(parent)
+    r.check("父 tab 真的關閉後，子列圖示回到一般終端機", before2 == "arrow.turn.down.right" && icon() == "terminal")
+    c.closeWorkspace(ws)
+    c.select(b.ws)
+}

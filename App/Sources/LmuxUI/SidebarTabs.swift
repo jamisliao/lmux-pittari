@@ -53,6 +53,17 @@ struct SidebarTabItem: Identifiable, Equatable {
     let focused: Bool
     /// 釘選的 tab 不能關，沒有關閉按鈕。
     let closable: Bool
+    /// 由另一個 tab 派出的 Worker tab（beat: worker-tab.feature）。
+    var isWorker: Bool = false
+
+    /// 類型圖示（SF Symbol）。
+    var icon: String {
+        if isPreview { return "doc.text" }
+        return isWorker ? "arrow.turn.down.right" : "terminal"
+    }
+
+    /// VoiceOver 唸的名稱：圖示它看不到。
+    var spoken: String { isWorker ? "\(title), worker tab" : title }
 }
 
 extension Workspace {
@@ -69,7 +80,8 @@ extension Workspace {
                                   waiting: pane.waitsForUsageLimit,
                                   unread: focused && pane.isFocused ? 0 : pane.unread,
                                   focused: focused,
-                                  closable: !pane.pinned)
+                                  closable: !pane.pinned,
+                                  isWorker: pane.isWorker)
         }
     }
 }
@@ -108,7 +120,7 @@ struct SidebarTabChildRow: View {
 
     var body: some View {
         HStack(spacing: 6) {
-            Image(systemName: item.isPreview ? "doc.text" : "terminal")
+            Image(systemName: item.icon)
                 .font(.system(size: 10, weight: .medium))
                 .foregroundStyle(T.Colors.textTertiary.color)
                 .frame(width: 14)
@@ -146,7 +158,7 @@ struct SidebarTabChildRow: View {
             else if controller.model.hoveredTabRowID == item.id { controller.model.hoveredTabRowID = nil }
         }
         .accessibilityElement(children: .combine)
-        .accessibilityLabel(item.title)
+        .accessibilityLabel(item.spoken)
         .accessibilityAddTraits(item.focused ? [.isSelected, .isButton] : [.isButton])
     }
 
