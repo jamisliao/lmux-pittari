@@ -2724,7 +2724,7 @@ git commit -m "fix(cli): print plain slashes and no terminal controls in JSON" -
 
 `send` 的相容性：`--pane` 仍可放在文字後面（`lmux send TEXT --pane ID` 是現有用法）；`--` 之後全部是文字。
 
-- [ ] **Step 1: 寫失敗測試**
+- [x] **Step 1: 寫失敗測試**
 
 ```swift
 // @feature: worker-tab.feature
@@ -2771,12 +2771,12 @@ func checkWorkerCLICreate(_ b: WorkerBench) async {
 
 `runWorkerTabs` 加 `await checkWorkerCLICreate(b)`。
 
-- [ ] **Step 2: 跑到失敗**
+- [x] **Step 2: 跑到失敗**
 
 Run: `cd App && scripts/apptest.sh --worker-tabs`
 Expected: `FAIL  [worker tabs: cli new-tab] --json：一個物件，路徑不跳脫`。
 
-- [ ] **Step 3: 實作**
+- [x] **Step 3: 實作**
 
 `parse` 之後加：
 
@@ -2838,12 +2838,12 @@ lmux new-tab [--pane ID] [--cwd DIR] [--title TITLE] [--cmd CMD] [--background] 
 lmux send [--pane ID] [--] TEXT
 ```
 
-- [ ] **Step 4: 跑到通過**
+- [x] **Step 4: 跑到通過**
 
 Run: `cd App && scripts/apptest.sh --worker-tabs && scripts/apptest.sh --agents && scripts/apptest.sh --quick`
 Expected: 三次都沒有 `FAIL`（`--quick` 含既有的 `send` 檢查）。
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add App/Sources/lmux-cli/main.swift App/Sources/lmux-apptest/{WorkerTabs,WorkerTabsCLI}.swift

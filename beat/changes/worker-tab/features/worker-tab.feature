@@ -64,6 +64,8 @@
     那麼 **Pane Tab Strip** 與 **Tab 子列** 應立即回復為一般 **終端機 tab** 外觀，不殘留 worker 圖示
 
   @e2e @error-handling
+  # @covered-by: App/Sources/lmux-apptest/WorkerTabsCreate.swift
+  # @covered-by: App/Sources/lmux-apptest/WorkerTabsCLI.swift
   場景: new-tab 拒絕無效目錄、不合法標題控制字元與超過單一父 tab 數量上限
     假設 **父 tab** 嘗試傳入不存在或非目錄的 `--cwd` 路徑
     當 **父 tab** 執行 `lmux new-tab --cwd <invalid>`

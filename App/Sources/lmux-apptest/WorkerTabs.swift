@@ -31,6 +31,7 @@ func runWorkerTabs() async -> Int32 {
     await checkWorkerStrip(b)
     await checkWorkerSidebar(b)
     await checkWorkerCLIOutput(b)
+    await checkWorkerCLICreate(b)
     return finish(r, c)
 }
 

@@ -2,8 +2,9 @@
 // which is on PATH inside lmux panes).
 //
 //   lmux new-workspace [--cwd DIR] [--cmd CMD] [--background]   (--background: not selected, the view stays)
-//   lmux new-tab [--pane ID] [--cmd CMD] [--background]   (a tab in that pane; default: this one, else the focused one)
-//   lmux send [--pane ID] TEXT      ("\n" in TEXT presses Return; default pane: $LMUX_PANE_ID)
+//   lmux new-tab [--pane ID] [--cwd DIR] [--title TITLE] [--cmd CMD] [--background] [--json]
+//       (a tab in that pane; default: this one, else the focused one; opened from a tab, it is that tab's worker tab)
+//   lmux send [--pane ID] [--] TEXT ("\n" in TEXT presses Return; default pane: $LMUX_PANE_ID)
 //   lmux notify [--title T] TEXT    (attributed to $LMUX_PANE_ID when run inside a pane)
 //   lmux list [--json]              workspaces and panes: ids, titles, cwd, agent state
 //   lmux wait ID [--until S] [--timeout SECS] [--json]
@@ -28,8 +29,8 @@ let env = ProcessInfo.processInfo.environment
 func usage() -> Never {
     FileHandle.standardError.write(Data("""
     usage: lmux new-workspace [--cwd DIR] [--cmd CMD] [--background]
-           lmux new-tab [--pane ID] [--cmd CMD] [--background]
-           lmux send [--pane ID] TEXT
+           lmux new-tab [--pane ID] [--cwd DIR] [--title TITLE] [--cmd CMD] [--background] [--json]
+           lmux send [--pane ID] [--] TEXT
            lmux notify [--title TITLE] TEXT
            lmux list [--json]
            lmux wait PANE|WORKSPACE [--until idle|done|needs-you|any] [--timeout SECS] [--json]
@@ -68,6 +69,19 @@ func parse(_ args: ArraySlice<String>, options: Set<String>) -> ([String: String
         }
     }
     return (opts, rest)
+}
+
+/// An option's value. An empty one (`--pane "$unset"`) is an error, never "as if it weren't there".
+func nonEmpty(_ opts: [String: String], _ name: String) -> String? {
+    guard let v = opts[name] else { return nil }
+    guard !v.isEmpty else { fail("\(name) needs a value") }
+    return v
+}
+
+/// `~` expanded, relative to where the CLI runs (the app has its own working directory).
+func absolutePath(_ path: String) -> String {
+    URL(fileURLWithPath: (path as NSString).expandingTildeInPath,
+        relativeTo: URL(fileURLWithPath: FileManager.default.currentDirectoryPath)).standardizedFileURL.path
 }
 
 /// `\n`, `\r`, `\t`, `\\`, `\xHH` escapes so `lmux send "ls\n"` and `lmux inspector send "\x03"` work from any shell.
@@ -548,16 +562,24 @@ case "new-workspace":
     }
     if let c = o["--cmd"] { req["command"] = c }
 case "new-tab":
-    let (o, rest) = parse(args.dropFirst(), options: ["--pane", "--cmd"])
-    guard rest.allSatisfy({ $0 == "--background" }) else { usage() }
-    req = ["cmd": "new-tab", "background": !rest.isEmpty]
-    if let p = o["--pane"] ?? env["LMUX_PANE_ID"].flatMap({ $0.isEmpty ? nil : $0 }) { req["pane"] = p }
+    let (o, rest) = parse(args.dropFirst(), options: ["--pane", "--cmd", "--cwd", "--title"])
+    guard rest.allSatisfy({ $0 == "--background" || $0 == "--json" }) else { usage() }
+    req = ["cmd": "new-tab", "background": rest.contains("--background")]
+    if let p = nonEmpty(o, "--pane") ?? env["LMUX_PANE_ID"].flatMap({ $0.isEmpty ? nil : $0 }) { req["pane"] = p }
     if let c = o["--cmd"] { req["command"] = c }
+    if let d = nonEmpty(o, "--cwd") { req["cwd"] = absolutePath(d) }
+    if let t = nonEmpty(o, "--title") { req["title"] = t }
 case "send":
-    let (o, rest) = parse(args.dropFirst(), options: ["--pane"])
-    guard !rest.isEmpty else { usage() }
-    guard let pane = o["--pane"] ?? env["LMUX_PANE_ID"] else { fail("send needs --pane ID (or run it inside a lmux pane)") }
-    req = ["cmd": "send", "pane": pane, "text": unescape(rest.joined(separator: " "))]
+    // `--` ends the options: what follows is text, even if it looks like one.
+    let tail = args.dropFirst()
+    let stop = tail.firstIndex(of: "--") ?? tail.endIndex
+    let (o, words) = parse(tail[..<stop], options: ["--pane"])
+    let text = words + tail[stop...].dropFirst()
+    guard !text.isEmpty else { usage() }
+    guard let pane = nonEmpty(o, "--pane") ?? env["LMUX_PANE_ID"].flatMap({ $0.isEmpty ? nil : $0 }) else {
+        fail("send needs --pane ID (or run it inside a lmux pane)")
+    }
+    req = ["cmd": "send", "pane": pane, "text": unescape(text.joined(separator: " "))]
 case "notify":
     let (o, rest) = parse(args.dropFirst(), options: ["--title"])
     guard !rest.isEmpty else { usage() }
@@ -600,6 +622,10 @@ if cmd == "list" {
         }
     }
 }
-if cmd == "new-workspace" || cmd == "new-tab" {
-    print("workspace \(r["workspace"] as? String ?? "") pane \(r["pane"] as? String ?? "")")
+if cmd == "new-tab", args.contains("--json") {
+    var out = r
+    out["ok"] = nil
+    printJSON(out)
+} else if cmd == "new-workspace" || cmd == "new-tab" {
+    print("workspace \(clean(r["workspace"])) pane \(clean(r["pane"]))")
 }
