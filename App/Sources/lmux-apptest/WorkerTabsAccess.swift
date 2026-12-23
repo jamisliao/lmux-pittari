@@ -101,3 +101,35 @@ func checkWorkerRelease(_ b: WorkerBench) async {
     for x in [ws, away, n.workspace!] { c.closeWorkspace(x) }
     c.select(b.ws)
 }
+
+@MainActor
+private func startInspectorPrompt(_ inspector: SurfaceView) async -> Bool {
+    inspector.sendText("stty -echo; sleep 600\n")
+    return await waitFor(10) { inspector.asksForPassword }
+}
+
+// @feature: worker-tab.feature
+// @scenario: Worker tab 受單層隔離限制，不可反控父 tab、存取共享 Inspector 或逃逸建立新分頁與 workspace
+@MainActor
+func checkWorkerInspector(_ b: WorkerBench) async {
+    let c = b.c, r = b.r
+    r.section = "worker tabs: inspector"
+    let w = await b.adopt()
+    let commands: [(String, [String: Any])] = [("inspector-status", [:]), ("inspector-open", ["background": true]),
+                                               ("inspector-read", [:]), ("inspector-send", ["text": "x"])]
+    for (cmd, more) in commands {
+        r.check("Worker tab 不能用 \(cmd)", b.error(.tab(w), cmd, more) == LmuxController.workerContained)
+        c.allowExternalSendAtLaunch = true
+        r.check("…拿掉 token、外部送字打開也不行", b.error(.stripped(w), cmd, more) == LmuxController.workerContained)
+        c.allowExternalSendAtLaunch = false
+    }
+    r.check("以上沒有開出 Inspector 終端機", b.ws.inspectorTerminal == nil)
+    if let inspector = await b.openInspector() {
+        let prompting = await startInspectorPrompt(inspector)
+        r.check("收起來的 Inspector 停在真的密碼提示：讀寫都拒絕", prompting
+                && b.error(.tab(b.parent), "inspector-read").contains("password") && b.error(.tab(b.parent), "inspector-send", ["text": "x"]).contains("password"))
+        c.closeInspectorTerminal(inspector, restoringFocus: false)
+    }
+    r.check("父 tab 照舊可用", b.ask(.tab(b.parent), "inspector-status")["ok"] as? Bool == true)
+    c.closePane(w)
+}

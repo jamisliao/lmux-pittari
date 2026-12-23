@@ -15,48 +15,35 @@ extension LmuxController {
     }
 
     private func resolveInspectorWorkspace(for req: [String: Any]) -> InspectorWorkspaceResolution {
-        let token = req["token"] as? String
-        if let token, !token.isEmpty, pane(token: token) == nil {
-            return .error("invalid pane token")
-        }
-        if let tokenPane = pane(token: token) {
-            guard let workspace = tokenPane.workspace else {
-                return .error("calling pane has no workspace")
-            }
-            if let requested = req["workspace"] as? String, !requested.isEmpty, requested != workspace.id {
-                return .error("cross-workspace inspector access is denied")
-            }
-            return .ok(workspace)
-        }
-        let peerPID = req["_peerpid"] as? Int
-        if isInspectorPeer(peerPID) {
+        let caller = resolveCaller(req)
+        if let denial = containmentDenial(caller) { return .error(denial) }
+        let requested = (req["workspace"] as? String).flatMap { $0.isEmpty ? nil : $0 }
+        switch caller {
+        case .invalidToken:
+            return .error(Self.invalidPaneToken)
+        case .inspector:
             return .error(Self.inspectorSelfCallerError)
-        }
-        if let caller = callerPane(token: nil, peerPID: peerPID) {
-            guard allowExternalSend else {
-                return .error(Self.externalSendOff)
+        case .pane(let me):
+            return inspectorWorkspace(of: me, requested: requested)
+        case .tokenlessPane(let me):
+            guard allowExternalSend else { return .error(Self.externalSendOff) }
+            return inspectorWorkspace(of: me, requested: requested)
+        case .external:
+            guard allowExternalSend else { return .error(Self.externalSendOff) }
+            if let requested {
+                guard let ws = model.workspaces.first(where: { $0.id == requested }) else {
+                    return .error("no such workspace: \(requested)")
+                }
+                return .ok(ws)
             }
-            guard let workspace = caller.workspace else {
-                return .error("calling pane has no workspace")
-            }
-            if let requested = req["workspace"] as? String, !requested.isEmpty, requested != workspace.id {
-                return .error("cross-workspace inspector access is denied")
-            }
-            return .ok(workspace)
+            return model.selected.map(InspectorWorkspaceResolution.ok) ?? .error("no workspace is open")
         }
-        guard allowExternalSend else {
-            return .error(Self.externalSendOff)
-        }
-        if let requested = req["workspace"] as? String, !requested.isEmpty {
-            guard let ws = model.workspaces.first(where: { $0.id == requested }) else {
-                return .error("no such workspace: \(requested)")
-            }
-            return .ok(ws)
-        }
-        guard let selected = model.selected else {
-            return .error("no workspace is open")
-        }
-        return .ok(selected)
+    }
+
+    private func inspectorWorkspace(of caller: Pane, requested: String?) -> InspectorWorkspaceResolution {
+        guard let workspace = caller.workspace else { return .error("calling pane has no workspace") }
+        if let requested, requested != workspace.id { return .error("cross-workspace inspector access is denied") }
+        return .ok(workspace)
     }
 
     private func ensureInspectorTerminalForControl(in workspace: Workspace, reveal: Bool) -> SurfaceView? {
@@ -140,7 +127,7 @@ extension LmuxController {
             guard let terminal = workspace.inspectorTerminal, terminal.surface != nil else {
                 return ["ok": false, "error": Self.inspectorNotOpenError]
             }
-            if terminal.passwordInput || secureKeyboardEntry {
+            if terminal.passwordInput || terminal.asksForPassword || secureKeyboardEntry {
                 return ["ok": false, "error": Self.inspectorSecureInputError]
             }
             let read: TerminalRead
@@ -193,7 +180,7 @@ extension LmuxController {
                 }
                 terminal = launched
             }
-            if terminal.passwordInput || secureKeyboardEntry {
+            if terminal.passwordInput || terminal.asksForPassword || secureKeyboardEntry {
                 return ["ok": false, "error": Self.inspectorSecureInputError]
             }
             if terminal.inputHeld {

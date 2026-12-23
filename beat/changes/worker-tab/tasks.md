@@ -1753,7 +1753,7 @@ git commit -m "feat(worker-tab): add the read command"
 - Consumes: `resolveCaller`、`containmentDenial`、`invalidPaneToken`、`SurfaceView.asksForPassword`
 - Produces: 無新 API。既有錯誤字串全部不變。
 
-- [ ] **Step 1: 寫失敗測試**
+- [x] **Step 1: 寫失敗測試**
 
 ```swift
 @MainActor
@@ -1791,12 +1791,12 @@ func checkWorkerInspector(_ b: WorkerBench) async {
 
 `runWorkerTabs` 加 `await checkWorkerInspector(b)`。
 
-- [ ] **Step 2: 跑到失敗**
+- [x] **Step 2: 跑到失敗**
 
 Run: `cd App && scripts/apptest.sh --worker-tabs`
 Expected: `FAIL  [worker tabs: inspector] Worker tab 不能用 inspector-status`。
 
-- [ ] **Step 3: 實作**
+- [x] **Step 3: 實作**
 
 `InspectorControl.swift`：
 
@@ -1836,12 +1836,12 @@ Expected: `FAIL  [worker tabs: inspector] Worker tab 不能用 inspector-status`
 
 `handleInspectorRead` 與 `inspector-send` 的 `terminal.passwordInput || secureKeyboardEntry`（第 146、235 行）改成 `terminal.passwordInput || terminal.asksForPassword || secureKeyboardEntry`：Inspector 收起來時一樣沒有焦點。
 
-- [ ] **Step 4: 跑到通過**
+- [x] **Step 4: 跑到通過**
 
 Run: `cd App && scripts/apptest.sh --worker-tabs && scripts/apptest.sh --inspector-terminal cli-control window`
 Expected: 兩次都沒有 `FAIL`。
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add App/Sources/LmuxUI/InspectorControl.swift App/Sources/lmux-apptest/{WorkerTabs,WorkerTabsAccess}.swift
