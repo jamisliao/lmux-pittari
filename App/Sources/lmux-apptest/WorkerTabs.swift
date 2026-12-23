@@ -13,14 +13,15 @@ func runWorkerTabs() async -> Int32 {
     c.assumeAppActive = true
     // apptest.sh 替所有套件開了外部送字；這裡預設關閉，個別檢查自己打開。
     c.allowExternalSendAtLaunch = false
-    _ = await WorkerBench.make(c, r)
+    let b = await WorkerBench.make(c, r)
+    await checkWorkerCallers(b)
     return finish(r, c)
 }
 
 /// 一個父 tab，加上以各種身分發出控制請求的方法。
 @MainActor
 struct WorkerBench {
-    enum From { case tab(Pane), stripped(Pane), forged, outside }
+    enum From { case tab(Pane), stripped(Pane), forged, inspector(SurfaceView), outside }
 
     let c: LmuxController
     let r: Report
@@ -48,6 +49,7 @@ struct WorkerBench {
         case .tab(let p): req["token"] = c.token(for: p) ?? ""
         case .stripped(let p): req["_peerpid"] = Int(p.foregroundPID)
         case .forged: req["token"] = "forged"
+        case .inspector(let s): req["_peerpid"] = Int(ClaudeProcess.representative(ofGroup: s.foregroundPID) ?? 0)
         case .outside: break
         }
         return req
@@ -73,4 +75,20 @@ struct WorkerBench {
     }
 
     func text(_ p: Pane) -> String { p.surface?.readText(viewportOnly: false) ?? "" }
+
+    /// 直接建立一個已歸屬的 Worker tab，不經過 new-tab 命令。
+    func adopt(_ owner: Pane? = nil) async -> Pane {
+        let owner = owner ?? parent
+        let w = c.newTab(owner, after: owner, select: false)!
+        w.spawnedByPaneID = owner.id
+        _ = await waitFor(15) { atPrompt(w) }
+        return w
+    }
+
+    /// 這個 workspace 的 Inspector 終端機，不拿焦點。
+    func openInspector() async -> SurfaceView? {
+        c.openInspectorTerminal(in: ws, command: "/bin/sh", focus: false)
+        _ = await waitFor(10) { (ws.inspectorTerminal?.foregroundPID ?? 0) > 0 }
+        return ws.inspectorTerminal
+    }
 }

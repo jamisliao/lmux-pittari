@@ -421,6 +421,8 @@ extension LmuxController {
                         + "(defaults write dev.lmux.app allowCrossPaneSend -bool true)"]
             case .externalDenied:
                 return ["ok": false, "error": Self.externalSendOff]
+            case .invalidToken:
+                return ["ok": false, "error": "invalid pane token"]
             case .paneBusy:
                 return ["ok": false, "error": "that pane is busy rewinding Claude Code; try again in a moment"]
             case .notTerminal:

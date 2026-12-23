@@ -241,7 +241,7 @@ git commit -m "test(worker-tab): add an isolated worker tab suite"
   - `SendResult.invalidToken`（本 task 加入，`ControlServer` 的 switch 同步補上）
   - 測試：`WorkerBench.adopt(_:) -> Pane`、`WorkerBench.openInspector() -> SurfaceView?`、`WorkerBench.From.inspector(SurfaceView)`
 
-- [ ] **Step 1: 寫失敗測試**
+- [x] **Step 1: 寫失敗測試**
 
 `WorkerTabs.swift` 的 `runWorkerTabs`：`_ = await WorkerBench.make(c, r)` 改成 `let b = await WorkerBench.make(c, r)`，下一行加 `await checkWorkerCallers(b)`。`WorkerBench.From` 加 `case inspector(SurfaceView)`，`request` 的 switch 加：
 
@@ -333,12 +333,12 @@ func checkWorkerCallers(_ b: WorkerBench) async {
 }
 ```
 
-- [ ] **Step 2: 跑到失敗**
+- [x] **Step 2: 跑到失敗**
 
 Run: `cd App && scripts/apptest.sh --worker-tabs`
 Expected: build 失敗，`value of type 'Pane' has no member 'spawnedByPaneID'` 與 `cannot find type 'ControlCaller' in scope`。
 
-- [ ] **Step 3: 實作**
+- [x] **Step 3: 實作**
 
 `Model.swift`，`public var pinned = false` 之後：
 
@@ -444,12 +444,12 @@ extension LmuxController {
 }
 ```
 
-- [ ] **Step 4: 跑到通過**
+- [x] **Step 4: 跑到通過**
 
 Run: `cd App && scripts/apptest.sh --worker-tabs`
 Expected: `RESULT: PASS`，沒有 `FAIL` 行。
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add App/Sources/LmuxUI/{WorkerControl,Model,Controller,ControlServer}.swift App/Sources/lmux-apptest/{WorkerTabs,WorkerTabsAccess}.swift

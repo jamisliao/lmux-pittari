@@ -1872,7 +1872,7 @@ public final class LmuxController: NSObject, NSWindowDelegate {
 
     // MARK: - CLI
 
-    public enum SendResult: Equatable { case sent, noSuchPane, notTerminal, crossPaneDenied, externalDenied, paneBusy }
+    public enum SendResult: Equatable { case sent, noSuchPane, notTerminal, crossPaneDenied, externalDenied, paneBusy, invalidToken }
 
     private func ownsInspectorTTY(_ deviceID: UInt32) -> Bool {
         model.workspaces.contains { $0.inspectorTerminal?.ttyDeviceID == deviceID }
