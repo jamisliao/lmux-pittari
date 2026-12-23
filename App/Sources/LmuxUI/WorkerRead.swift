@@ -88,4 +88,34 @@ extension LmuxController {
         }
         return String(decoding: utf8[start...], as: UTF8.self)
     }
+
+    /// `lmux read`: a tab's text for the tab itself, the tab that opened it, or (`allowExternalSend`) a
+    /// caller outside lmux that names it.
+    func handlePaneRead(_ req: [String: Any]) -> [String: Any] {
+        let caller = resolveCaller(req), id = Self.paneID(in: req) ?? caller.tab?.id
+        var denial = accessDenial(caller, to: id ?? "")
+        // Reading has no older contract to keep: without the token only its own tab, whatever the settings.
+        switch caller {
+        case .inspector: denial = denial ?? .crossPaneDenied
+        case .tokenlessPane(let me) where me.id != id: denial = denial ?? .crossPaneDenied
+        default: break
+        }
+        switch denial {
+        case nil: break
+        case .crossPaneDenied?:
+            return Self.refused("only this tab and the worker tabs it opened can be read from here "
+                + "(a worker tab stops being yours when either of you moves to another workspace)")
+        case .externalDenied?: return Self.refused(Self.externalOff("reading tabs of"))
+        case let other?: return Self.refused(denialMessage(other, pane: id ?? ""))
+        }
+        guard let id else { return Self.refused("read needs a pane id (--pane ID; lmux list shows them)") }
+        let read: TerminalRead
+        do { read = try TerminalRead(req) } catch { return Self.refused(error.message) }
+        guard let target = pane(id: id) else { return Self.refused(denialMessage(.noSuchPane, pane: id)) }
+        guard let surface = target.surface, surface.surface != nil else { return Self.refused(denialMessage(.notTerminal, pane: id)) }
+        if surface.asksForPassword || secureKeyboardEntry { return Self.refused(denialMessage(.secureInput, pane: id)) }
+        return ["ok": true, "pane": target.id, "workspace": target.workspace?.id ?? "", "title": target.headerTitle,
+                "state": target.display.stateName, "agent": target.agentName ?? "", "session": target.claudeSessionID ?? "",
+                "running": runningProcess(target) ?? "", "text": Self.boundedText(surface, read)]
+    }
 }

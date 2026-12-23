@@ -14,6 +14,8 @@ import LmuxHooks
 ///     (token = the caller's LMUX_PANE_NONCE; inside a pane, only that pane and the Worker tabs it opened may be the target;
 ///      without a valid token only when the user turned on `allowExternalSend`, which also
 ///      gates `new-workspace` with a command)
+///   {"cmd":"read","pane":"<id>","mode":"lines|viewport|all","lines":100,"token":".."}
+///       -> {"ok":true,"pane":"..","workspace":"..","title":"..","state":"..","agent":"..","session":"..","running":"..","text":".."}
 ///   {"cmd":"notify","text":"..","title":"..","pane":"<id>"}     -> {"ok":true}
 ///   {"cmd":"wait","target":"<pane or workspace id>","until":"done"} -> {"ok":true,"state":"done",..}
 ///     (answered when the target gets there: the connection stays open until then, see Wait.swift;
@@ -361,8 +363,12 @@ extension LmuxController {
         return true
     }
 
-    static let externalSendOff = "typing into lmux from outside a pane is off (Settings > General > "
-        + "Allow other apps to send input to lmux, or defaults write dev.lmux.app allowExternalSend -bool true)"
+    static let externalSendOff = externalOff("typing into")
+    /// `doing`: "reading tabs of", "closing tabs of".
+    static func externalOff(_ doing: String) -> String {
+        "\(doing) lmux from outside a pane is off (Settings > General > "
+            + "Allow other apps to send input to lmux, or defaults write dev.lmux.app allowExternalSend -bool true)"
+    }
 
     public func handleControl(_ req: [String: Any]) -> [String: Any] {
         switch req["cmd"] as? String {
@@ -407,6 +413,8 @@ extension LmuxController {
             activationRequests += 1
             reopenWindow()
             return ["ok": true]
+        case "read":
+            return handlePaneRead(req)
         case "send":
             guard let pane = req["pane"] as? String, let text = req["text"] as? String else {
                 return ["ok": false, "error": "send needs pane and text"]

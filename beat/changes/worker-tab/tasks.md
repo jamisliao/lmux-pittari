@@ -1586,7 +1586,7 @@ git commit -m "fix(read): share bounded terminal reads and reject malformed para
 - Consumes: `accessDenial`、`denialMessage(_:pane:)`、`SurfaceView.asksForPassword`、`TerminalRead`、`boundedText`、`runningProcess(_:)`
 - Produces: `static func externalOff(_ doing: String) -> String`；`handlePaneRead(_ req: [String: Any]) -> [String: Any]`，成功回 `ok, pane, workspace, title, state, agent, session, running, text`
 
-- [ ] **Step 1: 寫失敗測試**
+- [x] **Step 1: 寫失敗測試**
 
 ```swift
 // @feature: worker-tab.feature
@@ -1670,12 +1670,12 @@ func checkWorkerReadCommand(_ b: WorkerBench) async {
 
 `runWorkerTabs` 加 `await checkWorkerReadCommand(b)`。
 
-- [ ] **Step 2: 跑到失敗**
+- [x] **Step 2: 跑到失敗**
 
 Run: `cd App && scripts/apptest.sh --worker-tabs`
 Expected: `FAIL  [worker tabs: read] 預設最後 100 行，結尾是最新的輸出`（目前回 `unknown command`）。
 
-- [ ] **Step 3: 實作**
+- [x] **Step 3: 實作**
 
 `ControlServer.swift` 加 `case "read": return handlePaneRead(req)`，檔頭協定說明加：
 
@@ -1729,12 +1729,12 @@ Expected: `FAIL  [worker tabs: read] 預設最後 100 行，結尾是最新的�
     }
 ```
 
-- [ ] **Step 4: 跑到通過**
+- [x] **Step 4: 跑到通過**
 
 Run: `cd App && scripts/apptest.sh --worker-tabs`
 Expected: `RESULT: PASS`。
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add App/Sources/LmuxUI/{WorkerRead,ControlServer}.swift App/Sources/lmux-apptest/{WorkerTabs,WorkerTabsRead}.swift
