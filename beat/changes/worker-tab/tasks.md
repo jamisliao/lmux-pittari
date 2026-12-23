@@ -1431,7 +1431,7 @@ git commit -m "feat(worker-tab): let a tab type into its worker tabs"
   - `static func boundedText(_ surface: SurfaceView, _ read: TerminalRead) -> String`
   - `static func tailLines(_ text: String, count: Int) -> String`、`static func tailUTF8(_ text: String, maxBytes: Int) -> String`（從 `InspectorControl.swift` 移入，簽名不變）
 
-- [ ] **Step 1: 寫失敗測試**
+- [x] **Step 1: 寫失敗測試**
 
 ```swift
 import AppKit
@@ -1467,12 +1467,12 @@ func checkTerminalRead(_ b: WorkerBench) {
 
 `runWorkerTabs` 加 `checkTerminalRead(b)`。
 
-- [ ] **Step 2: 跑到失敗**
+- [x] **Step 2: 跑到失敗**
 
 Run: `cd App && scripts/apptest.sh --worker-tabs`
 Expected: build 失敗，`cannot find 'TerminalRead' in scope`。
 
-- [ ] **Step 3: 實作**
+- [x] **Step 3: 實作**
 
 `WorkerRead.swift`：
 
@@ -1562,12 +1562,12 @@ extension LmuxController {
             let boundedText = Self.boundedText(terminal, read)
 ```
 
-- [ ] **Step 4: 跑到通過**
+- [x] **Step 4: 跑到通過**
 
 Run: `cd App && scripts/apptest.sh --worker-tabs && scripts/apptest.sh --inspector-terminal cli-control`
 Expected: 兩次都沒有 `FAIL`（含 `InspectorTerminalControlTests.swift:105-165` 的 0 與 `Int.max` 夾值）。
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add App/Sources/LmuxUI/{WorkerRead,InspectorControl}.swift App/Sources/lmux-apptest/{WorkerTabs,WorkerTabsRead}.swift

@@ -22,6 +22,7 @@ func runWorkerTabs() async -> Int32 {
     await checkWorkerRelease(b)
     await checkHiddenPasswordPrompt(b)
     await checkWorkerSend(b)
+    checkTerminalRead(b)
     return finish(r, c)
 }
 
