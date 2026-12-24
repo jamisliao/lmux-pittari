@@ -116,7 +116,7 @@ The hooks go in `~/.codex/hooks.json` (or `$CODEX_HOME/hooks.json`), and Codex a
 
 Your `~/.config/ghostty/config` is read; Settings saves to `~/.config/lmux/config`, which wins for the keys it sets.
 
-**Allow other apps to send input to lmux** (Settings → General, off by default) lets scripts like Raycast or Hammerspoon use `lmux send`, `lmux read`, `lmux close`, `lmux new-workspace --cmd` and `lmux new-tab --cmd` from outside lmux. Leave it off unless you need it; from inside a pane they work without it (`send`, `read` and `close` reach only that pane and the worker tabs it opened).
+**Allow other apps to send input to lmux** (Settings → General, off by default) lets scripts like Raycast or Hammerspoon use `lmux send`, `lmux read`, `lmux close`, `lmux new-workspace --cmd` and `lmux new-tab --cmd` from outside lmux. Leave it off unless you need it; from inside a pane they work without it (`send` and `read` reach only that pane and the worker tabs it opened, `close` only those worker tabs).
 
 ## Never wraps `claude` or `codex`
 

@@ -351,7 +351,7 @@ Ghostty's own default for the inherit keys is true; lmux's, when they're unset, 
 
 General also has the Claude Code and Codex hooks (install, update, uninstall), **Import from cmux…** and **Open config file**.
 
-**Allow other apps to send input to lmux** lets scripts like Raycast or Hammerspoon use `lmux send`, `lmux read`, `lmux close`, `lmux new-tab --cmd` and `lmux new-workspace --cmd` from outside lmux. It's stored as `defaults write dev.lmux.app allowExternalSend -bool true`. Leave it off unless you need it; from inside a pane they work without it (`send`, `read` and `close` reach only that pane and the worker tabs it opened). See [The lmux CLI](https://lmux.dev/docs/cli/).
+**Allow other apps to send input to lmux** lets scripts like Raycast or Hammerspoon use `lmux send`, `lmux read`, `lmux close`, `lmux new-tab --cmd` and `lmux new-workspace --cmd` from outside lmux. It's stored as `defaults write dev.lmux.app allowExternalSend -bool true`. Leave it off unless you need it; from inside a pane they work without it (`send` and `read` reach only that pane and the worker tabs it opened, `close` only those worker tabs). See [The lmux CLI](https://lmux.dev/docs/cli/).
 
 ## An example `~/.config/lmux/config`
 
@@ -725,7 +725,7 @@ lmux wait <id> --until done --timeout 1800 --json
 ```
 
 - `--until`: `done` (done or failed), `needs-you`, `idle`, or `any` (the next change). By default, anything but running.
-- Only a state reached after the last input lmux typed there with a Return (`lmux send "…\n"`, `new-workspace --cmd`) counts, so `send` then `wait` never returns the previous turn. If that input starts nothing, the state never changes: always pass `--timeout`.
+- Only a state reached after the last input lmux typed there with a Return (`lmux send "…\n"`, `new-workspace --cmd`, `new-tab --cmd`) counts, so `send` then `wait` never returns the previous turn. If that input starts nothing, the state never changes: always pass `--timeout`.
 - `--json` gives `state`, `pane`, `workspace`, `title`, `agent`, `session`, `reply`, `detail` and, for a worker tab, `spawnedBy`.
 - Exit 0 when it got there, 1 on timeout, 2 when the pane or workspace is gone (or lmux quit), 3 on other errors (lmux not running or not answering too).
 - The CLI just waits on lmux's socket: nothing polls, in the CLI or in the app.

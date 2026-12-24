@@ -89,15 +89,15 @@ func checkWorkerSidebar(_ b: WorkerBench) async {
     w.hasPendingAsk = false
     await sleepMs(300)
     let row = b.ws.panes.firstIndex { $0 === w }!
-    let before = sidebarPixels(c, NSRect(x: 0, y: tabChildPoint(c, b.ws, row).y - 8, width: 80, height: 16))
+    func rowPixels() -> Data? { sidebarPixels(c, NSRect(x: 0, y: tabChildPoint(c, b.ws, row).y - 8, width: 80, height: 16)) }
+    let before = rowPixels()
     w.spawnedByPaneID = nil
     let plain = item(w)!
     r.check("VoiceOver 唸得出是 Worker tab，解除後不再唸", marked.spoken == "review-auth, worker tab" && plain.spoken == "review-auth")
     r.check("歸屬解除：回到一般終端機圖示，其他內容不變", plain.icon == "terminal" && plain.title == marked.title && plain.display == marked.display)
     r.check("畫出來不同", shot(marked) != nil && shot(marked) != shot(plain))
-    await sleepMs(300)
-    r.check("畫面上的那一列也自己更新了", before != nil
-            && before != sidebarPixels(c, NSRect(x: 0, y: tabChildPoint(c, b.ws, row).y - 8, width: 80, height: 16)))
+    let redrawn = await waitFor(5) { rowPixels() != before }
+    r.check("畫面上的那一列也自己更新了", before != nil && redrawn)
     saveSidebarShot(c, "worker-sidebar-released")
     c.toggleTabsExpanded(b.ws)
     c.closePane(w)

@@ -62,7 +62,7 @@ prints it. The CLI sleeps on lmux's socket; nothing polls, in the CLI or in the 
 | `any` | different from what it was when the wait began |
 
 Only a state that came **after** the last input lmux typed into the target with a Return
-(`lmux send "…\n"`, or the `--cmd` of `new-workspace`) counts, so `send` (or `new-workspace --cmd`)
+(`lmux send "…\n"`, or the `--cmd` of `new-workspace` or `new-tab`) counts, so `send` (or either `--cmd`)
 followed by `wait` never returns the previous turn's done. Without `--until any`, a target that is
 already there answers at once. If that input starts nothing (a plain shell, an agent that ignores
 it), the state never changes and the wait never ends: always pass `--timeout`.

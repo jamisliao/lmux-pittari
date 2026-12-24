@@ -95,7 +95,7 @@ lmux wait <id> --until done --timeout 1800 --json
 ```
 
 - `--until`: `done` (done or failed), `needs-you`, `idle`, or `any` (the next change). By default, anything but running.
-- Only a state reached after the last input lmux typed there with a Return (`lmux send "…\n"`, `new-workspace --cmd`) counts, so `send` then `wait` never returns the previous turn. If that input starts nothing, the state never changes: always pass `--timeout`.
+- Only a state reached after the last input lmux typed there with a Return (`lmux send "…\n"`, `new-workspace --cmd`, `new-tab --cmd`) counts, so `send` then `wait` never returns the previous turn. If that input starts nothing, the state never changes: always pass `--timeout`.
 - `--json` gives `state`, `pane`, `workspace`, `title`, `agent`, `session`, `reply`, `detail` and, for a worker tab, `spawnedBy`.
 - Exit 0 when it got there, 1 on timeout, 2 when the pane or workspace is gone (or lmux quit), 3 on other errors (lmux not running or not answering too).
 - The CLI just waits on lmux's socket: nothing polls, in the CLI or in the app.

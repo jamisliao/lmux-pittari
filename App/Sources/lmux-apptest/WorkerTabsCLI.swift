@@ -41,6 +41,11 @@ func checkWorkerCLICreate(_ b: WorkerBench) async {
             && info["spawnedBy"] as? String == b.parent.id && info["workspace"] as? String == b.ws.id && info["ok"] == nil
             && made.out.contains(dir), made.out + made.err)
     r.check("背景旗標與 --json 並用時仍有效", w.map(isHidden) == true)
+    let front = await b.lmux(b.parent, ["new-tab", "--json"])
+    let opened = c.pane(id: b.json(front.out)["pane"] as? String ?? "")
+    r.check("只有 --json：開在前景並取得焦點", opened.map(isShown) == true && b.ws.focusedPane === opened
+            && b.json(front.out)["spawnedBy"] as? String == b.parent.id, front.out + front.err)
+    c.selectTab(b.parent)
     let text = await b.lmux(b.parent, ["new-tab", "--background"])
     let plain = c.pane(id: text.out.split(separator: " ").last.map { $0.trimmingCharacters(in: .newlines) } ?? "")
     r.check("沒有 --json：輸出格式不變", plain != nil && text.out == "workspace \(b.ws.id) pane \(plain!.id)\n", text.out)

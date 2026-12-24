@@ -75,6 +75,15 @@ func checkWorkerFocus(_ b: WorkerBench) async {
         r.check("佈置：Inspector 終端機開得起來", false)
     }
 
+    c.setTabBarWithOneTab(false)
+    let bare = b.parent.view.tabStrip == nil
+    let fifth = c.newTab(b.parent, after: b.parent, select: false)!
+    let added = b.parent.view.tabStrip != nil
+    c.closePane(fifth)
+    r.check("設定成單一 tab 不顯示 tab 列：背景開第二個 tab 時出現，關掉時消失", bare && added && b.parent.view.tabStrip == nil,
+            "\(bare) \(added)")
+    c.setTabBarWithOneTab(true)
+
     let shown = c.newTab(b.parent, after: b.parent, select: true)!
     c.closePane(shown)
     r.check("關掉顯示中的 tab 維持原行為：換鄰居顯示並取得焦點", isShown(b.parent) && w.firstResponder === b.parent.surface)
@@ -100,6 +109,16 @@ func checkWorkerSplitClose(_ b: WorkerBench) async {
     r.check("搜尋列還在編輯，游標位置不變", closed["closed"] as? Bool == true && editor != nil && w.firstResponder === editor
             && editor?.selectedRange == NSRange(location: 1, length: 0), String(describing: w.firstResponder))
     c.searchEnded(b.parent)
+
+    worker = await splitWorker()
+    let neighbor = c.newTab(worker, after: worker, select: false)!
+    _ = openFindBar(b)
+    let shownClosed = b.ask(.tab(b.parent), "close", ["pane": worker.id, "force": true])
+    let kept = b.parent.view.overlay.findBar?.field.currentEditor()
+    r.check("那一格還有別的 tab：換它顯示，搜尋列還在編輯，游標位置不變", shownClosed["closed"] as? Bool == true && isShown(neighbor)
+            && kept != nil && w.firstResponder === kept && kept?.selectedRange == NSRange(location: 1, length: 0), String(describing: w.firstResponder))
+    c.searchEnded(b.parent)
+    c.closePane(neighbor)
 
     worker = await splitWorker()
     c.openInspectorTerminal(in: b.ws, command: "/bin/sh")

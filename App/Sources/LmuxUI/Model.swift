@@ -187,7 +187,8 @@ public final class Pane: Identifiable {
     /// Title of the active pending ask session shown in sidebar/notification detail.
     public var pendingAskTitle: String?
     /// When the state `lmux list` shows last changed, and when lmux last typed into the pane on
-    /// request (`lmux send`, `new-workspace --cmd`): `lmux wait` only ends on a state that came after.
+    /// request (`lmux send`, `new-workspace --cmd`, `new-tab --cmd`): `lmux wait` only ends on a state
+    /// that came after.
     @ObservationIgnored var stateChangedAt = Date.distantPast
     @ObservationIgnored var lastSentAt: Date?
     /// Alerts that arrived while the pane was not focused.

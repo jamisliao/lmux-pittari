@@ -519,7 +519,7 @@ func runMain() async -> Int32 {
     r.check("…and Ghostty's resources dir stays", !LmuxController.isInherited("GHOSTTY_RESOURCES_DIR"))
     r.check("raw OSC titles lose their spinner glyphs", Pane.cleanTitle("✳ Claude Code") == "Claude Code"
             && Pane.cleanTitle("⠋ Fix the bug") == "Fix the bug" && Pane.cleanTitle("vim") == "vim")
-    // Cross-pane send: a process inside pane X may only type into X (identified by X's token).
+    // Cross-pane send: a process inside pane X may only type into X and the Worker tabs it opened (X's token names it).
     let tok1 = c.token(for: p1) ?? "", tok2 = c.token(for: p2) ?? ""
     r.check("every pane gets its own unguessable LMUX_PANE_NONCE", tok1.count == 32 && tok2.count == 32 && tok1 != tok2
             && !tok1.contains(p1.id))

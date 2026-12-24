@@ -38,7 +38,7 @@ extension LmuxController {
         case .external:
             return allowExternalSend ? nil : Self.externalOff("closing tabs of")
         case .pane(let me):
-            // (Its own id goes on to "a tab can't close itself". allowCrossPaneSend is about typing, not this.)
+            // (Its own id goes on to "a tab can't close itself". allowCrossPaneSend never covers closing.)
             guard let id, id != me.id, pane(id: id)?.spawnedByPaneID != me.id else { return nil }
             return "only the tab that opened a worker tab can close it"
         }

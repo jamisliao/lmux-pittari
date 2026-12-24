@@ -45,7 +45,7 @@ The harnesses run lmux headless with their own `LMUX_STATE_DIR`, never your real
 
 ## The security model, briefly
 
-Keep these intact; `lmux-apptest --security` (part of `apptest.sh`) checks them.
+Keep these intact; `lmux-apptest --security` and `--worker-tabs` (both part of `apptest.sh`) check them.
 
 - Each pane gets a secret `LMUX_PANE_NONCE` (also as `LMUX_PANE_TOKEN`, the old name, for one release). A hook event counts only for the pane its token names,
   and `lmux send` and `lmux read` from inside a pane may only target that pane and the worker tabs it
