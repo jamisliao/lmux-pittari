@@ -250,7 +250,7 @@ App/scripts/readme.sh hero       # site hero video (2000 px, H.264 CRF 21 / VP9 
   `lmux notify [--title T] TEXT`, `lmux list [--json]` (workspaces, terminal pane ids, titles, cwd, state; omits preview tabs, so preview-only workspaces have empty `panes` and listed panes may be fewer than `tabs`). Outside lmux the
   CLI talks to `$LMUX_CONTROL_SOCKET`, else the instance of `$LMUX_STATE_DIR`, else the default one. Each pane gets a secret `LMUX_PANE_NONCE` (also still as `LMUX_PANE_TOKEN`, the old name, for one release); from inside a pane, `send` may only
   target that pane and the worker tabs it opened (`defaults write dev.lmux.app allowCrossPaneSend -bool true` lifts it, read at each send, no
-  relaunch); a token no pane has is always refused; from outside lmux (no token), `send`, `read`, `close`, `new-tab --cmd` and `new-workspace --cmd` are refused unless
+  relaunch); a token no pane has is refused (`list`, `wait` and `activate` don't check it); from outside lmux (no token), `send`, `read`, `close`, `new-tab --cmd` and `new-workspace --cmd` are refused unless
   `defaults write dev.lmux.app allowExternalSend -bool true` (or `LMUX_ALLOW_EXTERNAL_SEND=1` in lmux's own
   environment, as `scripts/bench.sh` and the test harness do). Both sockets serve only peers of the same uid
   (getpeereid), live in the 0700 state dir (owner-checked at launch), and cap reads (1 MB control, 8 MB hook line)
@@ -271,7 +271,7 @@ App/scripts/readme.sh hero       # site hero video (2000 px, H.264 CRF 21 / VP9 
   If its path is too long for a Unix socket, the sockets go to `/tmp/lmux-<uid>/<hash>` (0700, owner-checked).
 - `LMUX_BIN_DIR`, `LMUX_PANE_COMMAND`: test overrides (helper binaries; command run in every pane).
 - `LMUX_ALLOW_EXTERNAL_SEND=1` (or `defaults write dev.lmux.app allowExternalSend -bool true`): lets `lmux send`, `read`,
-  `close` and `new-workspace --cmd` work from outside lmux (no pane token); the harnesses and `scripts/bench.sh` set it.
+  `close`, `new-tab --cmd` and `new-workspace --cmd` work from outside lmux (no pane token); the harnesses and `scripts/bench.sh` set it.
 - `CODEX_HOME`: where Codex's `hooks.json`, `config.toml` and sessions are (default `~/.codex`).
 - `LMUX_AGY_HOOKS_PATH`: overrides Antigravity's global hooks path (default `~/.gemini/config/hooks.json`), used by tests for isolation.
 - `LMUX_CLAUDE_PROJECTS`: projects dir History reads (default `$CLAUDE_CONFIG_DIR/projects`, else `~/.claude/projects`).

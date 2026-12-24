@@ -76,7 +76,7 @@
 <p>The same goes for Screen Recording: after switching from a dev build, lmux can keep asking for it although it's on in System Settings. Reset it and allow it once:</p>
 <pre tabindex="0"><code class="lang-sh">tccutil reset ScreenCapture dev.lmux.app</code></pre>
 <h2 id="lmux-send-says-its-refused"><code>lmux send</code> says it's refused<a class="h-anchor" href="#lmux-send-says-its-refused" aria-label="Link to this section">#</a></h2>
-<p>From inside a pane, <code>lmux send</code> may only type into that same pane and the worker tabs it opened. From outside lmux (another terminal, Raycast), <code>send</code>, <code>read</code>, <code>close</code> and <code>new-workspace --cmd</code> need <strong>Settings → General → Allow other apps to send input to lmux</strong>. See <a href="../cli/">The lmux CLI</a>.</p>
+<p>From inside a pane, <code>lmux send</code> may only type into that same pane and the worker tabs it opened. From outside lmux (another terminal, Raycast), <code>send</code>, <code>read</code>, <code>close</code>, <code>new-tab --cmd</code> and <code>new-workspace --cmd</code> need <strong>Settings → General → Allow other apps to send input to lmux</strong>. See <a href="../cli/">The lmux CLI</a>.</p>
 <h2 id="lmux-is-not-running">"lmux is not running"<a class="h-anchor" href="#lmux-is-not-running" aria-label="Link to this section">#</a></h2>
 <p>The CLI talks to the running app. Open lmux, or if you run it with a custom <code>LMUX_STATE_DIR</code>, set the same one (or <code>LMUX_CONTROL_SOCKET</code>) for the CLI.</p>
 <h2 id="a-setting-or-the-layout-came-back-empty">A setting or the layout came back empty<a class="h-anchor" href="#a-setting-or-the-layout-came-back-empty" aria-label="Link to this section">#</a></h2>

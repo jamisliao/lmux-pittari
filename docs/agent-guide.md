@@ -84,7 +84,7 @@ lmux close ID [--force] [--json]            # closes a worker tab, prints its se
 ```
 
 - From inside a pane, `send` may only target that same pane and the worker tabs it opened. Lift with `defaults write dev.lmux.app allowCrossPaneSend -bool true`.
-- From outside lmux, `send`, `read`, `close` and `new-workspace --cmd` are refused unless Settings → General → **Allow other apps to send input to lmux** is on (`defaults write dev.lmux.app allowExternalSend -bool true`). Don't turn it on unless the user needs it.
+- From outside lmux, `send`, `read`, `close`, `new-tab --cmd` and `new-workspace --cmd` are refused unless Settings → General → **Allow other apps to send input to lmux** is on (`defaults write dev.lmux.app allowExternalSend -bool true`). Don't turn it on unless the user needs it.
 - `lmux wait` exits 0 when the target got there, 1 on `--timeout`, 2 when it's gone, 3 on other errors. Always pass `--timeout`. Details and a worked example: https://lmux.dev/docs/cli/ and `docs/agents.md`.
 - Any agent can show its status with OSC 7501 (`printf '\e]7501;state=blocked:app=my-agent\e\\'`, printed by `my-agent` itself): https://lmux.dev/docs/any-agent/
 

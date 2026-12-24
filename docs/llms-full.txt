@@ -351,7 +351,7 @@ Ghostty's own default for the inherit keys is true; lmux's, when they're unset, 
 
 General also has the Claude Code and Codex hooks (install, update, uninstall), **Import from cmux…** and **Open config file**.
 
-**Allow other apps to send input to lmux** lets scripts like Raycast or Hammerspoon use `lmux send`, `lmux read`, `lmux close` and `lmux new-workspace --cmd` from outside lmux. It's stored as `defaults write dev.lmux.app allowExternalSend -bool true`. Leave it off unless you need it; from inside a pane they work without it (`send`, `read` and `close` reach only that pane and the worker tabs it opened). See [The lmux CLI](https://lmux.dev/docs/cli/).
+**Allow other apps to send input to lmux** lets scripts like Raycast or Hammerspoon use `lmux send`, `lmux read`, `lmux close`, `lmux new-tab --cmd` and `lmux new-workspace --cmd` from outside lmux. It's stored as `defaults write dev.lmux.app allowExternalSend -bool true`. Leave it off unless you need it; from inside a pane they work without it (`send`, `read` and `close` reach only that pane and the worker tabs it opened). See [The lmux CLI](https://lmux.dev/docs/cli/).
 
 ## An example `~/.config/lmux/config`
 
@@ -1025,7 +1025,7 @@ tccutil reset ScreenCapture dev.lmux.app
 
 ## `lmux send` says it's refused
 
-From inside a pane, `lmux send` may only type into that same pane and the worker tabs it opened. From outside lmux (another terminal, Raycast), `send`, `read`, `close` and `new-workspace --cmd` need **Settings → General → Allow other apps to send input to lmux**. See [The lmux CLI](https://lmux.dev/docs/cli/).
+From inside a pane, `lmux send` may only type into that same pane and the worker tabs it opened. From outside lmux (another terminal, Raycast), `send`, `read`, `close`, `new-tab --cmd` and `new-workspace --cmd` need **Settings → General → Allow other apps to send input to lmux**. See [The lmux CLI](https://lmux.dev/docs/cli/).
 
 ## "lmux is not running"
 
