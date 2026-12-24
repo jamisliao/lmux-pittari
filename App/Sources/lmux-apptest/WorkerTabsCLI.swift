@@ -60,6 +60,9 @@ func checkWorkerCLICreate(_ b: WorkerBench) async {
     let trailing = await b.lmux(b.parent, ["send", #"echo tail-$((2+3))\n"#, "--pane", w.id])
     r.check("--pane 放在文字後面仍可用", trailing.status == 0, trailing.err)
     r.check("…送到指定的 tab", await waitFor(10) { b.text(w).contains("tail-5") }, b.text(w))
+    let inner = await b.lmux(b.parent, ["send", "--pane", w.id, "echo", "mid", "--", #"--watch-$((3+4))\n"#])
+    r.check("文字之後的 -- 是文字的一部分", inner.status == 0, inner.err)
+    r.check("…原樣送達", await waitFor(10) { b.text(w).contains("mid -- --watch-7") }, b.text(w))
     let nowhere = await b.lmux(nil, ["send", "x"])
     r.check("LMUX_PANE_ID 是空字串：要求 --pane", nowhere.status != 0 && nowhere.err.contains("--pane"), nowhere.err)
     for p in b.ws.panes where p !== b.parent { c.closePane(p) }
@@ -86,6 +89,17 @@ func checkWorkerCLIReadClose(_ b: WorkerBench) async {
     let onScreen = await b.lmux(b.parent, ["read", "--pane", w.id, "--viewport"])
     let everything = await b.lmux(b.parent, ["read", "--pane", w.id, "--all"])
     r.check("--viewport 與 --all", onScreen.status == 0 && everything.out.contains("\n1\n2\n"))
+    w.surface!.sendText(#"clear; printf 'c1-\302\23331m-\177-end\n'"# + "\n")
+    _ = await waitFor(10) { b.atPrompt(w) && b.text(w).contains("\nc1-") }
+    let isC1: (UnicodeScalar) -> Bool = { (0x7F...0x9F).contains($0.value) }
+    let dirty = await b.lmux(b.parent, ["read", "--pane", w.id])
+    r.check("純文字沒有終端機會照做的 C1 與 DEL", dirty.out.contains("-end") && !dirty.out.unicodeScalars.contains(where: isC1),
+            "screen has them: \(b.text(w).unicodeScalars.contains(where: isC1)) \(dirty.out.debugDescription.suffix(200))")
+    w.claudeSessionID = "s\u{9B}31m\u{7F}t"
+    let dirtyJSON = await b.lmux(b.parent, ["read", "--pane", w.id, "--json"])
+    r.check("…--json 也沒有", dirtyJSON.out.contains("-end") && !dirtyJSON.out.unicodeScalars.contains(where: isC1)
+            && (b.json(dirtyJSON.out)["session"] as? String)?.hasPrefix("s") == true, dirtyJSON.out.debugDescription)
+    w.claudeSessionID = nil
     let own = await b.lmux(b.parent, ["read", "--json"])
     r.check("tab 內省略 --pane：讀自己", b.json(own.out)["pane"] as? String == b.parent.id, own.err)
     let wrong: [[String]] = [["--viewport", "--all"], ["--lines", "5", "--all"], ["--lines", "x"], ["--lines", "0"], ["--lines", "1.5"], ["--bogus"], ["--pane", ""]]

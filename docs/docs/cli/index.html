@@ -66,7 +66,7 @@ lmux list --json   # the same, as JSON</code></pre>
 lmux send --pane &lt;id&gt; "y\n"       # into a pane by id (lmux list shows them)</code></pre>
 <p>Without <code>--pane</code>, it's the pane it runs in (<code>$LMUX_PANE_ID</code>). From inside a pane, <code>send</code> may only target that same pane and the worker tabs it opened, so an agent can't type into the wrong one by mistake. To lift that:</p>
 <pre tabindex="0"><code class="lang-sh">defaults write dev.lmux.app allowCrossPaneSend -bool true</code></pre>
-<p>Text after <code>--</code> is never read as an option. <code>send</code> is refused while the target asks for a password or Secure Keyboard Entry is on.</p>
+<p>If the text starts with a dash, put <code>--</code> before it: nothing after that is read as an option. A <code>--</code> later in the text is sent as it is. <code>send</code> is refused while the target asks for a password or Secure Keyboard Entry is on.</p>
 <h2 id="lmux-new-workspace"><code>lmux new-workspace</code><a class="h-anchor" href="#lmux-new-workspace" aria-label="Link to this section">#</a></h2>
 <p>Opens a workspace and prints its id and its pane's id.</p>
 <pre tabindex="0"><code class="lang-sh">lmux new-workspace                         # in your home folder (or Ghostty's working-directory)

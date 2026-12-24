@@ -26,6 +26,8 @@ Without `--pane`, it's the pane it runs in (`$LMUX_PANE_ID`). From inside a pane
 defaults write dev.lmux.app allowCrossPaneSend -bool true
 ```
 
+If the text starts with a dash, put `--` before it: nothing after that is read as an option. A `--` later in the text is sent as it is. `send` is refused while the target asks for a password or Secure Keyboard Entry is on.
+
 ## `lmux new-workspace`
 
 Opens a workspace and prints its id and its pane's id.
@@ -36,8 +38,6 @@ lmux new-workspace --cwd ~/code/app        # in that folder
 lmux new-workspace --cwd . --cmd "claude"  # and run a command in it
 lmux new-workspace --background --cmd "codex"  # without switching to it
 ```
-
-Text after `--` is never read as an option. `send` is refused while the target asks for a password or Secure Keyboard Entry is on.
 
 ## `lmux new-tab`
 

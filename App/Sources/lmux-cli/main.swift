@@ -571,11 +571,14 @@ case "new-tab":
     if let d = nonEmpty(o, "--cwd") { req["cwd"] = absolutePath(d) }
     if let t = nonEmpty(o, "--title") { req["title"] = t }
 case "send":
-    // `--` ends the options: what follows is text, even if it looks like one.
+    // `--` before the text ends the options: what follows is text, even if it looks like one.
+    // After the first word it is text itself (`send npm test -- --watch`).
     let tail = args.dropFirst()
-    let stop = tail.firstIndex(of: "--") ?? tail.endIndex
-    let (o, words) = parse(tail[..<stop], options: ["--pane"])
-    let text = words + tail[stop...].dropFirst()
+    var stop = tail.startIndex
+    while stop < tail.endIndex, tail[stop] == "--pane" { stop += 2 }
+    let literal = stop < tail.endIndex && tail[stop] == "--"
+    let (o, words) = parse(literal ? tail[..<stop] : tail, options: ["--pane"])
+    let text = literal ? Array(tail[(stop + 1)...]) : words
     guard !text.isEmpty else { usage() }
     guard let pane = nonEmpty(o, "--pane") ?? env["LMUX_PANE_ID"].flatMap({ $0.isEmpty ? nil : $0 }) else {
         fail("send needs --pane ID (or run it inside a lmux pane)")
@@ -616,7 +619,7 @@ default:
     usage()
 }
 
-// Which pane this runs in (absent outside lmux): lmux only lets a pane type into itself.
+// Which pane this runs in (absent outside lmux): lmux lets a pane reach only itself and the Worker tabs it opened.
 // LMUX_PANE_NONCE (Codex can strip *TOKEN* names from what it runs); LMUX_PANE_TOKEN for one more release.
 if let t = [env["LMUX_PANE_NONCE"], env["LMUX_PANE_TOKEN"]].compactMap({ $0 }).first(where: { !$0.isEmpty }) { req["token"] = t }
 let r = request(req)

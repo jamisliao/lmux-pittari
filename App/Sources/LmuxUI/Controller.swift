@@ -36,11 +36,13 @@ public final class LmuxController: NSObject, NSWindowDelegate {
     private var paneIDByToken: [String: String] = [:]
     /// Where lmux's settings are read (tests: a temp suite).
     public var defaults = UserDefaults.standard
-    /// `lmux send` from inside one pane into another (off unless the user turns it on:
-    /// `defaults write dev.lmux.app allowCrossPaneSend -bool true`). Read at every send, so
-    /// the setting applies without relaunching lmux.
+    /// `lmux send`, `read` and `ask` from inside one pane to a pane that is neither itself nor (`send`,
+    /// `read`) a Worker tab it opened; and tabs, workspaces and the Inspector terminal from inside a
+    /// Worker tab. Never `close`. Off unless the user turns it on (`defaults write dev.lmux.app
+    /// allowCrossPaneSend -bool true`). Read at every request, so it applies without relaunching lmux.
     public var allowCrossPaneSend: Bool { defaults.bool(forKey: "allowCrossPaneSend") }
-    /// `lmux send` / `lmux new-workspace --cmd` from outside lmux (no valid pane token): off unless
+    /// `lmux send`, `read`, `close`, `ask`, `inspector`, `new-tab --cmd` and `new-workspace --cmd`
+    /// from outside lmux (no pane token; an unknown one is refused whatever this says): off unless
     /// the user turns it on (`defaults write dev.lmux.app allowExternalSend -bool true`, read at
     /// every request), or lmux was started with LMUX_ALLOW_EXTERNAL_SEND=1 (scripts/bench.sh, tests).
     public var allowExternalSend: Bool { defaults.bool(forKey: "allowExternalSend") || allowExternalSendAtLaunch }
