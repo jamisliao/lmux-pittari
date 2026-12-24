@@ -590,7 +590,9 @@ func checkTurnTimingContinuity(_ report: Report, controller c: LmuxController) a
     do {
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         let fakeCodex = dir.appendingPathComponent("codex")
-        try "#!/bin/sh\nwhile :; do sleep 1; done\n".write(to: fakeCodex, atomically: true, encoding: .utf8)
+        // Not /bin/sh: on macOS it execs the real shell a moment later, and for that moment the process
+        // has no argv, so foregroundIsCodex is false and the report sent then is ignored.
+        try "#!/bin/bash\nwhile :; do sleep 1; done\n".write(to: fakeCodex, atomically: true, encoding: .utf8)
         chmod(fakeCodex.path, 0o755)
         let launch = dir.appendingPathComponent("launch.sh")
         try "#!/bin/bash\nset -m\n'\(fakeCodex.path)'\n".write(to: launch, atomically: true, encoding: .utf8)
@@ -699,7 +701,8 @@ func checkTurnTimingContinuity(_ report: Report, controller c: LmuxController) a
                 && !store.display(for: cancelPane).isTimingActivity
             report.check("shared Codex turn cancelled during bind wait stays stopped after queued hooks",
                          cancelReady && boundAfterCancel && stayedStopped,
-                         "ready=\(cancelReady) bound=\(boundAfterCancel) start=\(String(describing: cancelPane.hudActivityStartedAt)) end=\(String(describing: cancelPane.hudActivityEndedAt)) timing=\(store.display(for: cancelPane).isTimingActivity)")
+                         "ready=\(cancelReady) bound=\(boundAfterCancel) start=\(String(describing: cancelPane.hudActivityStartedAt)) end=\(String(describing: cancelPane.hudActivityEndedAt)) timing=\(store.display(for: cancelPane).isTimingActivity) "
+                             + c.actionLog.filter { $0.contains(cancelPane.id.prefix(8)) }.suffix(6).joined(separator: " | "))
             c.clearStatus(cancelPane)
             var lateTool = try HookEvent(paneID: cancelPane.id, payload: [
                 "hook_event_name": "PostToolUse", "session_id": "codex-cancelled-bind", "tool_name": "Bash"
