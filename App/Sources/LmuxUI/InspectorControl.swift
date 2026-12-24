@@ -78,6 +78,11 @@ extension LmuxController {
         return terminal
     }
 
+    /// `asksForPassword` too: `passwordInput` goes stale while the terminal has no focus.
+    private func takesPassword(_ terminal: SurfaceView) -> Bool {
+        terminal.passwordInput || terminal.asksForPassword || secureKeyboardEntry
+    }
+
     func handleInspectorStatus(_ req: [String: Any]) -> [String: Any] {
         switch resolveInspectorWorkspace(for: req) {
         case .error(let msg):
@@ -88,7 +93,7 @@ extension LmuxController {
             let visible = open && terminal === visibleInspectorTerminal
             let running = terminal.flatMap { inspectorTerminalRunningProcess($0) } ?? ""
             let foregroundPID = Int(terminal?.foregroundPID ?? 0)
-            let passwordInput = (terminal?.passwordInput == true) || secureKeyboardEntry
+            let passwordInput = terminal.map(takesPassword) ?? secureKeyboardEntry
             return [
                 "ok": true,
                 "workspace": workspace.id,
@@ -127,7 +132,7 @@ extension LmuxController {
             guard let terminal = workspace.inspectorTerminal, terminal.surface != nil else {
                 return ["ok": false, "error": Self.inspectorNotOpenError]
             }
-            if terminal.passwordInput || terminal.asksForPassword || secureKeyboardEntry {
+            if takesPassword(terminal) {
                 return ["ok": false, "error": Self.inspectorSecureInputError]
             }
             let read: TerminalRead
@@ -159,7 +164,7 @@ extension LmuxController {
             let background = req["background"] as? Bool == true
             let terminal: SurfaceView
             if let existing = workspace.inspectorTerminal, existing.surface != nil {
-                if existing.passwordInput {
+                if takesPassword(existing) {
                     return ["ok": false, "error": Self.inspectorSecureInputError]
                 }
                 if existing.inputHeld {
@@ -180,7 +185,7 @@ extension LmuxController {
                 }
                 terminal = launched
             }
-            if terminal.passwordInput || terminal.asksForPassword || secureKeyboardEntry {
+            if takesPassword(terminal) {
                 return ["ok": false, "error": Self.inspectorSecureInputError]
             }
             if terminal.inputHeld {

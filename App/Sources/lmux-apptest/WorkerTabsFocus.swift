@@ -13,8 +13,8 @@ func openFindBar(_ b: WorkerBench) -> NSText? {
     return editor
 }
 
-/// 待確認問答的自由填答欄（SwiftUI TextEditor 底下是 NSTextView，InspectorAskView.swift:270）的替身，
-/// 有焦點，游標在中間。做法同 InspectorAskTests.swift:1567。
+/// 待確認問答的自由填答欄（InspectorAskView 的 SwiftUI TextEditor，底下是 NSTextView）的替身，
+/// 有焦點，游標在中間。
 @MainActor
 func addAnswerField(_ b: WorkerBench) -> NSTextView {
     let field = NSTextView(frame: NSRect(x: 0, y: 0, width: 200, height: 80))
@@ -83,6 +83,23 @@ func checkWorkerFocus(_ b: WorkerBench) async {
     r.check("設定成單一 tab 不顯示 tab 列：背景開第二個 tab 時出現，關掉時消失", bare && added && b.parent.view.tabStrip == nil,
             "\(bare) \(added)")
     c.setTabBarWithOneTab(true)
+
+    let away = c.newWorkspace(cwd: "/tmp"), there = away.panes[0]
+    c.select(away)
+    c.focusCurrent()
+    let placed = w.firstResponder === there.surface
+    let made = b.ask(.tab(b.parent), "new-tab", ["background": true])
+    let behind = c.pane(id: made["pane"] as? String ?? "")
+    r.check("使用者在別的 workspace 時，父 tab 背景開 tab：選取與焦點都不變", placed && behind.map(isHidden) == true
+            && behind?.workspace === b.ws && c.model.selected === away && w.firstResponder === there.surface, "\(made)")
+    c.select(away)
+    c.focusCurrent()
+    let gone = b.ask(.tab(b.parent), "close", ["pane": behind?.id ?? "", "force": true])
+    r.check("…關 tab 也不變", gone["closed"] as? Bool == true && c.model.selected === away && w.firstResponder === there.surface, "\(gone)")
+    c.select(b.ws)
+    r.check("…切回來：父 tab 顯示，tab 列只剩它", isShown(b.parent) && b.ws.root.find(b.parent)?.strip.items.map(\.id) == [b.parent.id])
+    c.closeWorkspace(away)
+    c.focusCurrent()
 
     let shown = c.newTab(b.parent, after: b.parent, select: true)!
     c.closePane(shown)

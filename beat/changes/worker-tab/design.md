@@ -58,7 +58,7 @@
   - `newTab` 新增顯式 `cwd: String? = nil`、`title: String? = nil` 參數；CLI 呼叫端傳入 `after: target`（`cwd` 優先序 `cwd ?? (splitInherits ? (after ?? pane).cwd : nil) ?? workingDirectory()`），傳入 `startHidden: !select || ws !== model.selected`，有 `command != nil` 時同步設 `tab.lastSentAt = Date()`（防止緊接的 `lmux wait` 秒回 **閒置**）。
   - `--title` 清理順序為「**先**將 `\n`/`\r`/`\t` 折疊成空白，**再**移除其餘 C0/C1/DEL 控制字元，trim 並截斷至 128 字元，驗證 `!Pane.displayTitle(s).isEmpty` 後於 `insert(...)` **之前**呼叫 `titleState.setManualTitle(s)`」。
   - 當 `insert(..., select: false)` 或 `closeTab` 關閉非顯示分頁且 `ws === model.selected` 時，**不呼叫 `rebuildContent()` 亦不呼叫 `focusCurrent()`**（因 `rebuildContent()` 移除 `treeSlot` 子視圖會迫使 `FindBar.field` 與目前 `SurfaceView` resign `firstResponder`），改就地更新 `leaf.shownTab?.existingView?.tabStrip = leaf.hasStrip ? leaf.strip : nil` + `refreshHeaders(ws)` + `root.updateHeader()`。
-  - 當 `--force` 關閉已被拖成獨立 split 的 **Worker tab** 時，`restoreFocusAfterCentralClose` 一併保存非目標分頁的存活 `firstResponder`（**Inspector 終端機**、**待確認面板**、**底部玻璃膠囊**、存活中的 `FindBar.field`）。
+  - 當 `--force` 關閉已被拖成獨立 split 的 **Worker tab** 時，`focusRestorer(closing:)` 一併保存非目標分頁的存活 `firstResponder`（**Inspector 終端機**、**待確認面板**、**底部玻璃膠囊**、存活中的 `FindBar.field`）。
 
 ### 5. Swift 層 Bounded `read`（不更動預編譯 `GhosttyKit.xcframework`）
 - **決定**：共用 `InspectorControl` 的讀取上限（預設 100 行、最大 10,000 行、1 MiB UTF-8 `tailUTF8`），並針對背景 occluded `SurfaceView`（`scrollbar == nil`）做三項補強：
@@ -78,9 +78,11 @@
 | 元件 / 檔案 | 職責與改動重點 |
 |---|---|
 | `App/Sources/LmuxUI/Model.swift` | `Pane` 新增 `@Observable` 的 `spawnedByPaneID: String?`（不進 `layout.json`）。 |
-| `App/Sources/LmuxUI/WorkerControl.swift`（新增） | 集中 `resolveCaller(req)`、worker containment、16 配額上限、`handlePaneRead`、`handlePaneClose`（Hard/Soft 守衛＋正向互動 agent 驗證＋關閉前 snapshot）、共用標題清理與 `tailLines`（從尾端掃描）。 |
+| `App/Sources/LmuxUI/WorkerControl.swift`（新增） | 集中 `resolveCaller(req)`、worker containment、16 配額上限與標題清理。 |
+| `App/Sources/LmuxUI/WorkerRead.swift`（新增） | `handlePaneRead`、`tailLines`（從尾端掃描）與 `tailUTF8`。 |
+| `App/Sources/LmuxUI/WorkerClose.swift`（新增） | `handlePaneClose`（Hard/Soft 守衛＋正向互動 agent 驗證＋關閉前 snapshot）。 |
 | `App/Sources/LmuxUI/ControlServer.swift` | 路由 `read`、`close`；更新 `new-tab`、`send`、`list`、`notify` 走 `resolveCaller` 與條件式 `spawnedBy`；`respond` / `answerWait` 加 `.withoutEscapingSlashes`。 |
-| `App/Sources/LmuxUI/Controller.swift` | 更新 `SendResult`（補 `.invalidToken`、`.secureInput`）、`send` 檢查密碼輸入與 `pane.busy \|\| surface.inputHeld`；`discard(pane)` 清空子 pane 歸屬並刷新 tab strip；`restoreFocusAfterCentralClose` 保存存活的非目標 responder。 |
+| `App/Sources/LmuxUI/Controller.swift` | 更新 `SendResult`（補 `.invalidToken`、`.secureInput`）、`send` 檢查密碼輸入與 `pane.busy \|\| surface.inputHeld`；`discard(pane)` 清空子 pane 歸屬並刷新 tab strip；`focusRestorer(closing:)` 保存存活的非目標 responder。 |
 | `App/Sources/LmuxUI/InspectorControl.swift` | 接入 `resolveCaller`（保留既有測試錯誤契約）、對 worker 套用 containment、共用 `tailLines` / `tailUTF8` 與 live `surfaceSize?.rows`。 |
 | `App/Sources/LmuxUI/AskControl.swift` | 接入 `resolveCaller`（保留 `ask-create` / `ask-wait` / `ask-ack` 既有錯誤與防存在性洩漏契約）。 |
 | `App/Sources/LmuxUI/Tabs.swift` | `newTab` 支援 `cwd`、`title`、`after: target`、`startHidden: !select \|\| ws !== model.selected`、`lastSentAt`；背景 `insert` / 關閉非顯示 tab 就地更新 `tabStrip` 不呼叫 `rebuildContent()`；三個 `moveTab*` 路徑呼叫跨 workspace 歸屬清理並刷新 tab strip；`TabStripView.Item` 與 `update()` / `draw()` 加入 `worker` 輕量圖示與寬度。 |

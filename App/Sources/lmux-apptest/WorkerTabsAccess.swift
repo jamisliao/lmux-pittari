@@ -126,8 +126,13 @@ func checkWorkerInspector(_ b: WorkerBench) async {
     r.check("以上沒有開出 Inspector 終端機", b.ws.inspectorTerminal == nil)
     if let inspector = await b.openInspector() {
         let prompting = await startInspectorPrompt(inspector)
-        r.check("收起來的 Inspector 停在真的密碼提示：讀寫都拒絕", prompting
-                && b.error(.tab(b.parent), "inspector-read").contains("password") && b.error(.tab(b.parent), "inspector-send", ["text": "x"]).contains("password"))
+        if c.model.inspectorVisible { c.toggleInspector() }
+        let status = b.ask(.tab(b.parent), "inspector-status")
+        r.check("收起來的 Inspector 停在真的密碼提示：status 回報密碼輸入", prompting && status["passwordInput"] as? Bool == true, "\(status)")
+        r.check("…讀寫都拒絕", prompting && b.error(.tab(b.parent), "inspector-read").contains("password")
+                && b.error(.tab(b.parent), "inspector-send", ["text": "x"]).contains("password"))
+        r.check("…而且沒有展開 Inspector", !c.model.inspectorVisible)
+        if !c.model.inspectorVisible { c.toggleInspector() }
         c.closeInspectorTerminal(inspector, restoringFocus: false)
     }
     r.check("父 tab 照舊可用", b.ask(.tab(b.parent), "inspector-status")["ok"] as? Bool == true)
