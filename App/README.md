@@ -250,7 +250,7 @@ App/scripts/readme.sh hero       # site hero video (2000 px, H.264 CRF 21 / VP9 
   `lmux notify [--title T] TEXT`, `lmux list [--json]` (workspaces, terminal pane ids, titles, cwd, state; omits preview tabs, so preview-only workspaces have empty `panes` and listed panes may be fewer than `tabs`). Outside lmux the
   CLI talks to `$LMUX_CONTROL_SOCKET`, else the instance of `$LMUX_STATE_DIR`, else the default one. Each pane gets a secret `LMUX_PANE_NONCE` (also still as `LMUX_PANE_TOKEN`, the old name, for one release); from inside a pane, `send` may only
   target that pane and the worker tabs it opened (`defaults write dev.lmux.app allowCrossPaneSend -bool true` lifts it, read at each send, no
-  relaunch); a token no pane has is refused (`list`, `wait` and `activate` don't check it); from outside lmux (no token), `send`, `read`, `close`, `new-tab --cmd` and `new-workspace --cmd` are refused unless
+  relaunch); a token no pane has is refused (`list`, `wait`, `activate` and `notify` don't check it); from outside lmux (no token), `send`, `read`, `close`, `new-tab --cmd` and `new-workspace --cmd` are refused unless
   `defaults write dev.lmux.app allowExternalSend -bool true` (or `LMUX_ALLOW_EXTERNAL_SEND=1` in lmux's own
   environment, as `scripts/bench.sh` and the test harness do). Both sockets serve only peers of the same uid
   (getpeereid), live in the 0700 state dir (owner-checked at launch), and cap reads (1 MB control, 8 MB hook line)

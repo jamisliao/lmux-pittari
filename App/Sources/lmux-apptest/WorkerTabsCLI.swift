@@ -94,13 +94,18 @@ func checkWorkerCLIReadClose(_ b: WorkerBench) async {
     w.surface!.sendText("clear; seq 1 150\n")
     _ = await waitFor(10) { b.atPrompt(w) && b.text(w).contains("\n150\n") }
     let plain = await b.lmux(b.parent, ["read", "--pane", w.id])
-    r.check("純文字，最後 100 行", plain.status == 0 && plain.out.contains("\n150\n") && plain.out.split(separator: "\n").count <= 100, plain.err)
+    func lines(_ out: String) -> [Substring] {
+        out.trimmingCharacters(in: .newlines).split(separator: "\n", omittingEmptySubsequences: false)
+    }
+    r.check("純文字，最後 100 行", plain.status == 0 && lines(plain.out).contains("150") && lines(plain.out).count == 100,
+            "\(lines(plain.out).count) \(plain.err)")
     let three = await b.lmux(b.parent, ["read", "--pane", w.id, "--lines", "3", "--json"])
     r.check("--lines 3 --json", b.json(three.out)["pane"] as? String == w.id && b.json(three.out)["ok"] == nil
             && (b.json(three.out)["text"] as? String)?.split(separator: "\n", omittingEmptySubsequences: false).count == 3, three.out)
     let onScreen = await b.lmux(b.parent, ["read", "--pane", w.id, "--viewport"])
     let everything = await b.lmux(b.parent, ["read", "--pane", w.id, "--all"])
-    r.check("--viewport 與 --all", onScreen.status == 0 && everything.out.contains("\n1\n2\n"))
+    r.check("--viewport 只有畫面上的，--all 有捲上去的", onScreen.status == 0 && lines(onScreen.out).contains("150")
+            && !lines(onScreen.out).contains("1") && everything.out.contains("\n1\n2\n"))
     w.surface!.sendText(#"clear; printf 'c1-\302\23331m-\177-end\n'"# + "\n")
     _ = await waitFor(10) { b.atPrompt(w) && b.text(w).contains("\nc1-") }
     let isC1: (UnicodeScalar) -> Bool = { (0x7F...0x9F).contains($0.value) }

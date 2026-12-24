@@ -870,7 +870,7 @@ public final class LmuxController: NSObject, NSWindowDelegate {
     }
 
     /// The pane this token names, nil without a token and for one no pane has. `resolveCaller` tells those
-    /// two apart: an unknown token is refused, not taken for a caller outside lmux.
+    /// two apart: an unknown token is never taken for a caller outside lmux.
     func pane(token: String?) -> Pane? {
         guard let token, !token.isEmpty, let id = paneIDByToken[token] else { return nil }
         return panesByID[id]
@@ -1900,12 +1900,6 @@ public final class LmuxController: NSObject, NSWindowDelegate {
     func isInspectorPeer(_ peerPID: Int?) -> Bool {
         guard let peerPID, let pid = pid_t(exactly: peerPID), let peer = Self.terminalPeer(pid) else { return false }
         return ownsInspectorTTY(peer.deviceID)
-    }
-
-    func sendDenial(to target: Pane, tokenPane: Pane?, peerPID: Int?,
-                    allowExternal: Bool, allowCrossPane: Bool) -> SendResult? {
-        let caller = tokenPane.map(ControlCaller.pane) ?? resolveCaller(token: nil, peerPID: peerPID)
-        return accessDenial(caller, to: target.id, allowExternal: allowExternal, allowCrossPane: allowCrossPane)
     }
 
     /// `lmux send`: type text into a pane. A process inside pane X (its token) may type into X and the

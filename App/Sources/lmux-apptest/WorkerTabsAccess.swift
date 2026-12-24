@@ -146,12 +146,15 @@ func checkNotifyAndAskCallers(_ b: WorkerBench) async {
     let c = b.c, r = b.r
     r.section = "worker tabs: notify and ask"
     let w = await b.adopt()
-    r.check("notify：無效 token 拒絕", b.error(.forged, "notify", ["text": "x"]) == "invalid pane token")
+    let late = b.ask(.forged, "notify", ["text": "late", "pane": w.id])
+    r.check("notify：沒人認得的 token 也送得出去（行程可能活得比 tab 或 lmux 久）", late["ok"] as? Bool == true && b.ws.notification == "late", "\(late)")
     r.check("notify：有效 token 照舊", b.ask(.tab(b.parent), "notify", ["text": "x"])["ok"] as? Bool == true)
     r.check("notify：沒有 token 的外部呼叫照舊", b.ask(.outside, "notify", ["text": "x", "pane": w.id])["ok"] as? Bool == true)
     let spec: [String: Any] = ["intro": "short", "questions": []]
-    r.check("Worker tab 仍可對自己的 tab 發問（走到 spec 檢查，不是權限錯誤）",
-            ![LmuxController.workerContained, "invalid pane token"].contains(b.error(.tab(w), "ask-create", ["spec": spec])))
+    let asked = b.error(.tab(w), "ask-create", ["spec": spec])
+    r.check("Worker tab 仍可對自己的 tab 發問（走到 spec 檢查，不是權限錯誤）", !asked.isEmpty
+            && ![LmuxController.workerContained, "invalid pane token"].contains(asked)
+            && !asked.contains("allowCrossPaneSend") && !asked.contains("allowExternalSend"), asked)
     r.check("ask：無效 token 拒絕", b.error(.forged, "ask-create", ["spec": spec]) == "invalid pane token")
     c.closePane(w)
 }

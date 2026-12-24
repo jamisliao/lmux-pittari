@@ -6,7 +6,8 @@ import LmuxTerminal
 
 /// Who sent a control request.
 enum ControlCaller {
-    /// It carries a token no open pane has: refused, never treated as a caller from outside.
+    /// It carries a token no open pane has: refused (except by `notify`), never treated as a caller
+    /// from outside.
     case invalidToken
     /// A process holding this tab's token. Only this one can own Worker tabs.
     case pane(Pane)

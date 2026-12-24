@@ -20,17 +20,18 @@ reference: https://github.com/jamisliao/lmux-pittari/blob/main/docs/agents.md
 - `lmux send --pane ID [--] TEXT` types into a worker tab (`\n` Return, `\x03` Ctrl-C, `\x1b` Esc).
 - `lmux close ID [--force] [--json]` closes a worker tab and prints its final `agent`, `session` and
   `state`. Without `--force` it refuses a tab that is on screen, working, waiting, failed, or running
-  a program. `--force` never closes your own tab, a pinned tab, or a workspace's last tab.
+  a program. `--force` never closes your own tab, a pinned tab, a preview tab, a tab lmux is
+  rewinding, or a workspace's last tab.
 - `lmux new-workspace --background --cwd DIR --cmd "CMD"` opens a workspace running CMD without
   switching the user's screen to it, prints `workspace <id> pane <id>`. Always pass `--background`. Put the other agent's whole task in CMD
   (`codex 'Review …'`, `claude 'Fix …'`): you can't type into it later.
 - `lmux list --json`: every pane's `id`, `state` (`idle`, `running`, `needs input`, `done`,
   `failed`), `agent` (`claude`, `codex`, another agent's name or `""`), `session`, `cwd`,
-  `title`, `workspaceTitle`.
+  `title`, `workspaceTitle`, and for a worker tab `spawnedBy`.
 - `lmux wait ID [--until done|needs-you|idle|any] [--timeout SECS] [--json]` blocks until the pane
   (or workspace) gets there. Default: until it's not running. Prints the state, then the reply
   of a done turn or the row's detail; `--json` adds `reply` (the last reply, when the agent's
-  hooks gave it), `agent`, `session`. Exit 0 got there, 1 timeout, 2 target gone, 3 error.
+  hooks gave it), `agent`, `session`, `title`, and for a worker tab `spawnedBy`. Exit 0 got there, 1 timeout, 2 target gone, 3 error.
 - `lmux notify "TEXT"` notifies the user from your pane.
 - `lmux ask --spec PATH|- [--timeout SECS] [--pane ID] [--lenient]` presents a native multi-question
   form (with zero-token session context) in the pane's right Inspector and waits for the user's

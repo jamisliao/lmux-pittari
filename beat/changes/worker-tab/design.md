@@ -30,11 +30,12 @@
 
 ### 1. 扁平原語＋單層記憶體內 `LMUX_PANE_NONCE` 歸屬權限與 Worker Containment（See `docs/adr/0007-single-level-worker-tab-ownership.md`）
 - **決定**：沿用既有扁平 CLI 指令族（擴充 `new-tab`、`send`、`wait`、`list`，新增 `read`、`close`），不在 `lmux` 內新增封裝 agent CLI 啟動旗標的 `lmux worker` 層；於 `Pane` 增加不持久化至 `layout.json` 的 `spawnedByPaneID: String?`，並導入統一呼叫者解析 `resolveCaller(req)`：
-  - `.invalidToken`：收到非空但無效的 `token` 一律 fail-closed 拒絕（永不降級成 `.external`）。
+  - `.invalidToken`：收到非空但無效的 `token` 一律 fail-closed 拒絕（永不降級成 `.external`）。例外是 `notify`：它不讀取也不輸入任何分頁，而行程可能活得比分頁或 lmux 久，所以不驗證 token。
   - `.pane(Pane)`：唯一可建立與行使 `spawnedByPaneID` 所有權的身份（須同 **workspace** 且 `caller.spawnedByPaneID == nil`；單一 **父 tab** 存活上限 16 個，不因 `allowCrossPaneSend` 繞過）。
-  - `.tokenlessPane(Pane)`：僅供防繞過辨識（防止分頁內行程清除環境變數後偽裝外部呼叫）；永遠不可建立或行使 worker ownership（`new-tab` / `read` 限 self、`send` 維持既有契約、`close` 一律拒絕），且仍套用 worker containment。
-  - `.inspector`：不可操控中央分頁（`send` / `ask-create` 拒絕時保留既有 `.crossPaneDenied` / `allowCrossPaneSend` 錯誤契約；`inspector-*` 保留 `inspectorSelfCallerError`）。
+  - `.tokenlessPane(Pane)`：僅供防繞過辨識（防止分頁內行程清除環境變數後偽裝外部呼叫）；永遠不可建立或行使 worker ownership（`new-tab` / `read` 限 self、`send` 維持既有契約、`close` 一律拒絕），且仍套用 worker containment。讀自己也需 `allowExternalSend`。
+  - `.inspector`：不可操控中央分頁（`send` / `ask-create` 拒絕時保留既有 `.crossPaneDenied` / `allowCrossPaneSend` 錯誤契約；`inspector-*` 保留 `inspectorSelfCallerError`）。`new-tab` 比照 `.external`：不帶 `--cmd` 放行，帶 `--cmd` 需 `allowExternalSend`，都不建立歸屬。
   - `.external`：受 `allowExternalSend` 控管（僅外部不帶 `--cmd` 的純 `new-tab` 維持既有相容放行；`read` 必須明確帶 `--pane` 且需 `allowExternalSend`）。
+  - `allowCrossPaneSend` 開啟時，`send` 與 `read` 都可及於所有分頁；`close` 不受它影響。
 - **Worker Containment（深度 1）**：當 `caller`（含 `.pane` 與 `.tokenlessPane`）本身為 **Worker tab**（`spawnedByPaneID != nil`）且 `!allowCrossPaneSend` 時，拒絕存取共享 `inspector-*`、拒絕所有 `new-workspace`（含不帶 `--cmd`）、拒絕遞迴 `new-tab`。
 - **生命週期清理**：在 `discard(parent)` 與任一方跨 **workspace** 移動（`moveTab(_:into:at:)`、`moveTab(_:splitting:_:)`、`moveTabToNewWorkspace(_:)`）時，經共用 helper `clearWorkerOwnershipIfWorkspaceChanged` 立即清空受影響的 `spawnedByPaneID = nil`（含 parent 移走時清空其所有 children），並對受影響 **workspace** 呼叫 `refreshTabStrips(ws)`；同 **workspace** 內拖成獨立 split 保留歸屬。
 - **誠實註記非 OS sandbox 邊界**：同 UID 行程主動 `setsid` 脫離 TTY 並清除環境變數會退化成 `.external`（沿用既有 `Controller.swift` 記錄的防誤操作邊界）；`lmux wait` 維持既有相容性不驗證 token。
@@ -58,7 +59,7 @@
   - `newTab` 新增顯式 `cwd: String? = nil`、`title: String? = nil` 參數；CLI 呼叫端傳入 `after: target`（`cwd` 優先序 `cwd ?? (splitInherits ? (after ?? pane).cwd : nil) ?? workingDirectory()`），傳入 `startHidden: !select || ws !== model.selected`，有 `command != nil` 時同步設 `tab.lastSentAt = Date()`（防止緊接的 `lmux wait` 秒回 **閒置**）。
   - `--title` 清理順序為「**先**將 `\n`/`\r`/`\t` 折疊成空白，**再**移除其餘 C0/C1/DEL 控制字元，trim 並截斷至 128 字元，驗證 `!Pane.displayTitle(s).isEmpty` 後於 `insert(...)` **之前**呼叫 `titleState.setManualTitle(s)`」。
   - 當 `insert(..., select: false)` 或 `closeTab` 關閉非顯示分頁且 `ws === model.selected` 時，**不呼叫 `rebuildContent()` 亦不呼叫 `focusCurrent()`**（因 `rebuildContent()` 移除 `treeSlot` 子視圖會迫使 `FindBar.field` 與目前 `SurfaceView` resign `firstResponder`），改就地更新 `leaf.shownTab?.existingView?.tabStrip = leaf.hasStrip ? leaf.strip : nil` + `refreshHeaders(ws)` + `root.updateHeader()`。
-  - 當 `--force` 關閉已被拖成獨立 split 的 **Worker tab** 時，`focusRestorer(closing:)` 一併保存非目標分頁的存活 `firstResponder`（**Inspector 終端機**、**待確認面板**、**底部玻璃膠囊**、存活中的 `FindBar.field`）。
+  - 當 `--force` 關閉已被拖成獨立 split 的 **Worker tab** 時，`focusRestorer(closing:)` 一併保存非目標分頁的存活 `firstResponder`（**Inspector 終端機**、**待確認面板**、**底部玻璃膠囊**、存活中的 `FindBar.field`）。例外：被關閉的正是 `focusedPane` 時，焦點交給接手的分頁，只有 **Inspector 終端機** 保有焦點。
 
 ### 5. Swift 層 Bounded `read`（不更動預編譯 `GhosttyKit.xcframework`）
 - **決定**：共用 `InspectorControl` 的讀取上限（預設 100 行、最大 10,000 行、1 MiB UTF-8 `tailUTF8`），並針對背景 occluded `SurfaceView`（`scrollbar == nil`）做三項補強：

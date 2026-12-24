@@ -161,7 +161,7 @@
     當 **父 tab** 執行 `lmux close <worker> --json`
     那麼 系統應於關閉前擷取並回傳 `closed: true`、`pane`、`workspace`、`title`、`agent`、`session` 與 `state`
     而且 該背景 **Worker tab** 應被關閉且不改變使用者目前的顯示分頁與鍵盤焦點
-    當 另一個背景 shell **Worker tab** 的前景指令已結束並回到閒置提示字元
+    當 另一個背景 shell **Worker tab** 的前景指令已結束並回到 lmux 能辨識的閒置提示字元（zsh 或 fish）
     那麼 **父 tab** 執行 `lmux close <shell-worker>` 亦應免 `--force` 正常關閉
 
   @e2e @error-handling

@@ -694,7 +694,7 @@ lmux read --pane <id>              # the last 100 lines
 lmux read --pane <id> --lines 500  # or --viewport (the visible screen), --all
 ```
 
-At most 10,000 lines and 1 MiB. `--json` gives `pane`, `workspace`, `title`, `state`, `agent`, `session`, `running` (the foreground program) and `text`. Refused while the tab asks for a password or Secure Keyboard Entry is on.
+At most 10,000 lines and 1 MiB. `--json` gives `pane`, `workspace`, `title`, `state`, `agent`, `session`, `running` (the foreground program) and `text`. Refused while the tab asks for a password or Secure Keyboard Entry is on. From inside a pane it reads that pane and the worker tabs it opened, or every tab with `allowCrossPaneSend` on.
 
 ## `lmux close`
 
@@ -704,7 +704,7 @@ Closes a worker tab and prints its final state. It always needs an id. From insi
 lmux close <id> --json     # closed, pane, workspace, title, agent, session, state
 ```
 
-- Refused, unless you add `--force`: a tab on screen in its pane, one whose agent is working, waiting for you or failed, or one with a program running. An agent that finished its turn and still sits at its prompt closes without it.
+- Refused, unless you add `--force`: a tab on screen in its pane, one whose agent is working, waiting for you or failed, or one with a program running. An agent that finished its turn and still sits at its prompt closes without it. So does a zsh or fish back at its prompt; lmux can't tell with macOS's own bash, which needs `--force`.
 - Always refused: the calling tab, a pinned tab, a preview tab, a tab lmux is rewinding, the last tab of a workspace.
 
 ## `lmux notify`
@@ -736,7 +736,7 @@ An agent starting another one: `lmux new-workspace --background --cwd . --cmd "c
 
 From another terminal, Raycast or Hammerspoon, `lmux list` and `lmux notify` just work. `lmux send`, `lmux read`, `lmux close`, `lmux new-workspace --cmd` and `lmux new-tab --cmd` read or type into a shell, so they're refused from outside lmux unless you turn on **Settings → General → Allow other apps to send input to lmux** (the same as `defaults write dev.lmux.app allowExternalSend -bool true`). Leave it off unless you need it.
 
-Outside lmux the CLI finds the app's socket in `~/Library/Application Support/lmux/control.sock` (or `$LMUX_CONTROL_SOCKET`). It only talks to lmux running as the same user. To drive another lmux from inside a pane, unset `LMUX_PANE_ID`, `LMUX_PANE_NONCE` and `LMUX_PANE_TOKEN` first: a token that lmux doesn't know is refused.
+Outside lmux the CLI finds the app's socket in `~/Library/Application Support/lmux/control.sock` (or `$LMUX_CONTROL_SOCKET`). It only talks to lmux running as the same user. To drive another lmux from inside a pane, unset `LMUX_PANE_ID`, `LMUX_PANE_NONCE` and `LMUX_PANE_TOKEN` first: with a token that lmux doesn't know, only `list`, `wait`, `activate` and `notify` work.
 
 These rules guard against mistakes, like an agent typing into the wrong pane. They aren't a security boundary.
 
