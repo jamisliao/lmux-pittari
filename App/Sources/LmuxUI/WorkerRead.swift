@@ -89,12 +89,13 @@ extension LmuxController {
         return String(decoding: utf8[start...], as: UTF8.self)
     }
 
-    /// `lmux read`: a tab's text for the tab itself, the tab that opened it, or (`allowExternalSend`) a
-    /// caller outside lmux that names it.
+    /// `lmux read`: a tab's text for the tab itself, the tab that opened it, any tab's token with
+    /// `allowCrossPaneSend`, or (`allowExternalSend`) a caller outside lmux that names it.
     func handlePaneRead(_ req: [String: Any]) -> [String: Any] {
         let caller = resolveCaller(req), id = Self.paneID(in: req) ?? caller.tab?.id
         var denial = accessDenial(caller, to: id ?? "")
-        // Reading has no older contract to keep: without the token only its own tab, whatever the settings.
+        // Narrower than `send`: even with allowCrossPaneSend, a process without its tab's token reads only
+        // that tab, and the Inspector terminal none.
         switch caller {
         case .inspector: denial = denial ?? .crossPaneDenied
         case .tokenlessPane(let me) where me.id != id: denial = denial ?? .crossPaneDenied

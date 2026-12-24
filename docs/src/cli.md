@@ -50,7 +50,7 @@ lmux new-tab --background --cwd ~/api --title "fix login" --cmd "claude" --json
 ```
 
 - `--background`: behind the current tab. Your screen and keyboard focus stay where they are.
-- `--cwd`: its directory (default: the tab it opens next to). `--title`: a fixed name, up to 128 characters.
+- `--cwd`: its directory (default: the tab it opens next to). `--title`: a fixed name; lmux shows and returns at most 48 characters of it.
 - `--json`: `workspace`, `pane`, `title`, `cwd` and, for a worker tab, `spawnedBy`.
 
 A tab opened from inside another tab of the same workspace is that tab's **worker tab**, marked with a small arrow. The tab that opened it can `read`, `send` to and `close` it; it can't do the same back, open tabs or workspaces, or use the Inspector terminal. One tab can have 16. The link ends when the parent closes or either one moves to another workspace, and isn't kept across a restart.

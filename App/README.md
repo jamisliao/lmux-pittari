@@ -250,7 +250,7 @@ App/scripts/readme.sh hero       # site hero video (2000 px, H.264 CRF 21 / VP9 
   `lmux notify [--title T] TEXT`, `lmux list [--json]` (workspaces, terminal pane ids, titles, cwd, state; omits preview tabs, so preview-only workspaces have empty `panes` and listed panes may be fewer than `tabs`). Outside lmux the
   CLI talks to `$LMUX_CONTROL_SOCKET`, else the instance of `$LMUX_STATE_DIR`, else the default one. Each pane gets a secret `LMUX_PANE_NONCE` (also still as `LMUX_PANE_TOKEN`, the old name, for one release); from inside a pane, `send` may only
   target that pane and the worker tabs it opened (`defaults write dev.lmux.app allowCrossPaneSend -bool true` lifts it, read at each send, no
-  relaunch); from outside lmux (no valid token), `send`, `read`, `close` and `new-workspace --cmd` are refused unless
+  relaunch); a token no pane has is always refused; from outside lmux (no token), `send`, `read`, `close`, `new-tab --cmd` and `new-workspace --cmd` are refused unless
   `defaults write dev.lmux.app allowExternalSend -bool true` (or `LMUX_ALLOW_EXTERNAL_SEND=1` in lmux's own
   environment, as `scripts/bench.sh` and the test harness do). Both sockets serve only peers of the same uid
   (getpeereid), live in the 0700 state dir (owner-checked at launch), and cap reads (1 MB control, 8 MB hook line)
@@ -259,8 +259,8 @@ App/scripts/readme.sh hero       # site hero video (2000 px, H.264 CRF 21 / VP9 
   Without a token, the caller's controlling terminal (socket peer pid -> its tty's foreground group) still names
   the pane. This guards against mistakes (an agent typing into the wrong pane), it is not a security boundary: a
   process that leaves the pane's terminal (`setsid`) counts as outside.
-  The Inspector terminal has no pane token. Its controlling TTY identifies it for both `send` and
-  `ask-create`. Requests from that TTY to a central pane require both external-send and cross-pane permission.
+  The Inspector terminal has no pane token. Its controlling TTY identifies it. From that TTY to a central
+  pane, `send` and `ask-create` require both external-send and cross-pane permission; `read` and `close` are always refused.
 
 ## Environment
 

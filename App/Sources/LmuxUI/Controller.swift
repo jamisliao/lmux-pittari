@@ -869,7 +869,8 @@ public final class LmuxController: NSObject, NSWindowDelegate {
         return (info.e_tdev, group > 0 ? group : nil)
     }
 
-    /// The pane a CLI call came from (by its token), nil = from outside lmux.
+    /// The pane this token names, nil without a token and for one no pane has. `resolveCaller` tells those
+    /// two apart: an unknown token is refused, not taken for a caller outside lmux.
     func pane(token: String?) -> Pane? {
         guard let token, !token.isEmpty, let id = paneIDByToken[token] else { return nil }
         return panesByID[id]
@@ -1895,6 +1896,7 @@ public final class LmuxController: NSObject, NSWindowDelegate {
         model.workspaces.contains { $0.inspectorTerminal?.ttyDeviceID == deviceID }
     }
 
+    /// By tty device, not foreground group: the device stays the same when the foreground job changes.
     func isInspectorPeer(_ peerPID: Int?) -> Bool {
         guard let peerPID, let pid = pid_t(exactly: peerPID), let peer = Self.terminalPeer(pid) else { return false }
         return ownsInspectorTTY(peer.deviceID)

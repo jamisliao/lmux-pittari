@@ -99,6 +99,10 @@ func checkWorkerReadCommand(_ b: WorkerBench) async {
     let prompting = await startPasswordPrompt(b, w)
     r.check("藏著的 tab 停在真的密碼提示：拒絕", prompting && b.error(.tab(b.parent), "read", ["pane": w.id]).contains("password"))
     r.check("…提示結束後恢復", await endPasswordPrompt(b, w) && read(.tab(b.parent), ["pane": w.id])["ok"] as? Bool == true)
+    c.secureKeyboardEntry = true
+    r.check("手動開啟 Secure Keyboard Entry 時拒絕，讀自己也一樣", b.error(.tab(b.parent), "read", ["pane": w.id]).contains("Secure Keyboard Entry")
+            && b.error(.tab(b.parent), "read").contains("Secure Keyboard Entry"))
+    c.secureKeyboardEntry = false
     w.surface!.inputHeld = true
     r.check("倒帶中仍可讀（與 inspector read 相同）", read(.tab(b.parent), ["pane": w.id])["ok"] as? Bool == true)
     w.surface!.inputHeld = false

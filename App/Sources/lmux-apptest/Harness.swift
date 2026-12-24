@@ -268,7 +268,7 @@ func descendants<T: NSView>(_ type: T.Type, in view: NSView) -> [T] {
 }
 
 /// Run a helper process off the main thread (the app answers its socket on main).
-func runProcess(_ path: String, _ args: [String], env: [String: String] = [:], stdin: Data? = nil)
+func runProcess(_ path: String, _ args: [String], env: [String: String] = [:], stdin: Data? = nil, cwd: String? = nil)
     async -> (status: Int32, out: String, err: String) {
     // On a GCD thread, not the concurrency pool: its blocking reads would hold one of only as many
     // threads as there are cores (3 on a CI runner), and further processes wouldn't start until one ended.
@@ -278,6 +278,7 @@ func runProcess(_ path: String, _ args: [String], env: [String: String] = [:], s
             p.executableURL = URL(fileURLWithPath: path)
             p.arguments = args
             p.environment = ProcessInfo.processInfo.environment.merging(env) { $1 }
+            if let cwd { p.currentDirectoryURL = URL(fileURLWithPath: cwd) }
             let out = Pipe(), err = Pipe(), inp = Pipe()
             p.standardOutput = out
             p.standardError = err

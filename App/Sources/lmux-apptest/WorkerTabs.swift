@@ -84,9 +84,9 @@ struct WorkerBench {
     }
 
     /// 真正的 lmux CLI，環境與在 from 這個 tab 裡執行時相同；nil 是 lmux 外面。
-    func lmux(_ from: Pane?, _ args: [String]) async -> (status: Int32, out: String, err: String) {
+    func lmux(_ from: Pane?, _ args: [String], cwd: String? = nil) async -> (status: Int32, out: String, err: String) {
         await runProcess(cli, args, env: ["LMUX_CONTROL_SOCKET": paths.controlSocket, "LMUX_PANE_ID": from?.id ?? "",
-                                          "LMUX_PANE_NONCE": from.flatMap { c.token(for: $0) } ?? "", "LMUX_PANE_TOKEN": ""])
+                                          "LMUX_PANE_NONCE": from.flatMap { c.token(for: $0) } ?? "", "LMUX_PANE_TOKEN": ""], cwd: cwd)
     }
 
     func json(_ out: String) -> [String: Any] {

@@ -47,11 +47,12 @@ func checkWorkerClose(_ b: WorkerBench) async {
     let agent = await b.adopt()
     agent.titleState.setManualTitle("review-auth")
     let origin = await startFakeAgent(b, agent, session: "s-done")
-    r.check("剛啟動（閒置但前景程式在跑）：拒絕並提示 --force", why(close(.tab(b.parent), agent.id)).contains("--force") && isOpen(agent),
+    r.check("剛啟動（閒置但前景程式在跑）：拒絕並提示 --force", why(close(.tab(b.parent), agent.id)).contains("Claude Code is still running in it (--force") && isOpen(agent),
             "\(agent.display) \(why(close(.tab(b.parent), agent.id)))")
     _ = sendHook(pane: agent.id, hook("UserPromptSubmit", session: "s-done", #""prompt":"go""#), from: origin)
     _ = await waitFor { agent.display.stateName == "running" }
-    r.check("進行中：拒絕並提示 --force", why(close(.tab(b.parent), agent.id)).contains("--force") && isOpen(agent))
+    r.check("進行中：拒絕並提示 --force", why(close(.tab(b.parent), agent.id)).contains("its agent is still working (--force") && isOpen(agent),
+            why(close(.tab(b.parent), agent.id)))
     _ = sendHook(pane: agent.id, hook("Stop", session: "s-done", #""last_assistant_message":"ok""#), from: origin)
     _ = await waitFor { agent.display.stateName == "done" }
     let editor = openFindBar(b)
@@ -76,47 +77,51 @@ func checkWorkerClose(_ b: WorkerBench) async {
 
     // @scenario: close 的軟守衛預設保護前景檢視中、未完成、失敗或執行中前景程式的 Worker tab
     r.section = "worker tabs: close soft guards"
-    func guarded(_ name: String, _ prepare: (Pane) async -> Void) async {
+    func guarded(_ name: String, _ reason: String, _ prepare: (Pane) async -> Void) async {
         let w = await b.adopt()
         await prepare(w)
         let refusal = why(close(.tab(b.parent), w.id))
-        r.check(name + "：拒絕，說明原因並提示 --force", refusal.contains("--force") && isOpen(w), refusal)
+        r.check(name + "：拒絕，說明原因並提示 --force", refusal.contains(reason + " (--force") && isOpen(w), refusal)
         let state = w.display.stateName
         let forced = close(.tab(b.parent), w.id, force: true)
         r.check(name + "：--force 可關，回傳最終狀態", forced["closed"] as? Bool == true && forced["state"] as? String == state && !isOpen(w), "\(forced)")
     }
-    await guarded("顯示在分割格前景") { c.selectTab($0) }
-    await guarded("顯示在前景，但使用者已切到別的 workspace") { w in
+    await guarded("顯示在分割格前景", "it is the tab on screen in its pane") { c.selectTab($0) }
+    await guarded("顯示在前景，但使用者已切到別的 workspace", "it is the tab on screen in its pane") { w in
         c.selectTab(w)
         c.newWorkspace(cwd: "/tmp")
     }
     c.closeWorkspace(c.model.selected!)
     c.select(b.ws)
     c.selectTab(b.parent)
-    await guarded("剛進入閒置，前景程式仍在跑") { _ = await startFakeAgent(b, $0, session: "s-idle") }
-    await guarded("進行中") { w in
+    await guarded("剛進入閒置，前景程式仍在跑", "Claude Code is still running in it") { _ = await startFakeAgent(b, $0, session: "s-idle") }
+    await guarded("進行中", "its agent is still working") { w in
         let o = await startFakeAgent(b, w, session: "s-run")
         _ = sendHook(pane: w.id, hook("UserPromptSubmit", session: "s-run", #""prompt":"go""#), from: o)
         _ = await waitFor { w.display.stateName == "running" }
     }
-    await guarded("等待回應") { w in
+    await guarded("等待回應", "it is waiting for an answer") { w in
         let o = await startFakeAgent(b, w, session: "s-ask")
         _ = sendHook(pane: w.id, hook("UserPromptSubmit", session: "s-ask", #""prompt":"go""#), from: o)
         _ = sendHook(pane: w.id, hook("PermissionRequest", session: "s-ask", #""tool_name":"Edit""#), from: o)
         _ = await waitFor { w.needsInput }
     }
-    await guarded("待確認問答") { $0.hasPendingAsk = true }
-    await guarded("失敗") { w in
+    await guarded("待確認問答", "it is waiting for an answer") { $0.hasPendingAsk = true }
+    await guarded("失敗", "its last turn failed, and its output says why") { w in
         let o = await startFakeAgent(b, w, session: "s-fail")
         _ = sendHook(pane: w.id, hook("UserPromptSubmit", session: "s-fail", #""prompt":"go""#), from: o)
         _ = sendHook(pane: w.id, hook("StopFailure", session: "s-fail", #""error":"overloaded""#), from: o)
         _ = await waitFor { w.display.stateName == "failed" }
     }
-    await guarded("前景是非 agent 程式") { w in
+    await guarded("前景是非 agent 程式", "sleep is still running in it") { w in
         w.surface!.sendText("/bin/sleep 600\n")
         _ = await waitFor(10) { c.runningProcess(w) == "sleep" }
     }
-    await guarded("agent 完成後被 Ctrl-Z，前景換成別的程式") { w in
+    await guarded("shell 自己在執行，沒有子行程", "a command is still running in it") { w in
+        w.surface!.sendText("read answer\n")
+        _ = await waitFor(10) { w.surface!.needsConfirmQuit && c.runningProcess(w) == nil }
+    }
+    await guarded("agent 完成後被 Ctrl-Z，前景換成別的程式", "Claude Code is still running in it") { w in
         let o = await startFakeAgent(b, w, session: "s-stopped")
         _ = sendHook(pane: w.id, hook("UserPromptSubmit", session: "s-stopped", #""prompt":"go""#), from: o)
         _ = sendHook(pane: w.id, hook("Stop", session: "s-stopped"), from: o)
@@ -128,7 +133,7 @@ func checkWorkerClose(_ b: WorkerBench) async {
         kill(o.pid, SIGKILL)
     }
     for app in ["codex", "my-agent"] {
-        await guarded("\(app) 完成後被 Ctrl-Z，前景換成別的程式") { w in
+        await guarded("\(app) 完成後被 Ctrl-Z，前景換成別的程式", "sleep is still running in it") { w in
             await startReportingAgent(b, w, app: app)
             let stopped = w.foregroundPID
             w.surface!.sendText("\u{1A}")

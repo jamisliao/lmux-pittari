@@ -86,7 +86,8 @@ extension LmuxController {
     static let maxWorkerTitle = 128
 
     /// `--title` as one line of text: whitespace (line breaks included) becomes single spaces, other
-    /// control characters go, at most 128 characters. nil when nothing is left to show.
+    /// control characters go, at most 128 characters stay (`Pane.titleCap` is what gets shown). nil when
+    /// nothing is left to show.
     static func cleanWorkerTitle(_ raw: String) -> String? {
         var kept = String.UnicodeScalarView()
         for u in raw.unicodeScalars {

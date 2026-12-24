@@ -46,6 +46,10 @@ func checkWorkerCLICreate(_ b: WorkerBench) async {
     r.check("沒有 --json：輸出格式不變", plain != nil && text.out == "workspace \(b.ws.id) pane \(plain!.id)\n", text.out)
     let home = await b.lmux(b.parent, ["new-tab", "--background", "--cwd", "~", "--json"])
     r.check("--cwd 的 ~ 會展開", b.json(home.out)["cwd"] as? String == NSHomeDirectory(), home.out + home.err)
+    for path in [".", "../cli dir"] {
+        let relative = await b.lmux(b.parent, ["new-tab", "--background", "--cwd", path, "--json"], cwd: dir)
+        r.check("--cwd \(path) 以執行 CLI 的目錄為準", b.json(relative.out)["cwd"] as? String == dir, relative.out + relative.err)
+    }
     let bad = await b.lmux(b.parent, ["new-tab", "--cwd", dir + "/nope"])
     r.check("無效目錄：非 0 並說明", bad.status != 0 && bad.err.contains("no such directory"), bad.err)
     for option in ["--cwd", "--title", "--pane"] {
