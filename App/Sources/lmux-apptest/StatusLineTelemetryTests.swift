@@ -299,7 +299,8 @@ private func checkCodexAuthStateQuotaSwitch(_ r: Report, controller c: LmuxContr
     do {
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         let fakeCodex = dir.appendingPathComponent("codex")
-        try "#!/bin/sh\nwhile :; do sleep 1; done\n".write(to: fakeCodex, atomically: true, encoding: .utf8)
+        // Not /bin/sh: it execs the real shell a moment later, and foregroundIsCodex is false meanwhile.
+        try "#!/bin/bash\nwhile :; do sleep 1; done\n".write(to: fakeCodex, atomically: true, encoding: .utf8)
         chmod(fakeCodex.path, 0o755)
         let launch = dir.appendingPathComponent("launch.sh")
         try "#!/bin/bash\nset -m\n'\(fakeCodex.path)'\n".write(to: launch, atomically: true, encoding: .utf8)

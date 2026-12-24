@@ -345,7 +345,8 @@ func runCodex() async -> Int32 {
     let rdir = dir.appendingPathComponent("report", isDirectory: true)
     try? fm.createDirectory(at: rdir, withIntermediateDirectories: true)
     let rfake = rdir.appendingPathComponent("codex")
-    try? "#!/bin/sh\nwhile :; do sleep 1; done\n".write(to: rfake, atomically: true, encoding: .utf8)
+    // Not /bin/sh: it execs the real shell a moment later, and foregroundIsCodex is false meanwhile.
+    try? "#!/bin/bash\nwhile :; do sleep 1; done\n".write(to: rfake, atomically: true, encoding: .utf8)
     chmod(rfake.path, 0o755)
     let rlaunch = rdir.appendingPathComponent("launch.sh")
     try? "#!/bin/bash\nset -m\n'\(rfake.path)'\n".write(to: rlaunch, atomically: true, encoding: .utf8)

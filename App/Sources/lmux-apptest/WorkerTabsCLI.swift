@@ -11,9 +11,12 @@ func checkWorkerCLIOutput(_ b: WorkerBench) async {
     r.section = "worker tabs: cli output"
     let w = await b.adopt()
     w.titleState.setManualTitle("a/b")
+    // A program in front: the shell reports its directory at each prompt, which would replace this one.
+    w.surface!.sendText("/bin/sleep 600\n")
+    _ = await waitFor(10) { c.runningProcess(w) == "sleep" }
     w.cwd = "/private/tmp/x\u{9B}31m\u{7F}y"
     let list = await b.lmux(b.parent, ["list", "--json"])
-    r.check("list --json：路徑不跳脫", list.status == 0 && list.out.contains("/private/tmp/x") && !list.out.contains(#"\/"#), String(list.out.prefix(300)))
+    r.check("list --json：路徑不跳脫", list.status == 0 && list.out.contains("/private/tmp/x") && !list.out.contains(#"\/"#), list.out)
     r.check("…沒有終端機會照做的 C1 與 DEL", !list.out.unicodeScalars.contains { (0x7F...0x9F).contains($0.value) })
     r.check("…有 spawnedBy", list.out.contains(#""spawnedBy" : "\#(b.parent.id)""#))
     let wait = await b.lmux(b.parent, ["wait", w.id, "--until", "idle", "--timeout", "5", "--json"])
