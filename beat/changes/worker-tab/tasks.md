@@ -3415,3 +3415,15 @@ Expected: 沒有 `FAIL`，`exit 0`，輸出含 `[security]`、`[status-extras]` 
 4. 用回傳的 `session` 執行 SKILL 表格裡的還原指令，對話回得來。
 
 沒做的項目在回報中寫「未驗證」。
+
+**2026-12-24 走查結果**（隱藏視窗的 debug 版，程式為 `f7d2865`）：
+
+| Agent | 派出、`wait`、`read`、`send`、不加 `--force` 的 `close` | 還原對話 |
+|---|---|---|
+| Claude Code | 通過 | 通過 |
+| Codex 0.180.0 | 通過；需加 `--disable daemon_auto_start`，且 Return 要分開送 | 通過；用一般 Codex 分頁的 session 測，Worker tab 的 session 未驗證 |
+| Antigravity 1.6.4 | 通過 | 通過 |
+
+- 三次流程中，`lmux list` 回報的顯示分頁與焦點分頁都沒有改變。
+- 未驗證：在真實視窗的搜尋列打字時，焦點與畫面不動。所以這個步驟不勾選。
+- Codex 共用背景 server 會認錯呼叫者，見 `design.md` 的已知限制。

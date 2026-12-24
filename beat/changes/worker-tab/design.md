@@ -39,6 +39,7 @@
 - **Worker Containment（深度 1）**：當 `caller`（含 `.pane` 與 `.tokenlessPane`）本身為 **Worker tab**（`spawnedByPaneID != nil`）且 `!allowCrossPaneSend` 時，拒絕存取共享 `inspector-*`、拒絕所有 `new-workspace`（含不帶 `--cmd`）、拒絕遞迴 `new-tab`。
 - **生命週期清理**：在 `discard(parent)` 與任一方跨 **workspace** 移動（`moveTab(_:into:at:)`、`moveTab(_:splitting:_:)`、`moveTabToNewWorkspace(_:)`）時，經共用 helper `clearWorkerOwnershipIfWorkspaceChanged` 立即清空受影響的 `spawnedByPaneID = nil`（含 parent 移走時清空其所有 children），並對受影響 **workspace** 呼叫 `refreshTabStrips(ws)`；同 **workspace** 內拖成獨立 split 保留歸屬。
 - **誠實註記非 OS sandbox 邊界**：同 UID 行程主動 `setsid` 脫離 TTY 並清除環境變數會退化成 `.external`（沿用既有 `Controller.swift` 記錄的防誤操作邊界）；`lmux wait` 維持既有相容性不驗證 token。
+- **已知限制：Codex 共用背景 server 會認錯呼叫者**：Codex 預設讓多個 session 共用一個 app-server，session 執行的指令沿用啟動 server 的那個分頁的環境變數。`resolveCaller` 有 token 就只認 token，因此其他 Codex 分頁執行的 `lmux` 會被當成啟動 server 的分頁，歸屬與 containment 也以那個分頁判斷（Codex 0.177.4 實測，`lmux read --json` 回傳啟動者的 `pane`）。目前的避法是以 `--disable daemon_auto_start` 啟動 Codex，寫在 `skills/lmux/SKILL.md`；它不是強制的，程式面的修正另開 change。
 
 ### 2. 授權順序防探測與一致的密碼輸入保護
 - **決定**：`new-tab`、`read`、`send`、`close` 一律先驗證 `.invalidToken` 與無條件未授權呼叫者，再查 `pane(id:)`，再查 `surface != nil`，避免對未授權呼叫者洩漏分頁 ID 是否存在或是否為 **預覽 tab**。

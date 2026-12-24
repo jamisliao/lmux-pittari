@@ -10,7 +10,7 @@ import LmuxHooks
 ///       -> {"ok":true,"workspace":"..","pane":"..","title":"..","cwd":"..","spawnedBy":"<id>"}
 ///     (spawnedBy: opened by a tab of the same workspace, it is that tab's Worker tab, see WorkerControl.swift;
 ///      a token no pane has is refused, never taken for a caller from outside, by every command but
-///      `list`, `wait` and `activate`, which don't look at the token)
+///      `list`, `wait`, `activate` and `notify`, which don't refuse a token)
 ///   {"cmd":"send","pane":"<id>","text":"ls\n","token":".."}     -> {"ok":true}
 ///     (token = the caller's LMUX_PANE_NONCE; inside a pane, only that pane and the Worker tabs it opened may be the target;
 ///      without a token only when the user turned on `allowExternalSend`, which also gates `read`,

@@ -52,8 +52,8 @@ Keep these intact; `lmux-apptest --security` and `--worker-tabs` (both part of `
   opened (`lmux new-tab`). `lmux close` reaches only those worker tabs, whatever `allowCrossPaneSend` says.
 - A worker tab can't reach the tab that opened it, open tabs or workspaces, or use the Inspector terminal
   (unless `allowCrossPaneSend` is on).
-- A token that no pane has is refused, never treated as a caller from outside. `list`, `wait` and
-  `activate` don't check it.
+- A token that no pane has is refused, never treated as a caller from outside. `list`, `wait`,
+  `activate` and `notify` don't check it.
 - From outside lmux (no token), `lmux send`, `read`, `close`, `ask`, `inspector`, `new-tab --cmd` and
   `new-workspace --cmd` are refused unless
   `defaults write dev.lmux.app allowExternalSend -bool true` or `LMUX_ALLOW_EXTERNAL_SEND=1` is in
