@@ -601,7 +601,7 @@ struct GeneralTab: View {
                 Toggle(isOn: Binding(get: { model.allowExternalSend }, set: { model.setAllowExternalSend($0) })) {
                     VStack(alignment: .leading, spacing: 2) {
                         Text("Allow other apps to send input to lmux")
-                        Text("Lets scripts like Raycast or Hammerspoon use `lmux send`. Leave off unless you need it.")
+                        Text("Lets scripts like Raycast or Hammerspoon use `lmux send`, and read or close tabs. Leave off unless you need it.")
                             .font(.system(size: 11)).foregroundStyle(.secondary)
                     }
                 }

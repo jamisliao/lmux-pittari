@@ -416,7 +416,8 @@ func runAgents() async -> Int32 {
     let codexDir = dir.appendingPathComponent("codexbin", isDirectory: true)
     try? fm.createDirectory(at: codexDir, withIntermediateDirectories: true)
     let fakeCodex = codexDir.appendingPathComponent("codex")
-    try? "#!/bin/sh\nwhile :; do sleep 1; done\n".write(to: fakeCodex, atomically: true, encoding: .utf8)
+    // Not /bin/sh: it execs the real shell a moment later, and foregroundIsCodex is false meanwhile.
+    try? "#!/bin/bash\nwhile :; do sleep 1; done\n".write(to: fakeCodex, atomically: true, encoding: .utf8)
     chmod(fakeCodex.path, 0o755)
     let codexLaunch = codexDir.appendingPathComponent("launch.sh")
     try? "#!/bin/bash\nset -m\n'\(fakeCodex.path)'\n".write(to: codexLaunch, atomically: true, encoding: .utf8)

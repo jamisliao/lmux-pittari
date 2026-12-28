@@ -1215,6 +1215,19 @@ open class SurfaceView: NSView, NSTextInputClient {
         return path.hasPrefix("/") ? path : "/dev/" + path
     }
 
+    /// lmux: the program in this terminal is reading a password now: its tty takes whole lines and
+    /// doesn't echo them (Ghostty's own rule). `passwordInput` is what libghostty last reported, and it
+    /// stops looking once the terminal loses focus: for a hidden tab only the tty itself knows.
+    public var asksForPassword: Bool {
+        guard let ttyPath else { return passwordInput }
+        let fd = Darwin.open(ttyPath, O_RDONLY | O_NOCTTY | O_NONBLOCK | O_CLOEXEC)
+        guard fd >= 0 else { return passwordInput }
+        defer { Darwin.close(fd) }
+        var mode = termios()
+        guard tcgetattr(fd, &mode) == 0 else { return passwordInput }
+        return mode.c_lflag & tcflag_t(ICANON) != 0 && mode.c_lflag & tcflag_t(ECHO) == 0
+    }
+
     public var ttyDeviceID: UInt32? {
         guard let ttyPath else { return nil }
         var info = stat()

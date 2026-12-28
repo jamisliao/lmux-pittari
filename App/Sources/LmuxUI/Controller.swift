@@ -36,11 +36,13 @@ public final class LmuxController: NSObject, NSWindowDelegate {
     private var paneIDByToken: [String: String] = [:]
     /// Where lmux's settings are read (tests: a temp suite).
     public var defaults = UserDefaults.standard
-    /// `lmux send` from inside one pane into another (off unless the user turns it on:
-    /// `defaults write dev.lmux.app allowCrossPaneSend -bool true`). Read at every send, so
-    /// the setting applies without relaunching lmux.
+    /// `lmux send`, `read` and `ask` from inside one pane to a pane that is neither itself nor (`send`,
+    /// `read`) a Worker tab it opened; and tabs, workspaces and the Inspector terminal from inside a
+    /// Worker tab. Never `close`. Off unless the user turns it on (`defaults write dev.lmux.app
+    /// allowCrossPaneSend -bool true`). Read at every request, so it applies without relaunching lmux.
     public var allowCrossPaneSend: Bool { defaults.bool(forKey: "allowCrossPaneSend") }
-    /// `lmux send` / `lmux new-workspace --cmd` from outside lmux (no valid pane token): off unless
+    /// `lmux send`, `read`, `close`, `ask`, `inspector`, `new-tab --cmd` and `new-workspace --cmd`
+    /// from outside lmux (no pane token; an unknown one is refused whatever this says): off unless
     /// the user turns it on (`defaults write dev.lmux.app allowExternalSend -bool true`, read at
     /// every request), or lmux was started with LMUX_ALLOW_EXTERNAL_SEND=1 (scripts/bench.sh, tests).
     public var allowExternalSend: Bool { defaults.bool(forKey: "allowExternalSend") || allowExternalSendAtLaunch }
@@ -867,7 +869,8 @@ public final class LmuxController: NSObject, NSWindowDelegate {
         return (info.e_tdev, group > 0 ? group : nil)
     }
 
-    /// The pane a CLI call came from (by its token), nil = from outside lmux.
+    /// The pane this token names, nil without a token and for one no pane has. `resolveCaller` tells those
+    /// two apart: an unknown token is never taken for a caller outside lmux.
     func pane(token: String?) -> Pane? {
         guard let token, !token.isEmpty, let id = paneIDByToken[token] else { return nil }
         return panesByID[id]
@@ -876,6 +879,7 @@ public final class LmuxController: NSObject, NSWindowDelegate {
     public func pane(id: String) -> Pane? { panesByID[id] }
 
     func discard(_ pane: Pane) {
+        releaseWorkers(of: pane)
         if let pendingClaudeMigration, pendingClaudeMigration.paneID == pane.id {
             clearClaudeMigration(pendingClaudeMigration)
         }
@@ -1180,7 +1184,7 @@ public final class LmuxController: NSObject, NSWindowDelegate {
         guard let ws = pane.workspace, let node = ws.root.find(pane) else { return }
         if node.tabs.count > 1 { closeTab(pane, in: node); return }
         let prevFocused = ws.focusedPane
-        let focusedInspector = focusedInspectorTerminal
+        let restoreFocus = focusRestorer(closing: pane)
         ws.zoomedPane = nil  // closing while zoomed unzooms first, then closes as normal
         guard removeLeaf(node, in: ws, leaving: pane) || replaceLastPaneForInspector(in: ws) else {
             closeWorkspace(ws)
@@ -1190,7 +1194,7 @@ public final class LmuxController: NSObject, NSWindowDelegate {
         ws.structureChanged()
         if ws === model.selected {
             rebuildContent()
-            restoreFocusAfterCentralClose(focusedInspector)
+            restoreFocus()
             if ws.focusedPane !== prevFocused { activePaneDidChange(to: ws.focusedPane, in: ws) }
         }
         scheduleSave()
@@ -1365,12 +1369,26 @@ public final class LmuxController: NSObject, NSWindowDelegate {
         return false
     }
 
-    func restoreFocusAfterCentralClose(_ inspector: SurfaceView?) {
-        if let inspector, inspector === visibleInspectorTerminal {
-            window.makeFirstResponder(inspector)
-            refreshPaneChrome()
-        } else {
-            focusCurrent()
+    /// Call before a central close that rebuilds the content; run what it returns afterwards. Whatever
+    /// the user was typing in keeps the keyboard if it outlives the close: the Inspector terminal, or,
+    /// while another pane closes, a text field (the find bar with its caret, a panel, the dock).
+    func focusRestorer(closing pane: Pane) -> () -> Void {
+        var owner = window.firstResponder as? NSView
+        var caret: NSRange?
+        if let editor = owner as? NSText, editor.isFieldEditor {
+            owner = editor.delegate as? NSView
+            caret = editor.selectedRange
+        }
+        let isInspector = owner != nil && owner === visibleInspectorTerminal
+        let goesAway = pane.existingView.map { owner?.isDescendant(of: $0) == true } ?? false
+        // A terminal, or the focused pane closing: `focusCurrent` picks the pane, as always.
+        if !isInspector, goesAway || owner is SurfaceView || pane.workspace?.focusedPane === pane { owner = nil }
+        return { [weak self, weak owner] in
+            guard let self else { return }
+            guard let owner, owner.window === self.window, !owner.isHiddenOrHasHiddenAncestor else { return self.focusCurrent() }
+            self.window.makeFirstResponder(owner)
+            if let caret { (owner as? NSControl)?.currentEditor()?.selectedRange = caret }
+            self.refreshPaneChrome()
         }
     }
 
@@ -1872,45 +1890,33 @@ public final class LmuxController: NSObject, NSWindowDelegate {
 
     // MARK: - CLI
 
-    public enum SendResult: Equatable { case sent, noSuchPane, notTerminal, crossPaneDenied, externalDenied, paneBusy }
+    public enum SendResult: Equatable { case sent, noSuchPane, notTerminal, crossPaneDenied, externalDenied, paneBusy, invalidToken, secureInput }
 
     private func ownsInspectorTTY(_ deviceID: UInt32) -> Bool {
         model.workspaces.contains { $0.inspectorTerminal?.ttyDeviceID == deviceID }
     }
 
+    /// By tty device, not foreground group: the device stays the same when the foreground job changes.
     func isInspectorPeer(_ peerPID: Int?) -> Bool {
         guard let peerPID, let pid = pid_t(exactly: peerPID), let peer = Self.terminalPeer(pid) else { return false }
         return ownsInspectorTTY(peer.deviceID)
     }
 
-    func sendDenial(to target: Pane, tokenPane: Pane?, peerPID: Int?,
-                    allowExternal: Bool, allowCrossPane: Bool) -> SendResult? {
-        if tokenPane == nil, !allowExternal { return .externalDenied }
-        guard !allowCrossPane else { return nil }
-        if let tokenPane { return tokenPane === target ? nil : .crossPaneDenied }
-        guard let peerPID, let pid = pid_t(exactly: peerPID), let peer = Self.terminalPeer(pid) else { return nil }
-        // The Inspector is an input origin, not a CLI target. Its tty device stays
-        // the same when the foreground job changes.
-        if ownsInspectorTTY(peer.deviceID) {
-            return .crossPaneDenied
-        }
-        if let caller = peer.foregroundGroup.flatMap(pane(inTerminalGroup:)) {
-            return caller === target ? nil : .crossPaneDenied
-        }
-        return nil
+    /// `lmux send`: type text into a pane. A process inside pane X (its token) may type into X and the
+    /// Worker tabs X opened (anywhere with `allowCrossPaneSend`); a caller without a token only when
+    /// `allowExternalSend` is on, and then still not from inside another pane (its tty says which).
+    public func send(text: String, toPane id: String, token: String? = nil, peerPID: Int? = nil) -> SendResult {
+        send(text: text, toPane: id, caller: resolveCaller(token: token, peerPID: peerPID))
     }
 
-    /// `lmux send`: type text into a pane. A process inside pane X (its token) may only type into X
-    /// (unless `allowCrossPaneSend`); a caller without a valid token only when `allowExternalSend`
-    /// is on, and then still not from inside another pane (its tty says which).
-    public func send(text: String, toPane id: String, token: String? = nil, peerPID: Int? = nil) -> SendResult {
+    func send(text: String, toPane id: String, caller: ControlCaller) -> SendResult {
+        if let denial = accessDenial(caller, to: id) { return denial }
         guard let p = panesByID[id] else { return .noSuchPane }
-        if let denial = sendDenial(to: p, tokenPane: pane(token: token), peerPID: peerPID,
-                                   allowExternal: allowExternalSend, allowCrossPane: allowCrossPaneSend) { return denial }
         // 預覽 tab 沒有終端機，不能打字進去（beat: preview-tab.feature）。
         guard let surface = p.surface else { return .notTerminal }
-        // lmux is driving Claude Code's rewind menu there: typed text would land in it.
-        if surface.inputHeld { return .paneBusy }
+        if surface.asksForPassword || secureKeyboardEntry { return .secureInput }
+        // lmux is driving Claude Code's rewind menu there (or about to): typed text would land in it.
+        if p.busy || surface.inputHeld { return .paneBusy }
         surface.sendText(text)
         // Input that presses Return is the one that can start a turn (`lmux wait` waits for what comes after).
         if text.hasSuffix("\n") || text.hasSuffix("\r") {

@@ -1,0 +1,10 @@
+name: worker-tab
+created: 2026-12-23
+phase: archive
+preset: full
+verification: { status: issues-found, critical: 0, warning: 0, date: 2026-12-24, sha: 852c88f, mode: incremental, round: 4 }
+pipeline:
+  proposal: { status: done }
+  gherkin: { status: done }
+  design: { status: done }
+  tasks: { status: done }

@@ -187,7 +187,8 @@ public final class Pane: Identifiable {
     /// Title of the active pending ask session shown in sidebar/notification detail.
     public var pendingAskTitle: String?
     /// When the state `lmux list` shows last changed, and when lmux last typed into the pane on
-    /// request (`lmux send`, `new-workspace --cmd`): `lmux wait` only ends on a state that came after.
+    /// request (`lmux send`, `new-workspace --cmd`, `new-tab --cmd`): `lmux wait` only ends on a state
+    /// that came after.
     @ObservationIgnored var stateChangedAt = Date.distantPast
     @ObservationIgnored var lastSentAt: Date?
     /// Alerts that arrived while the pane was not focused.
@@ -197,6 +198,10 @@ public final class Pane: Identifiable {
     public var lastAlertAt: Date?
     /// A pinned tab sits at the front of its pane's strip and doesn't close (×, ⌘W, Close Others).
     public var pinned = false
+    /// The tab that opened this one with `lmux new-tab` (its 父 tab); nil for an ordinary tab. In
+    /// memory only, never in layout.json: it ends when either side leaves the workspace (WorkerControl).
+    public internal(set) var spawnedByPaneID: String?
+    public var isWorker: Bool { spawnedByPaneID != nil }
     /// Done / needs input and nobody has looked yet: when that started (nil once attended).
     @ObservationIgnored public var attentionSince: Date?
     /// Restored done (layout.json): the resumed agent's own SessionStart for this session keeps
