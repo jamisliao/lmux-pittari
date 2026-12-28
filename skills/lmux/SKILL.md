@@ -119,6 +119,9 @@ lmux wait "$pane" --until done --timeout 1800 && cat .review.md
 - Ask the other agent to write its result to a file: its last reply can be cut short or missing.
 - If `lmux wait "$pane"` returns `needs input`, the other agent is waiting for an approval or an
   answer. Tell the user which workspace needs them; don't try to answer it yourself.
+- Codex can stop at its server menu (step 2 above) before it starts, and `lmux read` can't show you a tab
+  that isn't your worker tab. If `lmux list --json` doesn't show it `running` within a minute, ask the
+  user to look at that workspace.
 - Always pass `--timeout`: a wait whose target never changes state never ends. Say what happened
   on exit 1 or 2 instead of retrying blindly.
 - Don't close or type into panes you didn't open.
