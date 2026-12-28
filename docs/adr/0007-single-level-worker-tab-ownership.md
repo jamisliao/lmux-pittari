@@ -1,7 +1,7 @@
 ---
 status: accepted
 date: 2026-12-23
-source: beat/changes/worker-tab
+source: beat/changes/archive/2026-12-28-worker-tab
 ---
 
 # Worker Tab 採扁平 CLI 原語與單層記憶體內 Nonce 歸屬隔離

@@ -8,7 +8,7 @@
 
 **Tech Stack:** Swift 6、AppKit、SwiftUI、GhosttyKit（不重編）、AF_UNIX 控制 socket、`lmux-apptest` headless 測試。
 
-**規格:** `beat/changes/worker-tab/{proposal.md,design.md,features/worker-tab.feature}`、`docs/adr/0007-single-level-worker-tab-ownership.md`
+**規格:** `beat/changes/archive/2026-12-28-worker-tab/{proposal.md,design.md,features/worker-tab.feature}`、`docs/adr/0007-single-level-worker-tab-ownership.md`
 
 ## Global Constraints
 

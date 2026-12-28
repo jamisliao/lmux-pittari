@@ -18,19 +18,19 @@ findings:
   - { id: F10, severity: SUGGESTION, dimension: 1B, scenario: "已完成的互動式 Agent Worker tab 與已回到閒置 shell 的 Worker tab 可免強制安全關閉並回傳 session 資訊", file: "skills/lmux/SKILL.md:97", fix: "在場景或 design 與 docs/src/cli.md 註明 macOS 內建 bash 仍需 --force", status: fixed, reach: reachable }
   - { id: F11, severity: SUGGESTION, dimension: 1B, scenario: "Pane Tab Strip 與 Tab 子列為 Worker tab 顯示輕量圖示並在歸屬解除後回復一般終端機外觀", file: "App/Sources/lmux-apptest/WorkerTabsUI.swift:42", fix: "斷言 Worker tab 等待回應時，tab 列仍保留狀態燈", status: open, reach: reachable }
   - { id: F12, severity: SUGGESTION, dimension: 1C, scenario: "", file: "App/Sources/lmux-apptest/WorkerTabsFocus.swift:19", fix: "用真正的待確認面板輸入欄檢查焦點，並補上底部玻璃膠囊或從 design 移除", status: open, reach: reachable }
-  - { id: F13, severity: SUGGESTION, dimension: 2, scenario: "", file: "beat/changes/worker-tab/tasks.md:3408", fix: "由使用者對三個真實 agent 走查含還原對話，或在封存時明寫未驗證", status: fixed, reach: reachable }
-  - { id: F14, severity: SUGGESTION, dimension: 3, scenario: "", file: "beat/changes/worker-tab/design.md:100", fix: "測試策略補上實際的 WorkerTabs*.swift 分檔（元件表與焦點函式名稱已更新）", status: open, reach: reachable }
+  - { id: F13, severity: SUGGESTION, dimension: 2, scenario: "", file: "beat/changes/archive/2026-12-28-worker-tab/tasks.md:3408", fix: "由使用者對三個真實 agent 走查含還原對話，或在封存時明寫未驗證", status: fixed, reach: reachable }
+  - { id: F14, severity: SUGGESTION, dimension: 3, scenario: "", file: "beat/changes/archive/2026-12-28-worker-tab/design.md:100", fix: "測試策略補上實際的 WorkerTabs*.swift 分檔（元件表與焦點函式名稱已更新）", status: open, reach: reachable }
   - { id: F15, severity: SUGGESTION, dimension: 4, scenario: "", file: "App/Sources/LmuxUI/Controller.swift:1903", fix: "讓剩下的測試改呼叫 accessDenial，再刪掉 sendDenial", status: fixed, reach: reachable }
   - { id: F16, severity: SUGGESTION, dimension: 4, scenario: "", file: "App/Sources/LmuxUI/InspectorControl.swift:91", fix: "inspector 的 status、read 與 send 提前檢查共用同一個含 asksForPassword 的判斷", status: fixed, reach: reachable }
   - { id: F17, severity: SUGGESTION, dimension: 4, scenario: "", file: "App/Sources/LmuxUI/Controller.swift:1894", fix: "補回一行理由：前景工作改變時 Inspector 的 tty 裝置編號不變", status: fixed, reach: reachable }
   - { id: F18, severity: SUGGESTION, dimension: 4, scenario: "", file: "docs/src/cli.md:98", fix: "在漏列的 wait 與外部限制說明補上 new-tab --cmd", status: fixed, reach: reachable }
   - { id: F19, severity: WARNING, dimension: 4, scenario: "", file: "App/Sources/lmux-apptest/Codex.swift:348", fix: "把 Codex.swift:348、Agents.swift:419 與 StatusLineTelemetryTests.swift:302 的假 codex 也改成 #!/bin/bash，避免同樣的偶發失敗", status: fixed, reach: reachable }
-  - { id: F20, severity: CRITICAL, dimension: 1C, scenario: "", file: "App/Sources/lmux-apptest/WorkspaceDigestRuntimeTests.swift:675", fix: "workspace-digest 15 項與 liquid-glass-telemetry 1 項失敗；main（a015208）在同一台電腦有相同失敗，與本 change 無關，需另外處理測試對 macOS 輔助使用狀態的依賴，或由人標記 wontfix", status: open }
+  - { id: F20, severity: CRITICAL, dimension: 1C, scenario: "", file: "App/Sources/lmux-apptest/WorkspaceDigestRuntimeTests.swift:675", fix: "workspace-digest 15 項與 liquid-glass-telemetry 1 項失敗；main（a015208）在同一台電腦有相同失敗，與本 change 無關，需另外處理測試對 macOS 輔助使用狀態的依賴，或由人標記 wontfix。2026-12-28 使用者標記 wontfix：main 有相同的 16 項失敗，另外處理", status: wontfix }
 ---
 
 ## Verify Report -- worker-tab（incremental，round 4）
 
-1 個 CRITICAL 開著（F20）：完整測試有失敗，但 main 有完全相同的失敗，不是本 change 造成。本 change 的程式與規格審查沒有 CRITICAL。
+沒有開著的 CRITICAL。完整測試有 16 項失敗（F20），main 有完全相同的失敗，不是本 change 造成；使用者於 2026-12-28 標記 wontfix。本 change 的程式與規格審查沒有 CRITICAL。
 
 本次看 c0f1488..852c88f。兩位獨立子代理先審 f7d2865 加上當時 staged 的文件，再補審 852c88f。沒有完整重讀的場景：「new-tab 拒絕無效目錄…」、「父 tab 未指定 cwd…」，以及送字與密碼拒絕的 WorkerTabsSend.swift；這些由完整測試中的 worker-tabs 測試涵蓋，該段全部通過。
 
@@ -67,7 +67,7 @@ findings:
 - **F9** [1B] 讀取跑著假 agent 的 Worker tab，斷言 agent、session、running 的實際值 -- `App/Sources/lmux-apptest/WorkerTabsRead.swift:51`
 - **F11** [1B] 斷言 Worker tab 等待回應時，tab 列仍保留狀態燈 -- `App/Sources/lmux-apptest/WorkerTabsUI.swift:42`
 - **F12** [1C] 用真正的待確認面板輸入欄檢查焦點，並補上底部玻璃膠囊或從 design 移除 -- `App/Sources/lmux-apptest/WorkerTabsFocus.swift:19`
-- **F14** [3] 測試策略補上實際的 WorkerTabs*.swift 分檔 -- `beat/changes/worker-tab/design.md:100`
+- **F14** [3] 測試策略補上實際的 WorkerTabs*.swift 分檔 -- `beat/changes/archive/2026-12-28-worker-tab/design.md:100`
 
 ### 已修正
 - 本輪確認：F10、F13、F15、F16、F17、F18。F13 以「在 tasks.md 明寫未驗證」的方式結案。
@@ -87,4 +87,4 @@ findings:
 - @e2e scenarios: 12；@behavior scenarios: 0；Modified files: 0
 
 ### Final Assessment
-1 critical issue(s) found（F20）。它在 main 也存在，不需要修改本 change 的程式；由人決定標記 wontfix 或先處理測試環境。
+完整測試仍是 FAIL（F20）。使用者於 2026-12-28 依 main 的相同失敗標記 wontfix，並同意在真實視窗走查未做的情況下封存。封存前另以 05c81f4 補上 `skills/lmux/SKILL.md` 的 Codex 選單提醒，該 commit 未經子代理審查。
