@@ -1790,6 +1790,8 @@ private func checkMountedTelemetryClearsOnWorkspaceSwitch(_ r: Report, controlle
         "source": "startup", "model": "claude-sonnet-4-5",
     ]))
     c.showInspectorTab(.trace)
+    // showInspectorTab only opens the selected workspace; the Trace panel is read in both.
+    empty.inspectorVisible = true
     let inspector = c.root.rightInspectorHost
     let footer = c.root.footerHost
     let displayedPopulated = await waitFor(3) {

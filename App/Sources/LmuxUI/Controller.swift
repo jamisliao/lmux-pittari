@@ -954,6 +954,7 @@ public final class LmuxController: NSObject, NSWindowDelegate {
     }
 
     public func select(_ ws: Workspace, focusing pane: Pane? = nil) {
+        let inspectorWasVisible = model.inspectorVisible
         if let pane, ws.panes.contains(where: { $0 === pane }) { ws.focusedPane = pane }
         if let cur = model.selected, cur !== ws {
             for p in cur.panes {
@@ -983,6 +984,7 @@ public final class LmuxController: NSObject, NSWindowDelegate {
         }
         rebuildContent()
         syncInspectorForFocusedPane()
+        if !inspectorWasVisible && model.inspectorVisible { reloadStaleInspectorDigest() }
         if model.inspectorVisible && model.inspectorTab == .documents {
             refreshSessionDocuments(for: model.hudPane)
         }

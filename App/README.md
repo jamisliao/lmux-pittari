@@ -120,7 +120,8 @@ App/scripts/readme.sh hero       # site hero video (2000 px, H.264 CRF 21 / VP9 
   claude a pty of their own, never the pane's. Run claude directly in the pane.
 - **Persistence (R11)**: `layout.json` (workspaces, split tree + ratios, cwd, titles, accents,
   inspector state `inspectorVisible`/`inspectorWidth`/`inspectorTab`, Claude session per pane)
-  in the state dir, saved 1s after a change and on quit. At SessionStart lmux captures how that claude was
+  in the state dir. Each workspace saves its own `inspectorVisible`; the top-level one is for layouts
+  without it. Width and tab are shared. The file is saved 1s after a change and on quit. At SessionStart lmux captures how that claude was
   started (`ClaudeCommand`: argv minus prompt / `-p` / `--resume` / `--continue` / `--session-id`, multi-value flags
   such as `--add-dir a b` kept whole) and, apart from it, the claude's environment limited to an explicit allowlist
   of non-secret settings (`HookClient.replayableNames`: CLAUDE_CONFIG_DIR, model names, timeouts, Bedrock/Vertex

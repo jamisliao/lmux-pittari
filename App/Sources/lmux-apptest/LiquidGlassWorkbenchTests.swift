@@ -941,7 +941,12 @@ func runLiquidGlassWorkbench() async -> Int32 {
             && hiddenWhenSidebarCollapsed,
             "maxAcc=\(maxAccessoryH) acc=\(accFrame) filterMaxY=\(filterFrame.maxY) footerMinY=\(footerFrame.minY) hBefore=\(followHeightBeforeToggle) hColl=\(followHeightCollapsed)")
 
+    runInspectorPerWorkspaceTests(r, c)
+
     // 為 --liquid-glass-restore 預備寫入持久化狀態
+    let collapsedWs = c.newWorkspace(cwd: "/tmp", select: false)
+    collapsedWs.customTitle = "inspector-collapsed"
+    collapsedWs.inspectorVisible = false
     c.model.inspectorVisible = true
     c.model.inspectorWidth = 360
     c.model.inspectorTab = .digest
@@ -1118,6 +1123,10 @@ func runLiquidGlassRestore() async -> Int32 {
 
     let c = makeController()
     r.check("重開驗證：inspectorVisible 正確還原", c.model.inspectorVisible == true)
+    // @feature: per-workspace-inspector.feature
+    // @scenario: 重開 lmux 後維持各自的開關
+    let collapsedWs = c.model.workspaces.first { $0.customTitle == "inspector-collapsed" }
+    r.check("重開驗證：另一個 workspace 的右側 Inspector 仍然收合", collapsedWs?.inspectorVisible == false)
     r.check("重開驗證：inspectorWidth 還原為 360pt", abs(c.model.inspectorWidth - 360) < 0.5,
             "actual=\(c.model.inspectorWidth)")
     r.check("重開驗證：inspectorTab 還原為 .digest", c.model.inspectorTab == .digest)

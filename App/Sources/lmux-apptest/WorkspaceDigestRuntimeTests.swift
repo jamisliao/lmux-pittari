@@ -20,6 +20,7 @@ func runWorkspaceDigestRuntimeChecks(_ report: Report) async {
     await runAskDigestReadRecoveryCheck(report, runtime: runtime)
     await runProvisionalDigestRecoveryCheck(report, runtime: runtime)
     await runWarmAskDigestAfterSourceMoveCheck(report, runtime: runtime)
+    await runStaleDigestOnWorkspaceSwitchCheck(report, runtime: runtime)
     await runDigestReadWhileHistoryBusyCheck(report, runtime: runtime)
     await runDigestSelectionSymlinkCheck(report, runtime: runtime)
     await runPublishedDigestExpiryCheck(report, runtime: runtime)
@@ -252,6 +253,45 @@ private func runWarmAskDigestAfterSourceMoveCheck(_ report: Report, runtime: Gho
                         && controller.history.refreshCount == refreshCount, "Ask creation: \(response)")
     } onError: {
         report.check("Moved source Ask fixture completes", false, String(describing: $0))
+    }
+}
+
+/// 兩個 workspace 在同一個目錄，切換時不會重新選取摘要，所以過期的摘要要靠 Inspector 展開時清掉。
+@MainActor
+private func runStaleDigestOnWorkspaceSwitchCheck(_ report: Report, runtime: GhosttyRuntime) async {
+    let model = DelayedAvailabilityModel()
+    model.makeAvailable()
+    await withDigestReadFixture(runtime: runtime, digestModel: model) { controller, _, cwd, project in
+        let sessionID = UUID().uuidString.lowercased()
+        let overview = "The digest was published before its source moved."
+        _ = try seedDigestReadFixture(history: controller.history, cwd: cwd, project: project,
+                                      overview: overview, sessionID: sessionID)
+        controller.start(openingDirectories: [cwd.path])
+        let published = await waitFor(2) {
+            controller.history.refreshCount > 0 && controller.model.workspaceDigest?.overview == overview
+        }
+        guard published, let expanded = controller.model.selected else {
+            report.check("Workspace switch fixture publishes a digest", false)
+            return
+        }
+        controller.history.queue.suspend()
+        defer { controller.history.queue.resume() }
+        controller.showInspectorTab(.digest)
+        let collapsed = controller.newWorkspace(cwd: cwd.path, select: false)
+        collapsed.inspectorVisible = false
+        controller.select(collapsed)
+
+        let source = project.appendingPathComponent(sessionID + ".jsonl")
+        try FileManager.default.moveItem(at: source, to: source.appendingPathExtension("moved"))
+        let staleWhileCollapsed = !controller.model.inspectorVisible
+            && controller.model.workspaceDigest?.overview == overview
+        controller.select(expanded)
+        report.check("Switching from a collapsed to an expanded workspace in the same directory drops a stale digest",
+                     staleWhileCollapsed && controller.model.inspectorVisible && controller.model.workspaceDigest == nil,
+                     "stale=\(staleWhileCollapsed) visible=\(controller.model.inspectorVisible) "
+                        + "digest=\(controller.model.workspaceDigest?.overview ?? "nil")")
+    } onError: {
+        report.check("Workspace switch digest fixture completes", false, String(describing: $0))
     }
 }
 

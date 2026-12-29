@@ -45,13 +45,17 @@ public struct LayoutFile: Codable, Equatable {
         /// sidebar 展開了這個 workspace 的 Tab 子列（beat: sidebar-tab-tree.feature）。收合時不存；舊檔沒有這個欄位。
         public var startingDirectory: String?
         public var tabsExpanded: Bool?
+        /// 這個 workspace 的右側 Inspector 開關（beat: per-workspace-inspector.feature）。舊檔沒有這個欄位，改用檔案的共用值。
+        public var inspectorVisible: Bool?
         public var root: NodeState
 
         public init(id: String, customTitle: String?, accent: Int, focusedPane: String?, zoomedPane: String? = nil,
-                    tabsExpanded: Bool? = nil, startingDirectory: String? = nil, root: NodeState) {
+                    tabsExpanded: Bool? = nil, inspectorVisible: Bool? = nil, startingDirectory: String? = nil,
+                    root: NodeState) {
             self.id = id; self.customTitle = customTitle; self.accent = accent; self.focusedPane = focusedPane
             self.startingDirectory = startingDirectory
             self.zoomedPane = zoomedPane; self.tabsExpanded = tabsExpanded; self.root = root
+            self.inspectorVisible = inspectorVisible
         }
 
         public init(from decoder: Decoder) throws {
@@ -62,6 +66,7 @@ public struct LayoutFile: Codable, Equatable {
             focusedPane = try c.decodeIfPresent(String.self, forKey: .focusedPane)
             zoomedPane = try c.decodeIfPresent(String.self, forKey: .zoomedPane)
             tabsExpanded = try c.decodeIfPresent(Bool.self, forKey: .tabsExpanded)
+            inspectorVisible = try c.decodeIfPresent(Bool.self, forKey: .inspectorVisible)
             startingDirectory = try c.decodeIfPresent(String.self, forKey: .startingDirectory)
             root = try c.decode(NodeState.self, forKey: .root)
         }
@@ -177,7 +182,8 @@ extension LmuxController {
             let zoomed = ws.zoomedPane?.surface != nil ? ws.zoomedPane?.id : nil
             return .init(id: ws.id, customTitle: ws.customTitle, accent: ws.accent,
                          focusedPane: focused, zoomedPane: zoomed,
-                         tabsExpanded: ws.tabsExpanded ? true : nil, startingDirectory: ws.startingDirectory, root: root)
+                         tabsExpanded: ws.tabsExpanded ? true : nil, inspectorVisible: ws.userInspectorVisible,
+                         startingDirectory: ws.startingDirectory, root: root)
         }
         f.selected = f.workspaces.contains { $0.id == model.selectedID } ? model.selectedID : f.workspaces.first?.id
         f.sidebarVisible = model.sidebarVisible
@@ -287,6 +293,7 @@ extension LmuxController {
             let ws = Workspace(id: w.id, accent: w.accent, root: root, startingDirectory: w.startingDirectory)
             ws.customTitle = w.customTitle
             ws.tabsExpanded = w.tabsExpanded ?? false
+            ws.inspectorVisible = w.inspectorVisible
             if let f = w.focusedPane, let p = ws.panes.first(where: { $0.id == f }) { ws.focusedPane = p }
             // Zoomed as the user left it, on the zoomed pane (focused, as zooming it needed); a pane
             // that is gone, or a split that no longer is one, restores unzoomed.

@@ -1294,6 +1294,7 @@ private func runInspectorTabAndSyncTests(_ r: Report, ctrl: LmuxController) asyn
     // 2. Collapsed Inspector on .digest auto-opens on ask and restores collapsed .digest when switching/resolving
     ctrl.showInspectorTab(.digest)
     ctrl.model.inspectorVisible = false
+    wsC.inspectorVisible = false
     ctrl.syncInspectorForFocusedPane()
 
     let specObj: [String: Any] = [
@@ -1317,6 +1318,8 @@ private func runInspectorTabAndSyncTests(_ r: Report, ctrl: LmuxController) asyn
     let snap = ctrl.snapshotLayout()
     r.check("snapshotLayout writes lastNonAskInspectorTab (.digest) instead of .ask",
             snap.inspectorTab == .digest)
+    r.check("snapshotLayout saves the ask workspace as collapsed while ask holds the Inspector open",
+            snap.workspaces.first { $0.id == ws1.id }?.inspectorVisible == false)
 
     // Decode legacy layout containing "inspectorTab": "ask" -> falls back to .preview
     let legacyAskJSON = Data("""
@@ -1326,9 +1329,9 @@ private func runInspectorTabAndSyncTests(_ r: Report, ctrl: LmuxController) asyn
     r.check("LayoutFile decodes legacy inspectorTab 'ask' safely as .preview",
             decodedAsk?.inspectorTab == .preview)
 
-    // Switch to Tab C (no ask) -> restores .digest AND auto-collapses
+    // Switch to Tab C (no ask) -> restores .digest and shows C's own collapsed state
     ctrl.select(wsC, focusing: paneC)
-    r.check("selecting workspace without pending ask restores .digest and auto-collapses auto-opened Inspector",
+    r.check("selecting workspace without pending ask restores .digest and shows its own collapsed Inspector",
             !ctrl.model.inspectorVisible
             && ctrl.model.inspectorTab == .digest
             && !ctrl.model.inspectorAutoOpenedByAsk)
@@ -1342,6 +1345,24 @@ private func runInspectorTabAndSyncTests(_ r: Report, ctrl: LmuxController) asyn
     ctrl.askStore.cancel(sessionID: sid)
     r.check("cancelling pending ask restores .digest and auto-collapses auto-opened Inspector",
             !ctrl.model.inspectorVisible && ctrl.model.inspectorTab == .digest)
+
+    // @feature: per-workspace-inspector.feature
+    // @scenario: 問答暫時展開不影響其他 workspace
+    wsC.inspectorVisible = true
+    let away = ctrl.handleControl(["cmd": "ask-create", "token": tok1, "lenient": true, "spec": specObj])
+    let autoOpened = ctrl.model.inspectorVisible && ctrl.model.inspectorAutoOpenedByAsk
+    let createdDuringAsk = ctrl.newWorkspace(select: false)
+    r.check("a workspace created while ask holds the Inspector open starts collapsed",
+            autoOpened && createdDuringAsk.inspectorVisible == false,
+            "auto=\(autoOpened) new=\(String(describing: createdDuringAsk.inspectorVisible))")
+    ctrl.closeWorkspace(createdDuringAsk)
+    ctrl.select(wsC, focusing: paneC)
+    ctrl.askStore.cancel(sessionID: away["sessionId"] as? String ?? "")
+    let otherStaysOpen = ctrl.model.inspectorVisible
+    ctrl.select(ws1, focusing: pane1)
+    r.check("ask resolved from another workspace leaves that one open and collapses its own on return",
+            autoOpened && otherStaysOpen && !ctrl.model.inspectorVisible && !ctrl.model.inspectorAutoOpenedByAsk,
+            "auto=\(autoOpened) other=\(otherStaysOpen) visible=\(ctrl.model.inspectorVisible)")
 
     // 3. Previously open Inspector (.trace) switches to .ask and restores .trace WITHOUT collapsing
     ctrl.showInspectorTab(.trace)

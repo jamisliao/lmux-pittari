@@ -674,6 +674,13 @@ public final class Workspace: Identifiable {
     /// sidebar 是否展開這個 workspace 的 Tab 子列（beat: sidebar-tab-tree.feature）。存進 layout.json。
     /// 只剩 1 個 tab 時不顯示 Tab 子列，但這個值不變，所以 tab 數回到 2 個以上會回到原本的狀態。
     public var tabsExpanded = false
+    /// 這個 workspace 的右側 Inspector 是否展開（beat: per-workspace-inspector.feature）。存進 layout.json。
+    /// nil 表示還沒決定；加入 `AppModel.workspaces` 時會沿用當時的開關。
+    public var inspectorVisible: Bool?
+    /// 右側 Inspector 是問答暫時展開的，不是使用者開的。
+    var inspectorAutoOpenedByAsk = false
+    /// 使用者自己選的開關：問答暫時展開時仍算收合。
+    var userInspectorVisible: Bool? { inspectorAutoOpenedByAsk ? false : inspectorVisible }
     /// 有 2 個以上的 tab 才有展開箭頭。
     public var showsTabDisclosure: Bool { panes.count >= 2 }
     /// sidebar 現在要不要畫這個 workspace 的 Tab 子列。
@@ -1018,17 +1025,38 @@ public enum WorkspaceFilter: String, CaseIterable {
 
 @MainActor @Observable
 public final class AppModel {
-    public var workspaces: [Workspace] = [] { didSet { for w in workspaces { w.model = self } } }
+    public var workspaces: [Workspace] = [] {
+        didSet {
+            if let current = oldValue.first(where: { $0.id == selectedID })?.userInspectorVisible {
+                inspectorVisibleDefault = current
+            }
+            for w in workspaces {
+                w.model = self
+                if w.inspectorVisible == nil { w.inspectorVisible = inspectorVisibleDefault }
+            }
+        }
+    }
     public var selectedID: String?
     public var sidebarVisible = true
     public var sidebarWidth: CGFloat = LmuxTokens.Layout.sidebarWidthDefault
-    public var inspectorVisible: Bool = true
+    /// 新 workspace 的右側 Inspector 開關；沒有選取 workspace 時也用這個值。
+    private var inspectorVisibleDefault = true
+    /// 目前 workspace 的右側 Inspector 開關（beat: per-workspace-inspector.feature）。
+    public var inspectorVisible: Bool {
+        get { selected?.inspectorVisible ?? inspectorVisibleDefault }
+        set {
+            if let selected { selected.inspectorVisible = newValue } else { inspectorVisibleDefault = newValue }
+        }
+    }
     public var inspectorWidth: CGFloat = LmuxTokens.Layout.rightInspectorWidthDefault
     public var inspectorTab: InspectorTab = .preview
     public var workspaceDigest: WorkspaceDigestSnapshot?
     public var digestAvailability: LocalDigestAvailability = .unsupportedOS
     public var lastNonAskInspectorTab: InspectorTab = .preview
-    public var inspectorAutoOpenedByAsk: Bool = false
+    public var inspectorAutoOpenedByAsk: Bool {
+        get { selected?.inspectorAutoOpenedByAsk ?? false }
+        set { selected?.inspectorAutoOpenedByAsk = newValue }
+    }
     /// Changing it drops the multi-selection, so ⌘W never closes rows the filter hides.
     public var workspaceFilter: WorkspaceFilter = .all { didSet { if workspaceFilter != oldValue { selection = [] } } }
     public var filteredWorkspaces: [Workspace] {
