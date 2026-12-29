@@ -37,7 +37,12 @@
   macOS 14+, Apple Silicon · Fork of <a href="https://github.com/sooftware/lmux">sooftware/lmux</a>
 </p>
 
-<!-- TODO: 替換為 lmux-pittari 實機主視覺截圖（淺色 High-Key Crystal / 深色 Obsidian Midnight），展示三欄 Liquid Glass 工作台、左側分頁樹與通知列、中央終端機＋底部玻璃膠囊與 Agent HUD、右側 Inspector -->
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/screenshots/pittari-hero-dark.png">
+    <img src="assets/screenshots/pittari-hero-light.png" alt="lmux-pittari 三欄 Liquid Glass 工作台" width="100%">
+  </picture>
+</p>
 
 ---
 
@@ -73,16 +78,18 @@
 - **Session 文件（Session Documents）**<br>
   自動彙整當前 session 相關文件，點一下直接切換進即時預覽。
 
-- **變更檢視（Git Diff）**<br>
-  背景非同步追蹤工作區 Git 狀態，直接檢視分支增刪行總計與逐檔 diff hunks，不阻塞終端機輸入。
+- **工作區脈絡摘要（Context Summary）**<br>
+  以本機 Apple Intelligence 增量整理對話脈絡小塊，並彙整跨 `/clear` 的工作區脈絡總結；背景非同步 Git 狀態同步在底部狀態列顯示分支與行數增減。
 
 - **執行記錄與用量監控（Activity & Telemetry）**<br>
   即時呈現本次 session 的 Tool Call 串流、背景子 Agent 的狀態／耗時／Token 用量、Prompt Cache 命中與估算成本，以及配額用量明細。
 
-- **待確認詢問面板（Inspector Ask）**<br>
-  由 `lmux ask` CLI 驅動的原生 SwiftUI 待確認互動面板，並支援零 Token 的本地 session 上下文補充。
+- **待確認詢問面板與受控 Agent CLI（`lmux ask`、`lmux inspector`、Worker Tab）**<br>
+  由 `lmux ask` 驅動的原生 SwiftUI 待確認互動面板（支援零 Token 本地脈絡與 Diff 引用）；另提供 workspace 範圍的 `lmux inspector` 控制，以及單層背景 **Worker Tab**（`lmux new-tab --background`、`wait`、`read`、`send`、`close`），遇密碼輸入自動拒絕讀寫。
 
-<!-- TODO: 補上右側 Inspector 截圖／動圖（展示即時預覽＋Mermaid、Inspector 終端機收合切換、Git Diff 與執行記錄） -->
+<p align="center">
+  <img src="assets/screenshots/pittari-inspector-dark.png" alt="lmux-pittari 右側 Inspector 執行記錄、配額與遙測面板" width="100%">
+</p>
 
 ---
 
@@ -96,11 +103,13 @@
   - 點擊狀態列任一指標即可直接展開並跳轉至右側 Inspector 對應分頁。
 
 - **Session Command Dock（中央終端機下方置中三圖示玻璃膠囊）**<br>
-  - **待確認指令交接**：自動解析 Claude Code 回覆中的交接指令（`lmux-command` 區塊與 `## Beat Handoff` `next:`），安全貼入空白 shell 草稿或一鍵複製，不直接誤執行。
+  - **待確認指令交接**：自動解析 Claude Code 回覆中的交接指令（`lmux-command` 區塊與 `## Beat Handoff` `next:`）。單筆可貼入指令點一下直接貼入空白 shell 草稿（不自動執行）；多筆時展開卡片清單直接逐筆貼入或複製。
   - **Inspector 終端機捷徑**：一鍵切換右側 Inspector 的終端機分頁，保留原本的 workspace shell。
   - **Session 文件捷徑**：一鍵開啟右側 Inspector 的文件分頁檢視並進入即時預覽。
 
-<!-- TODO: 補上底部 Agent HUD 狀態列與三圖示玻璃膠囊截圖／動圖 -->
+<p align="center">
+  <img src="assets/screenshots/pittari-hud-dock-dark.png" alt="lmux-pittari 底部 Agent HUD 狀態列與指令交接彈窗" width="100%">
+</p>
 
 ---
 
@@ -191,7 +200,17 @@
 
 ## 效能實測
 
-> 效能實測將沿用 [scripts/BENCH.md](scripts/BENCH.md) 的標準量測方式，待所有功能分支整合後於實機重跑並補上 `lmux-pittari` 的記憶體與閒置 CPU 數據圖表。
+於 Apple M2 Pro（macOS 27.3.1）以 `lmux-pittari` Release 版（`521-8735eea`，arm64）依 [scripts/BENCH.md](scripts/BENCH.md) 標準量測：**10 workspaces × 2 panes = 20 個存活閒置 shell**，靜置 15 秒後取樣 60 秒，每組獨立重新啟動 3 輪取中位數（`scripts/bench.sh --workspaces 10 --reps 3`）。
+
+| 指標 | 前景執行 | 背景待機（`LMUX_HEADLESS_BACKGROUND=1`） |
+|---|---:|---:|
+| App 體積 | 35.0 MB | 35.0 MB |
+| 窗格數 / 存活 Shell | 20 / 20 | 20 / 20 |
+| 實體記憶體占用（中位數，min–max） | **97 MB** (97–98 MB) | **79 MB** (79–80 MB) |
+| 60 秒平均閒置 CPU（中位數，min–max） | **0.16%** (0.09–0.25%) | **0.11%** (0.07–0.28%) |
+| 啟動時間（中位數） | **0.56 s** | **0.58 s** |
+
+未開啟預覽前不載入 `WKWebView`（`xpc_webkit = 0 MB`），視窗退到背景時自動釋放 GPU 記憶體（97 MB → 79 MB）。子 shell 程序依 [scripts/BENCH.md](scripts/BENCH.md) 規則不計入 App 總量。
 
 ---
 

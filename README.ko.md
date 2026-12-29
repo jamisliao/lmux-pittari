@@ -37,7 +37,12 @@
   macOS 14+, Apple Silicon · Fork of <a href="https://github.com/sooftware/lmux">sooftware/lmux</a>
 </p>
 
-<!-- TODO: lmux-pittari 실제 히어로 스크린샷으로 교체 (High-Key Crystal 라이트 / Obsidian Midnight 다크: 3패널 Liquid Glass 워크벤치, 좌측 탭 트리 및 알림 바, 중앙 터미널 + 하단 글래스 커맨드 독 및 Agent HUD, 우측 Inspector) -->
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/screenshots/pittari-hero-dark.png">
+    <img src="assets/screenshots/pittari-hero-light.png" alt="lmux-pittari 3패널 Liquid Glass 워크벤치" width="100%">
+  </picture>
+</p>
 
 ---
 
@@ -73,16 +78,18 @@
 - **세션 문서 (Session Documents)**<br>
   현재 세션과 관련된 문서들을 한곳에 모아 클릭 한 번으로 실시간 프리뷰로 전환합니다.
 
-- **변경 사항 (Git Diff)**<br>
-  백그라운드에서 비동기적으로 Git 상태를 추적해 브랜치의 추가/삭제 줄 수와 파일별 diff hunk를 터미널 입력 방해 없이 보여줍니다.
+- **컨텍스트 요약 (Workspace Digest)**<br>
+  온디바이스 Apple Intelligence로 대화 청크를 점진적으로 요약하고 `/clear` 이후에도 유지되는 워크스페이스 요약을 제공합니다. 백그라운드 Git 상태는 하단 푸터에 실시간으로 표시됩니다.
 
 - **실행 기록 및 텔레메트리 (Activity & Telemetry)**<br>
   실시간 Tool Call 스트림, 백그라운드 서브에이전트의 상태·경과 시간·토큰 사용량, Prompt Cache 적중 정보, 예상 비용, 쿼터 상세 내역을 확인합니다.
 
-- **Inspector Ask 패널**<br>
-  `lmux ask` CLI로 구동되는 네이티브 SwiftUI 확인 패널로, 토큰을 소모하지 않는 로컬 세션 컨텍스트 보강을 지원합니다.
+- **Inspector Ask 패널 및 에이전트 CLI (`lmux ask`, `lmux inspector`, Worker Tab)**<br>
+  `lmux ask`로 구동되는 네이티브 SwiftUI 확인 패널(토큰 소모 없는 로컬 컨텍스트 및 Diff 인용 지원)과 함께, 워크스페이스 범위의 `lmux inspector` 제어 및 비밀번호 입력 보호 기능이 있는 단일 계층 백그라운드 **Worker Tab**(`lmux new-tab --background`, `wait`, `read`, `send`, `close`)을 제공합니다.
 
-<!-- TODO: 우측 Inspector 스크린샷/GIF 추가 (실시간 프리뷰 + Mermaid, Inspector 터미널 토글, Git Diff, 실행 기록) -->
+<p align="center">
+  <img src="assets/screenshots/pittari-inspector-dark.png" alt="lmux-pittari 우측 Inspector 실행 기록·쿼터·텔레메트리 패널" width="100%">
+</p>
 
 ---
 
@@ -96,11 +103,13 @@
   - 푸터의 각 지표를 클릭하면 우측 Inspector의 해당 탭으로 바로 이동합니다.
 
 - **Session Command Dock (중앙 터미널 하단 3아이콘 글래스 캡슐)**<br>
-  - **명령어 인계 (Command Handoff)**: Claude Code 응답의 `lmux-command` 코드 블록이나 `## Beat Handoff`의 `next:` 지시를 자동 파싱해 빈 셸에 안전하게 초안으로 입력하거나 복사합니다(자동 실행하지 않음).
+  - **명령어 인계 (Command Handoff)**: Claude Code 응답의 `lmux-command` 코드 블록이나 `## Beat Handoff`의 `next:` 지시를 자동 파싱합니다. 붙여넣기 가능한 명령이 1건이면 클릭 한 번으로 빈 셸 초안에 안전하게 입력(자동 실행 안 함)하며, 여러 건이면 카드 목록에서 바로 붙여넣기/복사할 수 있습니다.
   - **Inspector 터미널 바로가기**: 워크스페이스 셸을 유지한 채 우측 Inspector의 터미널 탭으로 바로 전환합니다.
   - **세션 문서 바로가기**: 우측 Inspector의 문서 탭을 열어 즉시 프리뷰합니다.
 
-<!-- TODO: 하단 Agent HUD 푸터 및 3아이콘 Session Command Dock 스크린샷/GIF 추가 -->
+<p align="center">
+  <img src="assets/screenshots/pittari-hud-dock-dark.png" alt="lmux-pittari 하단 Agent HUD 푸터 및 Session Command Dock 팝오버" width="100%">
+</p>
 
 ---
 
@@ -191,7 +200,17 @@
 
 ## 벤치마크
 
-> 벤치마크는 [scripts/BENCH.md](scripts/BENCH.md)의 측정 방식을 따르며, 모든 기능 브랜치 통합 완료 후 `lmux-pittari` 실측 메모리 및 유휴 CPU 차트를 업데이트할 예정입니다.
+Apple M2 Pro (macOS 27.3.1)에서 `lmux-pittari` 릴리스 빌드(`521-8735eea`, arm64)를 [scripts/BENCH.md](scripts/BENCH.md) 절차로 측정했습니다: **10 워크스페이스 × 2 패널 = 20개의 유휴 라이브 셸**, 15초 안정화 후 60초 샘플링, 각 3회 새로 실행한 중앙값 (`scripts/bench.sh --workspaces 10 --reps 3`).
+
+| 지표 | 포그라운드 | 백그라운드 (`LMUX_HEADLESS_BACKGROUND=1`) |
+|---|---:|---:|
+| 앱 번들 크기 | 35.0 MB | 35.0 MB |
+| 패널 / 라이브 셸 | 20 / 20 | 20 / 20 |
+| 메모리 풋프린트 (중앙값, min–max) | **97 MB** (97–98 MB) | **79 MB** (79–80 MB) |
+| 60초 평균 유휴 CPU (중앙값, min–max) | **0.16%** (0.09–0.25%) | **0.11%** (0.07–0.28%) |
+| 실행 시간 (중앙값) | **0.56 s** | **0.58 s** |
+
+프리뷰를 열기 전에는 `WKWebView`가 로드되지 않으며(`xpc_webkit = 0 MB`), 가려진 창은 GPU 메모리를 자동 해제합니다(97 MB → 79 MB). 하위 셸 프로세스는 [scripts/BENCH.md](scripts/BENCH.md) 기준에 따라 앱 합계에서 제외했습니다.
 
 ---
 
