@@ -33,6 +33,6 @@ graph LR
 ## Constraints
 
 - **Never wrap agents**: `Core/` observes via opt-in hooks and read-only incremental file parsing (`docs/adr/0004-hybrid-hook-and-jsonl-telemetry.md`).
-- **Dual-track preview**: Right Inspector serves instant preview by default while `Pane.Content` keeps split preview tabs (`docs/adr/0001-pane-surface-optional.md`, `docs/adr/0002-dual-track-inspector-preview.md`).
+- **Dual-track preview**: Right Inspector serves instant preview by default while `Pane.Content` keeps split preview tabs (`docs/adr/0001-pane-surface-optional.md`, `docs/adr/0008-dual-track-inspector-preview.md`).
 - **Single-layer panel blur**: Only chrome panels, central canvas backdrop, and floating command dock mount `NSVisualEffectView`, pausing blur during drags (`docs/adr/0003-single-backdrop-glass-simulation.md`).
 - **Isolated tests**: `apptest` runs offscreen/isolated; Ghostty terminal rendering never embeds SwiftUI.

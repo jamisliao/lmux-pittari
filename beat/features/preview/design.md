@@ -10,7 +10,7 @@ Inspector 由 `WorkspacePreviewCoordinator` 維護各工作區的選取檔案，
 
 ## Key Decisions
 
-1. 雙軌預覽及五項開啟選單見 [ADR 0002](../../../docs/adr/0002-dual-track-inspector-preview.md)。第一個動作是「在右側欄即時預覽」，第二個是「在新 tab 預覽」。此決策取代純文字預覽提案中「選單項目不變」的約定。
+1. 雙軌預覽及五項開啟選單見 [ADR 0008](../../../docs/adr/0008-dual-track-inspector-preview.md)。第一個動作是「在右側欄即時預覽」，第二個是「在新 tab 預覽」。此決策取代純文字預覽提案中「選單項目不變」的約定。
 2. 純文字依副檔名查 macOS UTType，排除 Markdown、HTML、RTF 和 SVG。符號連結兩端須符合相同格式。副檔名判定也讓監看能在原檔刪除後顯示缺檔狀態。
 3. 純文字只允許整頁 scheme 回應，保留大小上限、檔案開啟錯誤與重新載入的處理。關閉 JavaScript，禁止以純文字作為圖片子資源，也不跟隨純文字頁內連結。等寬內容換行，保留兩指滑動導覽與更新時的捲動位置。
 4. 工作區檔案切換、右側欄排版、Git Diff 和底欄導覽的整體決策見 [Liquid Glass 工作台設計](../liquid-glass/design.md)。

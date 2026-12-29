@@ -39,6 +39,13 @@
     而且 回覆中另有教學範例、計畫中的工具操作及已執行指令
     那麼 這些文字應略過
 
+  @behavior @edge-case
+  # @covered-by: Core/Tests/LmuxTranscriptTests/CommandHandoffTests.swift
+  場景: 平行工具呼叫造成對話鏈分岔時仍辨識最終回覆中的待確認指令
+    假設 Claude Code 在同一回合觸發平行工具呼叫，且非明確的最後提示指標停在較早的兄弟工具結果
+    而且 該回合後續從另一條兄弟分支繼續並產生包含完整 lmux-command 區塊的最終助理回覆
+    那麼 待確認指令應包含最終助理回覆中的原始指令內容
+
   @e2e @happy-path
   # @covered-by: App/Sources/lmux-apptest/SessionCommandDraftTests.swift
   場景: 從 Beat Handoff 複製完整的下一步指令
@@ -68,11 +75,20 @@
   @e2e @happy-path
   # @covered-by: App/Sources/lmux-apptest/SessionCommandDraftTests.swift
   # @covered-by: App/Sources/lmux-apptest/SessionCommandDraftE2E.swift
-  場景: 把指令貼回來源 session 並停在草稿
-    假設 目前終端機 tab 顯示該 Claude Code session 的空白輸入框
-    而且 底部玻璃膠囊有待確認指令
-    當 使用者選取該指令並貼入
-    那麼 輸入框應顯示帶有單一 Shell 模式前綴的可編輯草稿
+  場景: 單筆待確認指令點一次底部玻璃膠囊即貼回來源 session 並停在草稿
+    假設 目前 **終端機 tab** 顯示該 Claude Code session 的空白輸入框
+    而且 **底部玻璃膠囊** 有一筆可貼入的待確認指令
+    當 使用者點擊 **底部玻璃膠囊** 的指令圖示一次
+    那麼 不應額外開啟選取面板，輸入框應直接顯示帶有單一 Shell 模式前綴的可編輯草稿
+    而且 指令在使用者按 Enter 之前不會執行
+
+  @e2e @happy-path
+  # @covered-by: App/Sources/lmux-apptest/SessionCommandDraftTests.swift
+  場景: 多筆待確認指令開啟清單並從卡片直接貼入
+    假設 目前 **終端機 tab** 顯示該 Claude Code session 的空白輸入框
+    而且 **底部玻璃膠囊** 有多筆可貼入的待確認指令
+    當 使用者點擊 **底部玻璃膠囊** 的指令圖示並點擊目標指令卡片的貼入按鈕
+    那麼 輸入框應顯示該指令帶有單一 Shell 模式前綴的可編輯草稿並關閉清單
     而且 指令在使用者按 Enter 之前不會執行
 
   @e2e @edge-case

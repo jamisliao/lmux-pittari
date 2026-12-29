@@ -1,6 +1,6 @@
 name: agent-hud-footer-sidebar
 created: 2026-11-30
-phase: verify
+phase: archive
 preset: full
 pipeline:
   proposal: { status: done }

@@ -65,6 +65,10 @@ _Avoid_: toast, alert item
 停靠於視窗右側的可調寬面板（預設開啟），整合「即時預覽」、「文件」、「脈絡摘要」、「執行記錄」與「終端機」分頁，並在 **focused tab** 有未完成的 **問答工作階段** 時動態顯示 **待確認面板**。
 _Avoid_: right sidebar, inspector drawer, preview panel
 
+**Inspector 終端機**:
+**右側 Inspector**「終端機」分頁內的互動式 shell，屬於開啟它的 **workspace**；收合面板與切換分頁只改變顯示狀態，shell 可繼續執行。
+_Avoid_: sidebar terminal, inspector shell, 右側終端機
+
 **問答工作階段**:
 由 `lmux ask` 透過控制 socket 發起、綁定來源 **終端機 tab** 的一次結構化提問與回覆週期，會經歷待作答、已送出、已取消或來源遺失等狀態。
 _Avoid_: ask request, prompt session, form instance

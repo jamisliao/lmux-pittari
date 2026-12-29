@@ -1,6 +1,6 @@
 name: ask-context-ai-digest
 created: 2026-12-08
-phase: verify
+phase: archive
 preset: full
 verification: { status: passed, critical: 0, warning: 0, date: 2026-12-10, sha: db6a171, mode: incremental, round: 6 }
 pipeline:

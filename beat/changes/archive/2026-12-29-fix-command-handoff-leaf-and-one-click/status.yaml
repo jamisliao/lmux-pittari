@@ -1,6 +1,6 @@
 name: fix-command-handoff-leaf-and-one-click
 created: 2026-12-07
-phase: verify
+phase: archive
 pipeline:
   proposal: { status: skipped }
   gherkin: { status: done, modified: ["beat/features/session-command-dock/session-command-dock.feature"] }

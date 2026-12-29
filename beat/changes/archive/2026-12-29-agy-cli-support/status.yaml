@@ -1,6 +1,6 @@
 name: agy-cli-support
 created: 2026-11-25
-phase: verify
+phase: archive
 pipeline:
   proposal: { status: done }
   gherkin: { status: done }
