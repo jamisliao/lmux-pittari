@@ -100,13 +100,19 @@
   場景大綱: Tab 子列顯示該 tab 自己的 agent 狀態
     假設 一個展開的 **workspace** 有 2 個 **終端機 tab**，其中 T 是 <狀態>，另一個是 **閒置**
     那麼 T 的 **Tab 子列** 顯示<圖示>
-    而且 另一個 tab 的 **Tab 子列** 沒有狀態圖示
+    而且 另一個 tab 的 **Tab 子列** 顯示淡灰空心圓
 
     例子:
       | 狀態         | 圖示           |
       | **進行中**   | 轉圈圖示       |
       | **完成**     | ✓              |
       | **等待回應** | 等待回應的標記 |
+
+  @e2e @edge-case
+  # @covered-by: App/Sources/lmux-apptest/SidebarTabs.swift
+  場景: 有未讀通知的終端機 tab 以未讀數字徽章取代狀態圖示
+    假設 一個展開的 **workspace** 有一個 **終端機 tab**，目前有未讀通知
+    那麼 不論它是 **閒置**、**進行中**、**完成**、**失敗** 或 **等待回應**，它的 **Tab 子列** 都顯示未讀數字徽章取代狀態圖示
 
   @e2e @edge-case
   # @covered-by: App/Sources/lmux-apptest/SidebarTabs.swift
