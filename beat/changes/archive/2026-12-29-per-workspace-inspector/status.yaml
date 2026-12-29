@@ -1,6 +1,6 @@
 name: per-workspace-inspector
 created: 2026-12-28
-phase: verify
+phase: archive
 preset: minimal
 verification: { status: passed, critical: 0, warning: 0, date: 2026-12-29, sha: 8735eea, mode: incremental, round: 3 }
 pipeline:
