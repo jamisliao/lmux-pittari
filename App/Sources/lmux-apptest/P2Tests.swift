@@ -312,6 +312,8 @@ func locatorChecks(_ r: Report) {
 
 @MainActor
 func runP2(_ r: Report, _ c: LmuxController, _ w: NSWindow) async {
+    // 編譯記憶體：單一 async 函式過長時，SIL/LLVM 階段的記憶體約與長度平方成正比（P2Tests.rewindChecks 曾用到 13.6 GB）。
+    // 因此每約 120 行包成一層巢狀 async 函式；每段回傳 `return await` 下一段，提早 return 與 defer 的語意不變。
     locatorChecks(r)
     let fx = URL(fileURLWithPath: env["LMUX_STATE_DIR"]!).appendingPathComponent("fixtures", isDirectory: true)
     try? FileManager.default.createDirectory(at: fx, withIntermediateDirectories: true)
@@ -433,6 +435,7 @@ func runP2(_ r: Report, _ c: LmuxController, _ w: NSWindow) async {
     r.check("rendered screen: input box located", map.map?.inputRow != nil)
     r.check("input label: workspace accent + title over the input rule",
             await waitFor(2) { !pC.view.overlay.inputLabel.isHidden && pC.view.overlay.inputLabel.text == "payments refactor" })
+    func runP2Part1() async {
     if let h1 = heads.first {
         await hover(c, pC, row: h1.row)
         // One pill per TURN (prompt, tool calls, output, reply): hovering any row of it.
@@ -663,6 +666,7 @@ func runP2(_ r: Report, _ c: LmuxController, _ w: NSWindow) async {
         c.hideToast(pC)
     }
     // Compacted turns are refused inline.
+    func runP2Part2() async {
     let kPath = fx.appendingPathComponent("compacted.jsonl").path
     try? fixtureJSONL(session: "screen-1", cwd: "/tmp", turns: [FixtureTurn(prompt: "old topic before compaction", reply: "old"),
                                                                  FixtureTurn(prompt: "new topic", reply: "new")], compactAfter: 1)
@@ -787,6 +791,7 @@ func runP2(_ r: Report, _ c: LmuxController, _ w: NSWindow) async {
 
     // Linked git worktree: terminal tabs use the worktree directory name directly (manual rename still wins;
     // main repos and submodules keep the existing rules).
+    func runP2Part3() async {
     let wtRoot = FileManager.default.temporaryDirectory.appendingPathComponent("lmux-wt-test-\(UUID().uuidString)")
     defer { try? FileManager.default.removeItem(at: wtRoot) }
     let mainRepo = wtRoot.appendingPathComponent("jkopay-agents")
@@ -917,6 +922,7 @@ func runP2(_ r: Report, _ c: LmuxController, _ w: NSWindow) async {
 
     // Claude leaves the pane: the row, header and label go back to the shell's.
     r.section = "claude exit"
+    func runP2Part4() async {
     let wsX = c.newWorkspace(cwd: "/tmp", select: false); created.append(wsX)
     let pX = wsX.panes[0]
     pX.cwd = "/tmp/xproj"
@@ -1086,6 +1092,14 @@ func runP2(_ r: Report, _ c: LmuxController, _ w: NSWindow) async {
         for p in ws.panes where p.runsClaude { hookEvent(c, p, "SessionEnd", session: p.claudeSessionID!) }
         c.closeWorkspace(ws)
     }
+    }
+    await runP2Part4()
+    }
+    await runP2Part3()
+    }
+    await runP2Part2()
+    }
+    await runP2Part1()
 }
 
 /// Four past sessions (three about 환불) under the temp projects root.
@@ -1374,6 +1388,8 @@ func bigTranscriptChecks(_ r: Report, _ c: LmuxController, fx: URL, created: ino
 /// ✎ × ⌘Z through Claude Code's rewind menu, on a faithful fake of it (also `lmux-apptest --rewind`).
 @MainActor
 func rewindChecks(_ r: Report, _ c: LmuxController, _ w: NSWindow, fx: URL) async -> [Workspace] {
+    // 編譯記憶體：單一 async 函式過長時，SIL/LLVM 階段的記憶體約與長度平方成正比（P2Tests.rewindChecks 曾用到 13.6 GB）。
+    // 因此每約 120 行包成一層巢狀 async 函式；每段回傳 `return await` 下一段，提早 return 與 defer 的語意不變。
     var made: [Workspace] = []
     // ------------------------------------------------------------ rewind (Claude Code's menu, faithful fake)
     r.section = "rewind"
@@ -1496,6 +1512,7 @@ func rewindChecks(_ r: Report, _ c: LmuxController, _ w: NSWindow, fx: URL) asyn
             && LmuxController.idleInput(["❯ hi", "", "✻ Working… (esc to interrupt)", "", "────────", "❯ ", "────────"]) == nil)
 
     // ✎ on an older turn, with file checkpoints (the default option is "Restore code and conversation").
+    func rewindChecksPart1() async -> [Workspace] {
     let r1 = await rewindPane("1", prompts: ["remember PINEAPPLE", "the number 42", "third MANGO"], ["files": true])
     c.requestRewind(r1.pane, turnIndex: 2, edit: true)
     let d1 = r1.pane.view.overlay.card?.detail.stringValue ?? ""
@@ -1617,6 +1634,7 @@ func rewindChecks(_ r: Report, _ c: LmuxController, _ w: NSWindow, fx: URL) asyn
             && SettingsModel(controller: c).removeAction == .removeAndRestoreFiles, acts(rc5.log).joined(separator: "; "))
     let rc6 = await rewindPane("c6", prompts: ["first", "second one"], tools: edited, ["files": true])
     c.requestRewind(rc6.pane, turnIndex: 2, edit: false)
+    func rewindChecksPart2() async -> [Workspace] {
     let noCard6 = !c.cardShown(rc6.pane)
     let ran6 = await ranDirectly(rc6.pane, rc6.log)
     r.check("…the next × restores files with no card",
@@ -1737,6 +1755,7 @@ func rewindChecks(_ r: Report, _ c: LmuxController, _ w: NSWindow, fx: URL) asyn
             && r13.pane.rewoundFrom == "rw-13-u2", "\(o13) " + acts(r13.log).joined(separator: "; "))
     let r14 = await rewindPane("14", prompts: ["alpha", "beta"], ["close_on_pick": true])
     let o14 = await c.rewind(r14.pane, turnUuid: "rw-14-u2", mode: .edit)
+    func rewindChecksPart3() async -> [Workspace] {
     let t14 = await c.loadTurns(r14.pane)
     r.check("…the menu closing without a confirmation or the prompt: failed, nothing hidden",
             o14 != .done && r14.pane.rewoundFrom == nil && t14.count == 2, "\(o14)")
@@ -1857,6 +1876,7 @@ func rewindChecks(_ r: Report, _ c: LmuxController, _ w: NSWindow, fx: URL) asyn
 
     // Its tab switched away while lmux drives the menu: no key into the hidden pane (its waits end
     // at once, the Escs would come in a burst); stopped, and it says so once it shows again.
+    func rewindChecksPart4() async -> [Workspace] {
     let r30 = await rewindPane("30", prompts: ["alpha", "beta", "gamma"], ["lag_ms": 300])
     let t30 = Task { await c.rewind(r30.pane, turnUuid: "rw-30-u1", mode: .remove) }
     // Mid-walk: the menu up, lmux waiting for its Home to be drawn.
@@ -1977,6 +1997,7 @@ func rewindChecks(_ r: Report, _ c: LmuxController, _ w: NSWindow, fx: URL) asyn
     let barPwd = await pill("! pwd")
     r.check("…without a reply: no pill at all", barPwd == nil && ovSh.turnBand == nil, "turn \(c.hoveredTurn(pSh).map { "\($0)" } ?? "nil")")
     r.check("…and its output row neither (not the turn above it)", await pill("  ⎿  /tmp") == nil)
+    func rewindChecksPart5() async -> [Workspace] {
     let barNext = await pill("❯ count them now")
     r.check("a normal turn after it: ⧉ ✎ × again, three buttons wide", c.hoveredTurn(pSh) == 4
             && barNext.map { !$0.copy.isHidden && !$0.edit.isHidden && !$0.remove.isHidden
@@ -2098,6 +2119,7 @@ func rewindChecks(_ r: Report, _ c: LmuxController, _ w: NSWindow, fx: URL) asyn
 
     // After `claude --resume`, 2.1.280 draws the replies of the turns a rewind removed under the turn
     // they hung off (no prompt rows): they are no turn's, the turn ends at its "✻ … · done" line.
+    func rewindChecksPart6() async -> [Workspace] {
     let ro = await rewindPane("bars-orphans", prompts: ["하이", "흠"], ["bars": true, "orphans": ["반복 1", "반복 2", "흠"]])
     ro.pane.hover.readAt = .distantPast
     let mo = c.screenMap(ro.pane, maxAge: 0)
@@ -2194,6 +2216,18 @@ func rewindChecks(_ r: Report, _ c: LmuxController, _ w: NSWindow, fx: URL) asyn
                          unansweredLast: interrupt, spec)
     }
     return made
+    }
+    return await rewindChecksPart6()
+    }
+    return await rewindChecksPart5()
+    }
+    return await rewindChecksPart4()
+    }
+    return await rewindChecksPart3()
+    }
+    return await rewindChecksPart2()
+    }
+    return await rewindChecksPart1()
 }
 
 /// `lmux-apptest --rewind`: just the rewind checks (App/scripts/apptest.sh runs them in the main pass).

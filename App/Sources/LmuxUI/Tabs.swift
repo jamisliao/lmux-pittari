@@ -20,14 +20,22 @@ private typealias T = LmuxTokens
 
 extension LmuxController {
     /// ⌘T / `lmux new-tab` / the strip's + / New Terminal Tab to Right: a new terminal tab in `pane`'s
-    /// leaf, right after `after` (default: the shown tab), never among the pinned ones. It starts
-    /// where a split would (`LmuxConfig.splitInherits`). `select: false` opens it behind.
+    /// leaf, right after `after` (default: the shown tab), never among the pinned ones. It starts in
+    /// `cwd`, else where a split would (`LmuxConfig.splitInherits`). `select: false` opens it behind.
+    /// `title` is locked like a rename; `spawnedBy` makes it that tab's Worker tab.
     @discardableResult
-    public func newTab(_ pane: Pane, after: Pane? = nil, command: String? = nil, program: String? = nil, select: Bool = true) -> Pane? {
+    public func newTab(_ pane: Pane, after: Pane? = nil, cwd: String? = nil, title: String? = nil, spawnedBy: Pane? = nil,
+                       command: String? = nil, program: String? = nil, select: Bool = true) -> Pane? {
         guard let ws = pane.workspace, let leaf = ws.root.find(pane) else { return nil }
         let from = after ?? leaf.shownTab ?? pane
-        let cwd = (LmuxConfig.splitInherits() ? from.cwd : nil) ?? LmuxConfig.workingDirectory()
-        let tab = makePane(cwd: cwd, initialInput: command.map { $0.hasSuffix("\n") ? $0 : $0 + "\n" }, command: program)
+        let dir = cwd ?? (LmuxConfig.splitInherits() ? from.cwd : nil) ?? LmuxConfig.workingDirectory()
+        let tab = makePane(cwd: dir, initialInput: command.map { $0.hasSuffix("\n") ? $0 : $0 + "\n" }, command: program,
+                           startHidden: !select || ws !== model.selected)
+        // (`lmux wait` right after this waits for what the command starts, not for the idle shell.)
+        if command != nil { tab.lastSentAt = Date() }
+        // Before the insert: the strip's first drawing already has both.
+        if let title { tab.titleState.setManualTitle(title) }
+        tab.spawnedByPaneID = spawnedBy?.id
         let at = (leaf.tabs.firstIndex { $0 === from } ?? leaf.tabs.count - 1) + 1
         insert(tab, into: leaf, at: at, ws, select: select)
         return tab
@@ -80,11 +88,23 @@ extension LmuxController {
             ws.focusedPane = tab
         }
         if ws === model.selected {
-            rebuildContent()
-            focusCurrent()
-            if ws.focusedPane !== prevFocused { activePaneDidChange(to: ws.focusedPane, in: ws) }
+            if select {
+                rebuildContent()
+                focusCurrent()
+                if ws.focusedPane !== prevFocused { activePaneDidChange(to: ws.focusedPane, in: ws) }
+            } else {
+                refreshStripInPlace(leaf, in: ws)
+            }
         }
         scheduleSave()
+    }
+
+    /// A tab came or went behind the shown one: only the strip changes. Nothing leaves the window, so
+    /// whatever has the keyboard (the find bar, the Inspector terminal, the pane) keeps it.
+    private func refreshStripInPlace(_ leaf: SplitNode, in ws: Workspace) {
+        leaf.shownTab?.existingView?.tabStrip = leaf.hasStrip ? leaf.strip : nil
+        refreshHeaders(ws)
+        root.updateHeader()
     }
 
     /// Bring `tab` to the front of its leaf (and focus it there).
@@ -135,9 +155,10 @@ extension LmuxController {
     func closeTab(_ tab: Pane, in leaf: SplitNode) {
         guard let ws = tab.workspace, let i = leaf.tabs.firstIndex(where: { $0 === tab }) else { return }
         let prevFocused = ws.focusedPane
-        let focusedInspector = focusedInspectorTerminal
+        let restoreFocus = focusRestorer(closing: tab)
+        let wasShown = leaf.shownTab === tab
         leaf.tabs.remove(at: i)
-        if leaf.shownTab === tab {
+        if wasShown {
             let next = leaf.tabs[min(i, leaf.tabs.count - 1)]
             leaf.content = .pane(next)
             if ws.focusedPane === tab { ws.focusedPane = next }
@@ -148,9 +169,13 @@ extension LmuxController {
         discard(tab)
         ws.structureChanged()
         if ws === model.selected {
-            rebuildContent()
-            restoreFocusAfterCentralClose(focusedInspector)
-            if ws.focusedPane !== prevFocused { activePaneDidChange(to: ws.focusedPane, in: ws) }
+            if wasShown {
+                rebuildContent()
+                restoreFocus()
+                if ws.focusedPane !== prevFocused { activePaneDidChange(to: ws.focusedPane, in: ws) }
+            } else {
+                refreshStripInPlace(leaf, in: ws)
+            }
         }
         scheduleSave()
     }
@@ -279,7 +304,9 @@ extension LmuxController {
         }
         // Index first: the target leaf is looked up again after the detach (a collapse may move it).
         let at = index ?? leaf.tabs.count
+        let old = tab.workspace
         detach(tab)
+        clearWorkerOwnershipIfWorkspaceChanged(tab, from: old, to: ws)
         guard let dest = ws.root.find(target) else { return }
         insert(tab, into: dest, at: at, ws, select: true)
         settle(ws, on: tab)
@@ -288,7 +315,9 @@ extension LmuxController {
     /// A tab dropped on an edge of the pane holding `target`: that pane splits, the tab on that side.
     public func moveTab(_ tab: Pane, splitting target: Pane, _ dir: SplitDirection) {
         guard target !== tab, let ws = target.workspace, ws.root.find(target) != nil else { return }
+        let old = tab.workspace
         detach(tab)
+        clearWorkerOwnershipIfWorkspaceChanged(tab, from: old, to: ws)
         guard let dest = ws.root.find(target) else { return }
         splitLeaf(dest, in: ws, dir, with: tab)
         settle(ws, on: tab)
@@ -299,6 +328,7 @@ extension LmuxController {
         guard let src = tab.workspace, src.panes.count > 1 else { return }
         detach(tab)
         let ws = Workspace(id: UUID().uuidString, accent: nextAccent(), root: SplitNode(pane: tab))
+        clearWorkerOwnershipIfWorkspaceChanged(tab, from: src, to: ws)
         let i = model.workspaces.firstIndex { $0 === src }.map { $0 + 1 } ?? model.workspaces.count
         model.workspaces.insert(ws, at: i)
         select(ws, focusing: tab)
@@ -495,6 +525,9 @@ public final class TabStripView: NSView {
     static let maxTabWidth: CGFloat = 220
     private static let padX: CGFloat = 6
     private static let iconSize: CGFloat = 14
+    /// A Worker tab's mark between the state dot and the title: a 10 pt box and a 4 pt gap.
+    private static let workerIcon: CGFloat = 10
+    static let workerIconSpace: CGFloat = 14
     private static let spacing: CGFloat = 6
     private static let slot: CGFloat = 16
     private static let indicator: CGFloat = 1.5
@@ -513,6 +546,8 @@ public final class TabStripView: NSView {
         let title: String
         let agent: Bool
         let preview: Bool
+        /// Opened by another tab (`lmux new-tab`).
+        let worker: Bool
         /// The badge: it needs you, or an alert nobody has seen.
         let badge: Bool
         let pinned: Bool
@@ -565,7 +600,8 @@ public final class TabStripView: NSView {
             let title = !header.isEmpty ? header : p.headerTitle.isEmpty ? "Terminal" : p.headerTitle
             let w = ceil((title as NSString).size(withAttributes: [.font: Self.font]).width)
             let full = Self.padX + Self.iconSize + Self.spacing + w + Self.spacing + Self.slot + Self.padX
-            return Item(id: p.id, title: title, agent: p.runsClaude, preview: p.preview != nil,
+                + (p.isWorker ? Self.workerIconSpace : 0)
+            return Item(id: p.id, title: title, agent: p.runsClaude, preview: p.preview != nil, worker: p.isWorker,
                         badge: (p.needsInput || p.unread > 0) && !(p === shown && p.isFocused), pinned: p.pinned,
                         width: min(Self.maxTabWidth, max(Self.minTabWidth, full)))
         }
@@ -720,7 +756,12 @@ public final class TabStripView: NSView {
             dotColor.setFill()
             NSBezierPath(ovalIn: dotRect).fill()
 
-            let tx = dotRect.maxX + 6
+            var tx = dotRect.maxX + 6
+            if item.worker {
+                symbol("arrow.turn.down.right", 9, T.Colors.textTertiary.nsColor,
+                       in: NSRect(x: tx, y: pillRect.midY - Self.workerIcon / 2, width: Self.workerIcon, height: Self.workerIcon))
+                tx += Self.workerIconSpace
+            }
             let right = (zoomRect(i)?.minX ?? closeRect(i).minX) - 2
             let para = NSMutableParagraphStyle()
             para.lineBreakMode = .byTruncatingTail

@@ -52,7 +52,7 @@ tccutil reset ScreenCapture dev.lmux.app
 
 ## `lmux send` says it's refused
 
-From inside a pane, `lmux send` may only type into that same pane. From outside lmux (another terminal, Raycast), `send` and `new-workspace --cmd` need **Settings → General → Allow other apps to send input to lmux**. See [The lmux CLI](cli.md).
+From inside a pane, `lmux send` may only type into that same pane and the worker tabs it opened. From outside lmux (another terminal, Raycast), `send`, `read`, `close`, `new-tab --cmd` and `new-workspace --cmd` need **Settings → General → Allow other apps to send input to lmux**. See [The lmux CLI](cli.md).
 
 ## "lmux is not running"
 

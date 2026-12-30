@@ -45,11 +45,17 @@ The harnesses run lmux headless with their own `LMUX_STATE_DIR`, never your real
 
 ## The security model, briefly
 
-Keep these intact; `lmux-apptest --security` (part of `apptest.sh`) checks them.
+Keep these intact; `lmux-apptest --security` and `--worker-tabs` (both part of `apptest.sh`) check them.
 
 - Each pane gets a secret `LMUX_PANE_NONCE` (also as `LMUX_PANE_TOKEN`, the old name, for one release). A hook event counts only for the pane its token names,
-  and `lmux send` from inside a pane may only target that pane.
-- From outside lmux (no valid token), `lmux send` and `new-workspace --cmd` are refused unless
+  and `lmux send` and `lmux read` from inside a pane may only target that pane and the worker tabs it
+  opened (`lmux new-tab`). `lmux close` reaches only those worker tabs, whatever `allowCrossPaneSend` says.
+- A worker tab can't reach the tab that opened it, open tabs or workspaces, or use the Inspector terminal
+  (unless `allowCrossPaneSend` is on).
+- A token that no pane has is refused, never treated as a caller from outside. `list`, `wait`,
+  `activate` and `notify` don't check it.
+- From outside lmux (no token), `lmux send`, `read`, `close`, `ask`, `inspector`, `new-tab --cmd` and
+  `new-workspace --cmd` are refused unless
   `defaults write dev.lmux.app allowExternalSend -bool true` or `LMUX_ALLOW_EXTERNAL_SEND=1` is in
   lmux's own environment.
 - The state dir is 0700 and must be owned by you (lmux starts nothing otherwise); state files are

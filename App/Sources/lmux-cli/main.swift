@@ -2,8 +2,11 @@
 // which is on PATH inside lmux panes).
 //
 //   lmux new-workspace [--cwd DIR] [--cmd CMD] [--background]   (--background: not selected, the view stays)
-//   lmux new-tab [--pane ID] [--cmd CMD] [--background]   (a tab in that pane; default: this one, else the focused one)
-//   lmux send [--pane ID] TEXT      ("\n" in TEXT presses Return; default pane: $LMUX_PANE_ID)
+//   lmux new-tab [--pane ID] [--cwd DIR] [--title TITLE] [--cmd CMD] [--background] [--json]
+//       (a tab in that pane; default: this one, else the focused one; opened from a tab, it is that tab's worker tab)
+//   lmux read [--pane ID] [--lines N | --viewport | --all] [--json]
+//   lmux close (ID | --pane ID) [--force] [--json]
+//   lmux send [--pane ID] [--] TEXT ("\n" in TEXT presses Return; default pane: $LMUX_PANE_ID)
 //   lmux notify [--title T] TEXT    (attributed to $LMUX_PANE_ID when run inside a pane)
 //   lmux list [--json]              workspaces and panes: ids, titles, cwd, agent state
 //   lmux wait ID [--until S] [--timeout SECS] [--json]
@@ -28,8 +31,10 @@ let env = ProcessInfo.processInfo.environment
 func usage() -> Never {
     FileHandle.standardError.write(Data("""
     usage: lmux new-workspace [--cwd DIR] [--cmd CMD] [--background]
-           lmux new-tab [--pane ID] [--cmd CMD] [--background]
-           lmux send [--pane ID] TEXT
+           lmux new-tab [--pane ID] [--cwd DIR] [--title TITLE] [--cmd CMD] [--background] [--json]
+           lmux send [--pane ID] [--] TEXT
+           lmux read [--pane ID] [--lines N | --viewport | --all] [--json]
+           lmux close (ID | --pane ID) [--force] [--json]
            lmux notify [--title TITLE] TEXT
            lmux list [--json]
            lmux wait PANE|WORKSPACE [--until idle|done|needs-you|any] [--timeout SECS] [--json]
@@ -69,6 +74,19 @@ func parse(_ args: ArraySlice<String>, options: Set<String>) -> ([String: String
         }
     }
     return (opts, rest)
+}
+
+/// An option's value. An empty one (`--pane "$unset"`) is an error, never "as if it weren't there".
+func nonEmpty(_ opts: [String: String], _ name: String) -> String? {
+    guard let v = opts[name] else { return nil }
+    guard !v.isEmpty else { fail("\(name) needs a value") }
+    return v
+}
+
+/// `~` expanded, relative to where the CLI runs (the app has its own working directory).
+func absolutePath(_ path: String) -> String {
+    URL(fileURLWithPath: (path as NSString).expandingTildeInPath,
+        relativeTo: URL(fileURLWithPath: FileManager.default.currentDirectoryPath)).standardizedFileURL.path
 }
 
 /// `\n`, `\r`, `\t`, `\\`, `\xHH` escapes so `lmux send "ls\n"` and `lmux inspector send "\x03"` work from any shell.
@@ -180,15 +198,19 @@ private func tryConnectAndSendResult(_ obj: [String: Any]) -> ConnectResult {
 func readResponse(_ fd: Int32, timeout: Double?) -> [String: Any]? {
     let deadline = timeout.map { Date().addingTimeInterval($0) }
     var resp = Data()
-    var buf = [UInt8](repeating: 0, count: 4096)
+    var buf = [UInt8](repeating: 0, count: 64 * 1024)
     while true {
         // Blocked in poll(2) until the app answers: nothing runs meanwhile, here or in the app.
         var p = pollfd(fd: fd, events: Int16(POLLIN), revents: 0)
         let ms = deadline.map { Int32(max(0, min(Double(Int32.max), $0.timeIntervalSinceNow * 1000))) } ?? -1
         let ready = poll(&p, 1, ms)
-        if ready < 0, errno == EINTR { continue }
+        if ready < 0 {
+            if errno == EINTR { continue }
+            break
+        }
         if ready == 0 { return nil }
         let n = buf.withUnsafeMutableBytes { read(fd, $0.baseAddress, $0.count) }
+        if n < 0, errno == EINTR { continue }
         if n <= 0 { break }
         resp.append(buf, count: n)
         if resp.last == 0x0A { break }
@@ -235,8 +257,7 @@ func wait(_ args: ArraySlice<String>) -> Never {
     if json {
         var out = r
         out["ok"] = nil
-        let d = (try? JSONSerialization.data(withJSONObject: out, options: [.prettyPrinted, .sortedKeys])) ?? Data()
-        print(String(decoding: d, as: UTF8.self))
+        printJSON(out, pretty: true)
     } else {
         // Then the reply of a done turn, else what the row says (the question asked, the error).
         print(clean(r["state"]))
@@ -251,8 +272,20 @@ func currentPaneToken() -> String? {
     [env["LMUX_PANE_NONCE"], env["LMUX_PANE_TOKEN"]].compactMap { $0 }.first(where: { !$0.isEmpty })
 }
 
-func printJSON(_ obj: [String: Any]) {
-    let data = (try? JSONSerialization.data(withJSONObject: obj, options: [.sortedKeys])) ?? Data("{}".utf8)
+/// `v` with its strings fit to print. JSON escapes C0 but not DEL and C1, which a terminal obeys too.
+func printable(_ v: Any) -> Any {
+    if let s = v as? String {
+        return String(String.UnicodeScalarView(s.unicodeScalars.map { (0x7F...0x9F).contains($0.value) ? "?" : $0 }))
+    }
+    if let a = v as? [Any] { return a.map(printable) }
+    if let d = v as? [String: Any] { return d.mapValues(printable) }
+    return v
+}
+
+func printJSON(_ obj: Any, pretty: Bool = false) {
+    var options: JSONSerialization.WritingOptions = [.sortedKeys, .withoutEscapingSlashes]
+    if pretty { options.insert(.prettyPrinted) }
+    let data = (try? JSONSerialization.data(withJSONObject: printable(obj), options: options)) ?? Data("{}".utf8)
     print(String(decoding: data, as: UTF8.self))
 }
 
@@ -377,6 +410,25 @@ func ask(_ args: ArraySlice<String>) -> Never {
     exit(0)
 }
 
+/// `--lines N`, `--viewport` or `--all` as request fields.
+func readMode(_ opts: [String: String], _ flags: [String], _ name: String) -> [String: Any] {
+    let viewport = flags.contains("--viewport"), all = flags.contains("--all")
+    if [viewport, all, opts["--lines"] != nil].filter({ $0 }).count > 1 {
+        fail("\(name) accepts at most one of --lines, --viewport, or --all")
+    }
+    if viewport { return ["mode": "viewport"] }
+    if all { return ["mode": "all"] }
+    guard let raw = opts["--lines"] else { return ["mode": "lines"] }
+    guard let n = Int(raw), n > 0 else { fail("invalid --lines: \(raw)") }
+    return ["mode": "lines", "lines": n]
+}
+
+/// Terminal text, ending in exactly the newline it has or one of ours.
+func printText(_ value: Any?) {
+    let text = clean(value, keepNewlines: true)
+    if !text.isEmpty { print(text, terminator: text.hasSuffix("\n") ? "" : "\n") }
+}
+
 func inspector(_ args: ArraySlice<String>) -> Never {
     guard let sub = args.first else { usage() }
     let tail = args.dropFirst()
@@ -399,27 +451,9 @@ func inspector(_ args: ArraySlice<String>) -> Never {
         let (o, rest) = parse(tail, options: ["--lines", "--workspace"])
         guard rest.allSatisfy({ $0 == "--viewport" || $0 == "--all" || $0 == "--json" || $0 == "--raw" }) else { usage() }
         jsonOutput = rest.contains("--json")
-        let rawMode = rest.contains("--raw")
-        let viewport = rest.contains("--viewport")
-        let all = rest.contains("--all")
-        if (viewport ? 1 : 0) + (all ? 1 : 0) + (o["--lines"] != nil ? 1 : 0) > 1 {
-            fail("inspector read accepts at most one of --lines, --viewport, or --all")
-        }
-        req = ["cmd": "inspector-read"]
-        if rawMode {
-            req["raw"] = true
-        }
-        if viewport {
-            req["mode"] = "viewport"
-        } else if all {
-            req["mode"] = "all"
-        } else {
-            req["mode"] = "lines"
-            if let raw = o["--lines"] {
-                guard let n = Int(raw), n > 0 else { fail("invalid --lines: \(raw)") }
-                req["lines"] = n
-            }
-        }
+        req = readMode(o, rest, "inspector read")
+        req["cmd"] = "inspector-read"
+        if rest.contains("--raw") { req["raw"] = true }
         if let ws = o["--workspace"], !ws.isEmpty { req["workspace"] = ws }
     case "send":
         var background = false
@@ -511,14 +545,7 @@ func inspector(_ args: ArraySlice<String>) -> Never {
         } else if !rawRequested {
             FileHandle.standardError.write(Data("lmux: warning: redaction metadata missing from inspector read response\n".utf8))
         }
-        let text = clean(r["text"], keepNewlines: true)
-        if !text.isEmpty {
-            if text.hasSuffix("\n") {
-                print(text, terminator: "")
-            } else {
-                print(text)
-            }
-        }
+        printText(r["text"])
     case "send":
         break
     default:
@@ -553,16 +580,42 @@ case "new-workspace":
     }
     if let c = o["--cmd"] { req["command"] = c }
 case "new-tab":
-    let (o, rest) = parse(args.dropFirst(), options: ["--pane", "--cmd"])
-    guard rest.allSatisfy({ $0 == "--background" }) else { usage() }
-    req = ["cmd": "new-tab", "background": !rest.isEmpty]
-    if let p = o["--pane"] ?? env["LMUX_PANE_ID"].flatMap({ $0.isEmpty ? nil : $0 }) { req["pane"] = p }
+    let (o, rest) = parse(args.dropFirst(), options: ["--pane", "--cmd", "--cwd", "--title"])
+    guard rest.allSatisfy({ $0 == "--background" || $0 == "--json" }) else { usage() }
+    req = ["cmd": "new-tab", "background": rest.contains("--background")]
+    if let p = nonEmpty(o, "--pane") ?? env["LMUX_PANE_ID"].flatMap({ $0.isEmpty ? nil : $0 }) { req["pane"] = p }
     if let c = o["--cmd"] { req["command"] = c }
+    if let d = nonEmpty(o, "--cwd") { req["cwd"] = absolutePath(d) }
+    if let t = nonEmpty(o, "--title") { req["title"] = t }
 case "send":
+    // `--` before the text ends the options: what follows is text, even if it looks like one.
+    // After the first word it is text itself (`send npm test -- --watch`).
+    let tail = args.dropFirst()
+    var stop = tail.startIndex
+    while stop < tail.endIndex, tail[stop] == "--pane" { stop += 2 }
+    let literal = stop < tail.endIndex && tail[stop] == "--"
+    let (o, words) = parse(literal ? tail[..<stop] : tail, options: ["--pane"])
+    let text = literal ? Array(tail[(stop + 1)...]) : words
+    guard !text.isEmpty else { usage() }
+    guard let pane = nonEmpty(o, "--pane") ?? env["LMUX_PANE_ID"].flatMap({ $0.isEmpty ? nil : $0 }) else {
+        fail("send needs --pane ID (or run it inside a lmux pane)")
+    }
+    req = ["cmd": "send", "pane": pane, "text": unescape(text.joined(separator: " "))]
+case "read":
+    let (o, rest) = parse(args.dropFirst(), options: ["--pane", "--lines"])
+    guard rest.allSatisfy({ ["--viewport", "--all", "--json"].contains($0) }) else { usage() }
+    req = readMode(o, rest, "read")
+    req["cmd"] = "read"
+    if let p = nonEmpty(o, "--pane") ?? env["LMUX_PANE_ID"].flatMap({ $0.isEmpty ? nil : $0 }) { req["pane"] = p }
+case "close":
     let (o, rest) = parse(args.dropFirst(), options: ["--pane"])
-    guard !rest.isEmpty else { usage() }
-    guard let pane = o["--pane"] ?? env["LMUX_PANE_ID"] else { fail("send needs --pane ID (or run it inside a lmux pane)") }
-    req = ["cmd": "send", "pane": pane, "text": unescape(rest.joined(separator: " "))]
+    let flags = rest.filter { $0.hasPrefix("-") }
+    if let bad = flags.first(where: { $0 != "--force" && $0 != "--json" }) { fail("unknown option: \(bad)") }
+    let ids = rest.filter { !$0.hasPrefix("-") } + (nonEmpty(o, "--pane").map { [$0] } ?? [])
+    guard ids.count == 1, let id = ids.first, !id.isEmpty else {
+        fail("close needs one pane id (lmux list shows them); it never closes the tab it runs in")
+    }
+    req = ["cmd": "close", "pane": id, "force": flags.contains("--force")]
 case "notify":
     let (o, rest) = parse(args.dropFirst(), options: ["--title"])
     guard !rest.isEmpty else { usage() }
@@ -583,16 +636,15 @@ default:
     usage()
 }
 
-// Which pane this runs in (absent outside lmux): lmux only lets a pane type into itself.
+// Which pane this runs in (absent outside lmux): lmux lets a pane reach only itself and the Worker tabs it opened.
 // LMUX_PANE_NONCE (Codex can strip *TOKEN* names from what it runs); LMUX_PANE_TOKEN for one more release.
 if let t = [env["LMUX_PANE_NONCE"], env["LMUX_PANE_TOKEN"]].compactMap({ $0 }).first(where: { !$0.isEmpty }) { req["token"] = t }
 let r = request(req)
-guard r["ok"] as? Bool == true else { fail(r["error"] as? String ?? "failed") }
+guard r["ok"] as? Bool == true else { fail(clean(r["error"] ?? "failed", keepNewlines: true)) }
 if cmd == "list" {
     let wss = r["workspaces"] as? [[String: Any]] ?? []
     if args.contains("--json") {
-        let d = (try? JSONSerialization.data(withJSONObject: wss, options: [.prettyPrinted, .sortedKeys])) ?? Data()
-        print(String(decoding: d, as: UTF8.self))
+        printJSON(wss, pretty: true)
     } else {
         for ws in wss {
             print("\((ws["selected"] as? Bool) == true ? "*" : " ") workspace \(clean(ws["id"]))  \(clean(ws["title"]))")
@@ -606,6 +658,22 @@ if cmd == "list" {
         }
     }
 }
-if cmd == "new-workspace" || cmd == "new-tab" {
-    print("workspace \(r["workspace"] as? String ?? "") pane \(r["pane"] as? String ?? "")")
+if cmd == "new-tab", args.contains("--json") {
+    var out = r
+    out["ok"] = nil
+    printJSON(out)
+} else if cmd == "new-workspace" || cmd == "new-tab" {
+    print("workspace \(clean(r["workspace"])) pane \(clean(r["pane"]))")
+}
+if cmd == "read" || cmd == "close" {
+    var out = r
+    out["ok"] = nil
+    if args.contains("--json") {
+        printJSON(out)
+    } else if cmd == "read" {
+        printText(r["text"])
+    } else {
+        let session = clean(r["session"])
+        print("closed \(clean(r["pane"]))  \(clean(r["title"]))" + (session.isEmpty ? "" : "  (\(clean(r["agent"])) \(session))"))
+    }
 }

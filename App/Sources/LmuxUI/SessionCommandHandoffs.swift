@@ -413,7 +413,20 @@ extension LmuxController {
                 return
             }
 
-            let extracted = CommandHandoff.extract(from: markdown)
+            let extraction = CommandHandoff.extractWithTrace(from: markdown)
+            let extracted = extraction.handoffs
+            let timestamp = Date().formatted(.iso8601)
+            self.commandHandoffLogWriter.write(CommandHandoffLogRecord(
+                timestamp: timestamp,
+                paneID: capturedSource.paneID,
+                sessionID: capturedSource.sessionID,
+                turnUUID: capturedTurnUUID,
+                turnIndex: capturedTurnIndex,
+                replyVersion: capturedReplyVersion,
+                replyLength: markdown.count,
+                extractedCount: extracted.count,
+                events: extraction.trace.events
+            ))
             let items = extracted.enumerated().map { idx, handoff in
                 SessionCommandItem(
                     id: "\(capturedSource.paneID):\(capturedSource.generation):\(capturedTurnGen):\(capturedTurnUUID):\(capturedReplyVersion):\(idx)",

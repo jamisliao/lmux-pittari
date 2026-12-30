@@ -12,9 +12,11 @@ For Claude Code there's a ready-made skill: copy [`skills/lmux`](../skills/lmux)
 ```sh
 lmux new-workspace [--cwd DIR] [--cmd CMD] [--background]
                                               # prints: workspace <id> pane <id>
-lmux new-tab [--pane ID] [--cmd CMD] [--background]
-                                              # a tab in that pane (default: yours); prints the same
-lmux send [--pane ID] TEXT                    # types TEXT ("\n" presses Return; fails on preview tabs)
+lmux new-tab [--pane ID] [--cwd DIR] [--title T] [--cmd CMD] [--background] [--json]
+                                              # a tab in that pane (default: yours): your worker tab
+lmux read [--pane ID] [--lines N | --viewport | --all] [--json]   # your tab's or a worker tab's text
+lmux send [--pane ID] [--] TEXT               # types TEXT ("\n" presses Return; fails on preview tabs)
+lmux close ID [--force] [--json]              # closes a worker tab, prints its session to resume
 lmux list [--json]                            # every workspace and terminal pane (preview tabs omitted)
 lmux wait ID [--until S] [--timeout SECS] [--json]
 lmux notify [--title T] TEXT                  # a notification from your pane
@@ -24,10 +26,11 @@ Ids are the full ids `lmux list` and `new-workspace` print. Inside a pane, `$LMU
 `--background` adds the workspace's row without switching to it, so the user's screen and focus
 stay where they are; use it whenever an agent starts one.
 
-**Who may type where.** `new-workspace --cmd` works from inside any pane. `lmux send` from inside a
-pane only types into that same pane, unless the user turned on
-`defaults write dev.lmux.app allowCrossPaneSend -bool true`. So to give another agent its task,
-put it in the command that starts it (`--cmd "codex '…'"`), not in a later `send`.
+**Who may type where.** From inside a pane, `lmux send`, `read` and `close` reach only the worker tabs that
+pane opened with `lmux new-tab` (`send` and `read` also the pane itself). With
+`defaults write dev.lmux.app allowCrossPaneSend -bool true`, `send` and `read` reach every tab; `close` doesn't. An agent in a workspace of its own
+(`new-workspace --cmd`) can't be typed into later: put its whole task in `--cmd`. A worker tab can't open
+tabs or workspaces, or use the Inspector terminal. These rules prevent mistakes; they aren't a sandbox.
 
 ### `lmux list --json`
 
@@ -43,6 +46,7 @@ An array of workspaces (`id`, `title`, `selected`, `panes`). Only terminal tabs 
 | `session` | the Claude Code or Codex session id, or `""` |
 | `workspaceTitle` | the title of its workspace's row |
 | `focused`, `claude` | the focused pane of its workspace; a Claude Code or Codex session runs there |
+| `spawnedBy` | only on a worker tab: the id of the tab that opened it |
 
 ### `lmux wait`
 
@@ -58,7 +62,7 @@ prints it. The CLI sleeps on lmux's socket; nothing polls, in the CLI or in the 
 | `any` | different from what it was when the wait began |
 
 Only a state that came **after** the last input lmux typed into the target with a Return
-(`lmux send "…\n"`, or the `--cmd` of `new-workspace`) counts, so `send` (or `new-workspace --cmd`)
+(`lmux send "…\n"`, or the `--cmd` of `new-workspace` or `new-tab`) counts, so `send` (or either `--cmd`)
 followed by `wait` never returns the previous turn's done. Without `--until any`, a target that is
 already there answers at once. If that input starts nothing (a plain shell, an agent that ignores
 it), the state never changes and the wait never ends: always pass `--timeout`.
@@ -67,8 +71,9 @@ it), the state never changes and the wait never ends: always pass `--timeout`.
 closes its side early (`nc -N`, `socat`) has its wait dropped.
 
 Output: the state on the first line, then the reply of a done turn (or what the row says: the
-question asked, the error). `--json` gives `state`, `pane`, `workspace`, `agent`, `session`,
-`reply` (the whole last reply, when the agent's hooks said it) and `detail` (the row's line 2).
+question asked, the error). `--json` gives `state`, `pane`, `workspace`, `title`, `agent`, `session`,
+`reply` (the whole last reply, when the agent's hooks said it), `detail` (the row's line 2) and, for a
+worker tab, `spawnedBy`.
 
 | exit | |
 |---|---|
@@ -96,7 +101,7 @@ esac
 ```
 
 If Codex stops to ask for an approval instead, a plain `lmux wait "$pane"` returns `needs input`
-(the user answers it in that pane; `lmux send` from Claude's pane can't). For a short answer,
+(the user answers it in that pane; `lmux send` from Claude's pane can't; a worker tab, unlike a workspace, could be answered). For a short answer,
 `lmux wait "$pane" --until done --json` has Codex's last reply in `.reply` when its hooks are
 installed; a file, as above, is the sure way to get a long one.
 

@@ -36,7 +36,7 @@ lmux inspector read [--raw] [--lines N | --viewport | --all] [--json]
 
 ### 2026-12-20 修訂範圍與信任邊界
 
-本節定義目標行為。T35 在 `a3e263e` 的[實機驗收](verify.md)仍有漏遮及誤遮。T1–36 是既有執行紀錄。新增規則尚未實作，沿用 ADR 0007 的本機處理、整層降級及三種回應模式。
+本節定義目標行為。T35 在 `a3e263e` 的[實機驗收](verify.md)仍有漏遮及誤遮。T1–36 是既有執行紀錄。新增規則尚未實作，沿用 ADR 0009 的本機處理、整層降級及三種回應模式。
 
 控制請求、終端機輸出及模型回應都可能包含錯誤或不可信內容。App 負責授權、範圍判斷、分類映射及輸出。模型只能提議機敏文字與分類。CLI 只呈現結果，沿用現有缺少中繼資料時的相容行為。既有呼叫者仍能要求原文，這項功能降低誤傳風險，無法阻止有權讀取的 agent 主動使用 `--raw`。
 
@@ -66,7 +66,7 @@ lmux inspector read [--raw] [--lines N | --viewport | --all] [--json]
 
 ## Key Decisions
 
-> See [docs/adr/0007-inspector-read-hybrid-redaction.md](../../../../docs/adr/0007-inspector-read-hybrid-redaction.md).
+> See [docs/adr/0009-inspector-read-hybrid-redaction.md](../../../../docs/adr/0009-inspector-read-hybrid-redaction.md).
 
 1. **在 `lmux` App 端執行雙層脫敏，而非 `lmux-cli` 端**
    - 預設只傳出完成脫敏處理的文字。仍可能有未識別的機敏值。
@@ -122,7 +122,7 @@ Authorization、Cookie、Set-Cookie 的非空值從值起點掃至行尾。對�
 
 ### KD-09　整層提交（INV-05、08）
 
-沿用 ADR 0007 的降級決策。嚴格解析每個分塊的陣列及必要欄位。合法的 `[]` 可成功，截斷、無法解碼或欄位型別不符則依回應契約降級。保留三種既有模式，不引入部分成功。失敗原因只從程式定義的代碼選取。
+沿用 ADR 0009 的降級決策。嚴格解析每個分塊的陣列及必要欄位。合法的 `[]` 可成功，截斷、無法解碼或欄位型別不符則依回應契約降級。保留三種既有模式，不引入部分成功。失敗原因只從程式定義的代碼選取。
 
 ### KD-10　IPv6 候選與驗證（INV-03、07）
 

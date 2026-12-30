@@ -6,10 +6,19 @@ import LmuxHooks
 /// response line back:
 ///
 ///   {"cmd":"new-workspace","cwd":"/x","command":"make test","background":true} -> {"ok":true,"workspace":"..","pane":".."}
+///   {"cmd":"new-tab","pane":"<id>","command":"..","cwd":"/x","title":"..","background":true,"token":".."}
+///       -> {"ok":true,"workspace":"..","pane":"..","title":"..","cwd":"..","spawnedBy":"<id>"}
+///     (spawnedBy: opened by a tab of the same workspace, it is that tab's Worker tab, see WorkerControl.swift;
+///      a token no pane has is refused, never taken for a caller from outside, by every command but
+///      `list`, `wait`, `activate` and `notify`, which don't refuse a token)
 ///   {"cmd":"send","pane":"<id>","text":"ls\n","token":".."}     -> {"ok":true}
-///     (token = the caller's LMUX_PANE_NONCE; inside a pane, only that pane may be the target;
-///      without a valid token only when the user turned on `allowExternalSend`, which also
-///      gates `new-workspace` with a command)
+///     (token = the caller's LMUX_PANE_NONCE; inside a pane, only that pane and the Worker tabs it opened may be the target;
+///      without a token only when the user turned on `allowExternalSend`, which also gates `read`,
+///      `close`, `ask-create`, the `inspector-*` commands, and `new-tab` and `new-workspace` with a command)
+///   {"cmd":"read","pane":"<id>","mode":"lines|viewport|all","lines":100,"token":".."}
+///       -> {"ok":true,"pane":"..","workspace":"..","title":"..","state":"..","agent":"..","session":"..","running":"..","text":".."}
+///   {"cmd":"close","pane":"<id>","force":false,"token":".."}
+///       -> {"ok":true,"closed":true,"pane":"..","workspace":"..","title":"..","agent":"..","session":"..","state":".."}
 ///   {"cmd":"notify","text":"..","title":"..","pane":"<id>"}     -> {"ok":true}
 ///   {"cmd":"wait","target":"<pane or workspace id>","until":"done"} -> {"ok":true,"state":"done",..}
 ///     (answered when the target gets there: the connection stays open until then, see Wait.swift;
@@ -200,7 +209,7 @@ public final class ControlServer {
     }
 
     static func respond(_ fd: Int32, _ response: [String: Any], done: @escaping () -> Void) {
-        var out = (try? JSONSerialization.data(withJSONObject: response)) ?? Data("{\"ok\":false}".utf8)
+        var out = (try? JSONSerialization.data(withJSONObject: response, options: [.withoutEscapingSlashes])) ?? Data("{\"ok\":false}".utf8)
         out.append(0x0A)
         writeAll(fd, out, done: done)
     }
@@ -210,7 +219,7 @@ public final class ControlServer {
         // Done reading: the read source is held still (a hung-up client's EOF would keep it firing
         // until the answer is out), then cancelled (closing the descriptor) once it's written.
         w.src.suspend()
-        var out = (try? JSONSerialization.data(withJSONObject: response)) ?? Data("{\"ok\":false}".utf8)
+        var out = (try? JSONSerialization.data(withJSONObject: response, options: [.withoutEscapingSlashes])) ?? Data("{\"ok\":false}".utf8)
         out.append(0x0A)
         if synchronousShutdown {
             Self.writeSync(fd, out)
@@ -375,37 +384,34 @@ extension LmuxController {
         return true
     }
 
-    static let externalSendOff = "typing into lmux from outside a pane is off (Settings > General > "
-        + "Allow other apps to send input to lmux, or defaults write dev.lmux.app allowExternalSend -bool true)"
+    static let externalSendOff = externalOff("typing into")
+    /// `doing`: "reading tabs of", "closing tabs of".
+    static func externalOff(_ doing: String) -> String {
+        "\(doing) lmux from outside a pane is off (Settings > General > "
+            + "Allow other apps to send input to lmux, or defaults write dev.lmux.app allowExternalSend -bool true)"
+    }
 
     public func handleControl(_ req: [String: Any]) -> [String: Any] {
         switch req["cmd"] as? String {
         case "new-workspace":
+            let caller = resolveCaller(req)
+            if case .invalidToken = caller { return Self.refused(Self.invalidPaneToken) }
+            if let denial = containmentDenial(caller) { return Self.refused(denial) }
             let cwd = (req["cwd"] as? String).map { ($0 as NSString).expandingTildeInPath }
             if let cwd, !FileManager.default.fileExists(atPath: cwd) {
                 return ["ok": false, "error": "no such directory: \(cwd)"]
             }
             let command = req["command"] as? String
-            if command != nil, pane(token: req["token"] as? String) == nil, !allowExternalSend {
+            var hasToken = false
+            if case .pane = caller { hasToken = true }
+            if command != nil, !hasToken, !allowExternalSend {
                 return ["ok": false, "error": Self.externalSendOff]
             }
             // `background`: the row just appears; the user's view and focus stay where they are.
             let ws = newWorkspace(cwd: cwd, command: command, select: req["background"] as? Bool != true)
             return ["ok": true, "workspace": ws.id, "pane": ws.focusedPane?.id ?? ""]
         case "new-tab":
-            // A tab in the given pane, else the calling one, else the focused one.
-            let named = req["pane"] as? String
-            guard let target = named.map({ self.pane(id: $0) }) ?? pane(token: req["token"] as? String) ?? model.selected?.focusedPane else {
-                return ["ok": false, "error": "no such pane: \(named ?? "")"]
-            }
-            let command = req["command"] as? String
-            if command != nil, pane(token: req["token"] as? String) == nil, !allowExternalSend {
-                return ["ok": false, "error": Self.externalSendOff]
-            }
-            guard let tab = newTab(target, command: command, select: req["background"] as? Bool != true) else {
-                return ["ok": false, "error": "no such pane: \(target.id)"]
-            }
-            return ["ok": true, "workspace": tab.workspace?.id ?? "", "pane": tab.id]
+            return handleNewTab(req)
         case "list":
             return ["ok": true, "workspaces": model.workspaces.map { ws in
                 ["id": ws.id, "title": ws.title, "selected": ws.id == model.selectedID,
@@ -420,6 +426,7 @@ extension LmuxController {
                          e["tabs"] = leaf.tabs.count
                          e["tabShown"] = leaf.shownTab === p
                      }
+                     if let by = p.spawnedByPaneID { e["spawnedBy"] = by }
                      return e
                  }] as [String: Any]
             }]
@@ -427,27 +434,21 @@ extension LmuxController {
             activationRequests += 1
             reopenWindow()
             return ["ok": true]
+        case "read":
+            return handlePaneRead(req)
+        case "close":
+            return handlePaneClose(req)
         case "send":
             guard let pane = req["pane"] as? String, let text = req["text"] as? String else {
                 return ["ok": false, "error": "send needs pane and text"]
             }
-            switch send(text: text, toPane: pane, token: req["token"] as? String, peerPID: req["_peerpid"] as? Int) {
-            case .sent: return ["ok": true]
-            case .noSuchPane: return ["ok": false, "error": "no such pane: \(pane)"]
-            case .crossPaneDenied:
-                return ["ok": false, "error": "sending to another pane from inside lmux is off "
-                        + "(defaults write dev.lmux.app allowCrossPaneSend -bool true)"]
-            case .externalDenied:
-                return ["ok": false, "error": Self.externalSendOff]
-            case .paneBusy:
-                return ["ok": false, "error": "that pane is busy rewinding Claude Code; try again in a moment"]
-            case .notTerminal:
-                return ["ok": false, "error": "not a terminal: \(pane)"]
-            }
+            let result = send(text: text, toPane: pane, caller: resolveCaller(req))
+            return result == .sent ? ["ok": true] : Self.refused(denialMessage(result, pane: pane))
         case "notify":
             guard let text = req["text"] as? String else { return ["ok": false, "error": "notify needs text"] }
-            // The calling pane is the one its token names; LMUX_PANE_ID alone is only a hint.
-            let from = callerPane(token: req["token"] as? String, peerPID: req["_peerpid"] as? Int)?.id ?? (req["pane"] as? String)
+            // The calling pane is the one its token (or tty) names; LMUX_PANE_ID alone is only a hint.
+            // An unknown token is fine: this reads and types nothing, and a job can outlive its tab or lmux.
+            let from = resolveCaller(req).tab?.id ?? (req["pane"] as? String)
             notify(text: text, title: req["title"] as? String, paneID: from)
             return ["ok": true]
         case "ask-create":

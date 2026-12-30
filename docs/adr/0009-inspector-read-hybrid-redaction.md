@@ -1,4 +1,4 @@
-# ADR 0007: Inspector Read App-Side Hybrid Two-Layer Redaction
+# ADR 0009: Inspector Read App-Side Hybrid Two-Layer Redaction
 
 - **Status**: Accepted
 - **Date**: 2026-12-19

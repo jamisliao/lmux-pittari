@@ -14,6 +14,7 @@
 #   App/scripts/apptest.sh --rewind         only ✎ × ⌘Z on the fake rewind menu (part of the main pass too)
 #   App/scripts/apptest.sh --preview        only the preview suite (preview-check, preview-webkit-check, --preview, --preview-restore)
 #   App/scripts/apptest.sh --sidebar-tabs   only the sidebar tab tree suite (--sidebar-tabs, --sidebar-tabs-restore)
+#   App/scripts/apptest.sh --worker-tabs    only the worker tab suite
 #   App/scripts/apptest.sh --agents         only the OSC 7501 agent status, wait and list suite
 #   App/scripts/apptest.sh --agy            only the Antigravity hooks and restore suite
 #   App/scripts/apptest.sh --agy-native     real Antigravity CLI with a local Gemini mock
@@ -264,6 +265,20 @@ run_sidebar_tabs_suite() {
 if [ "${1:-}" = "--sidebar-tabs" ]; then
   run_sidebar_tabs_suite
   exit $status
+fi
+# Real isolated zsh with Ghostty's shell integration: `lmux close` asks whether the shell is at its prompt.
+run_worker_tabs_suite() {
+  mkdir -p "$T/worker-tabs"
+  LMUX_STATE_DIR="$T/worker-tabs" LMUX_IGNORE_GHOSTTY_CONFIG=1 \
+    GHOSTTY_RESOURCES_DIR="$APP_DIR/../vendor/ghostty/zig-out/share/ghostty" \
+    "$BIN/lmux-apptest" --worker-tabs 2>/dev/null | filter || phase_failed $?
+}
+if [ "${1:-}" = "--worker-tabs" ]; then
+  run_worker_tabs_suite
+  leftovers || status=1
+  history_unchanged || status=1
+  windows_unseen || status=1
+  exit "$status"
 fi
 run_agents_suite() {
   mkdir -p "$T/agents"
@@ -633,6 +648,7 @@ LMUX_STATE_DIR="$T/titlebar" LMUX_PANE_COMMAND="$T/sink.sh" "$BIN/lmux-apptest" 
 mkdir -p "$T/sidebar"
 LMUX_STATE_DIR="$T/sidebar" "$BIN/lmux-apptest" --sidebar 2>/dev/null | filter || phase_failed $?
 run_sidebar_tabs_suite
+run_worker_tabs_suite
 run_liquid_glass_suite
 # Split zoom, manual Clear Status, and sidebar drag-to-reorder.
 mkdir -p "$T/zoomclear"

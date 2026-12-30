@@ -10,16 +10,13 @@ extension LmuxController {
 
     /// Synchronously validates tenant permissions and creates a pending `AskSession`.
     public func handleAskCreate(_ req: [String: Any]) -> [String: Any] {
-        let token = req["token"] as? String
-        let peerPID = req["_peerpid"] as? Int
         let namedPane = req["pane"] as? String
 
-        if let token, !token.isEmpty, pane(token: token) == nil {
-            return ["ok": false, "error": "invalid pane token"]
-        }
-
-        let tokenPane = pane(token: token)
-        let pidPane = (tokenPane == nil) ? callerPane(token: nil, peerPID: peerPID) : nil
+        let caller = resolveCaller(req)
+        if case .invalidToken = caller { return Self.refused(Self.invalidPaneToken) }
+        var tokenPane: Pane?
+        if case .pane(let p) = caller { tokenPane = p }
+        let pidPane = tokenPane == nil ? caller.tab : nil
 
         let targetPane: Pane?
         let createdInsidePane: Bool
@@ -45,7 +42,7 @@ extension LmuxController {
             guard allowExternalSend else {
                 return ["ok": false, "error": Self.externalSendOff]
             }
-            if !allowCrossPaneSend, isInspectorPeer(peerPID) {
+            if !allowCrossPaneSend, case .inspector = caller {
                 return ["ok": false, "error": Self.crossPaneAskOff]
             }
             if let namedPane, !namedPane.isEmpty {
@@ -212,9 +209,9 @@ extension LmuxController {
 
     private func authorizeAskSessionAccess(sessionID: String?, token: String?) -> String? {
         guard let sessionID, !sessionID.isEmpty else { return nil }
-        if let token, !token.isEmpty, pane(token: token) == nil {
-            return nil
-        }
+        // Only a token names a tab here (no peer pid): a caller without one is outside.
+        let caller = resolveCaller(token: token, peerPID: nil)
+        if case .invalidToken = caller { return nil }
 
         let meta: (paneID: String, createdInsidePane: Bool)?
         if let active = askStore.session(id: sessionID) {
@@ -224,7 +221,7 @@ extension LmuxController {
         }
         guard let meta else { return nil }
 
-        let callerTokenPane = pane(token: token)
+        let callerTokenPane = caller.tab
         if meta.createdInsidePane {
             // External callers can NEVER access a pane-originated session, even with allowExternalSend or allowCrossPaneSend.
             guard let callerTokenPane else { return nil }

@@ -368,25 +368,42 @@ func runLiquidGlass() async -> Int32 {
                 marginPassesThrough && centerHitsChip,
                 "marginNil=\(marginPassesThrough) centerHit=\(centerHitsChip) pillW=\(c.root.chipState.renderedPillWidth) frameW=\(chipFrameInSuper.width)")
 
-        // Wide titlebar lets the capsule expand beyond 400pt to fit long title + branch + path.
+        // @feature: titlebar-chip-full-path.feature
+        // @scenario: 視窗寬度充足時標題列資訊膠囊自然展開容納完整路徑
+        // Wide titlebar lets the capsule expand beyond 400pt and render the full deep path
+        // (noticeably wider than a shallow path with the same leaf) without overlapping buttons.
         let savedBranchForChip = wsTitle.focusedPane?.branch
         let savedCwdForChip = wsTitle.focusedPane?.cwd
         let savedWinFrame = w.frame
         w.setFrame(NSRect(x: savedWinFrame.origin.x, y: savedWinFrame.origin.y, width: 1200, height: savedWinFrame.height), display: false)
         wsTitle.customTitle = "jkopay-agents"
         wsTitle.focusedPane?.branch = "beat/a2a-client-to-api-common"
+        wsTitle.focusedPane?.cwd = NSHomeDirectory() + "/a2a-client-to-api-common"
+        c.root.updateHeader()
+        c.root.layoutSubtreeIfNeeded()
+        c.root.centerChipHost.displayIfNeeded()
+        _ = await waitFor(2) {
+            c.root.layoutSubtreeIfNeeded()
+            CATransaction.flush()
+            return c.root.chipState.renderedPillWidth > 300
+        }
+        let shallowPillWidth = c.root.chipState.renderedPillWidth
+
         wsTitle.focusedPane?.cwd = NSHomeDirectory() + "/work/jkopay-agents/.worktrees/a2a-client-to-api-common"
         c.root.updateHeader()
         c.root.layoutSubtreeIfNeeded()
         c.root.centerChipHost.displayIfNeeded()
-        let expandedBeyond400 = await waitFor(2) {
+        let expandedForFullPath = await waitFor(2) {
             c.root.layoutSubtreeIfNeeded()
             CATransaction.flush()
-            return c.root.centerChipHost.frame.width > 400 && c.root.chipState.renderedPillWidth > 400
+            return c.root.centerChipHost.frame.width > 400
+                && c.root.chipState.renderedPillWidth > shallowPillWidth + 100
         }
-        r.check("TitlebarCenterChip sizes to content beyond 400pt when titlebar space allows",
-                expandedBeyond400,
-                "frameW=\(c.root.centerChipHost.frame.width) pillW=\(c.root.chipState.renderedPillWidth)")
+        let chipDoesNotOverlapButtons = c.root.centerChipHost.frame.minX >= c.root.cluster.frame.maxX
+            && c.root.centerChipHost.frame.maxX <= c.root.rightClusterHost.frame.minX
+        r.check("TitlebarCenterChip sizes to content beyond 400pt and expands for full deep path without overlapping buttons",
+                expandedForFullPath && chipDoesNotOverlapButtons,
+                "frameW=\(c.root.centerChipHost.frame.width) shallowW=\(shallowPillWidth) deepW=\(c.root.chipState.renderedPillWidth) noOverlap=\(chipDoesNotOverlapButtons)")
         wsTitle.customTitle = savedTitleForChip
         wsTitle.focusedPane?.branch = savedBranchForChip
         wsTitle.focusedPane?.cwd = savedCwdForChip
@@ -394,6 +411,28 @@ func runLiquidGlass() async -> Int32 {
         c.root.updateHeader()
         c.root.layoutSubtreeIfNeeded()
     }
+    // @feature: titlebar-chip-full-path.feature
+    // @scenario: 深層家目錄路徑在標題列資訊膠囊中完整顯示不省略中間層級
+    let deepHomeCwd = NSHomeDirectory() + "/work/jkopay-agents/.worktrees/done-reply-no-respin"
+    let shownDeepHomePath = TitlebarCenterChip.displayPath(for: deepHomeCwd)
+    let shownHomeOnly = TitlebarCenterChip.displayPath(for: NSHomeDirectory())
+    r.check("TitlebarCenterChip.displayPath keeps full home-relative path without middle ellipsis",
+            shownDeepHomePath == "~/work/jkopay-agents/.worktrees/done-reply-no-respin"
+                && !shownDeepHomePath.contains("…")
+                && shownHomeOnly == "~",
+            "got=\(shownDeepHomePath) home=\(shownHomeOnly)")
+
+    // @feature: titlebar-chip-full-path.feature
+    // @scenario: 家目錄以外的絕對路徑在標題列資訊膠囊中完整顯示
+    let deepExternalCwd = "/opt/projects/jkopay-agents/.worktrees/done-reply-no-respin"
+    let shownDeepExternalPath = TitlebarCenterChip.displayPath(for: deepExternalCwd)
+    let homePrefixSibling = NSHomeDirectory() + "-other/work/repo/sub"
+    let shownSiblingPath = TitlebarCenterChip.displayPath(for: homePrefixSibling)
+    r.check("TitlebarCenterChip.displayPath keeps full external absolute path without middle ellipsis",
+            shownDeepExternalPath == deepExternalCwd
+                && !shownDeepExternalPath.contains("…")
+                && shownSiblingPath == homePrefixSibling,
+            "got=\(shownDeepExternalPath) sibling=\(shownSiblingPath)")
     let wide = TitlebarCenterChip.computeChipLayout(availableWidth: 500, title: "lmux", branch: "main", path: "~/src/lmux")
     r.check("computeChipLayout: wide window shows title, branch, and path",
             wide.showBranch && wide.showPath && wide.chipWidth <= 500)

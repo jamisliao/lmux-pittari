@@ -9,6 +9,7 @@ func runSessionCommandDock(_ requested: [String]) async -> Int32 {
         "smoke",
         "source-lifecycle",
         "source",
+        "parse-log",
         "draft",
         "copy-fallback",
         "handoff-ui",
@@ -39,6 +40,8 @@ func runSessionCommandDock(_ requested: [String]) async -> Int32 {
             code = await runSessionCommandDockSourceLifecycle()
         case "source":
             code = await runSessionCommandDockSource()
+        case "parse-log":
+            code = await runSessionCommandDockParseLog()
         case "draft":
             code = await runSessionCommandDockDraft()
         case "copy-fallback":
@@ -449,6 +452,120 @@ private func runSessionCommandDockSource() async -> Int32 {
     dedupCont?.resume(returning: "```lmux-command\necho dedup-ok\n```")
     let published8 = await waitFor { pane.commandHandoffs.items.map(\.handoff.command) == ["echo dedup-ok"] }
     report.check("deduplicated reply read still publishes items once resolved", published8)
+
+    return finish(report, controller)
+}
+
+// @feature: command-handoff-parsing.feature
+// @scenario: 應用程式解析回合回覆後將指令解析日誌寫入本機狀態目錄
+@MainActor
+private func runSessionCommandDockParseLog() async -> Int32 {
+    let report = Report()
+    report.section = "session-command-dock/parse-log"
+    let controller = makeSessionCommandDockController()
+    guard let pane = controller.model.selected?.focusedPane else {
+        report.check("initial focused pane exists", false)
+        return finish(report, controller)
+    }
+    _ = await sinks.waitReady(pane.id)
+
+    let tmpDir = FileManager.default.temporaryDirectory
+        .appendingPathComponent("lmux-parse-log-\(UUID().uuidString)", isDirectory: true)
+    try? FileManager.default.createDirectory(at: tmpDir, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: tmpDir) }
+
+    let tpURL = tmpDir.appendingPathComponent("parse-log.jsonl")
+    let tp = tpURL.path
+    let replyText = """
+    請在終端機執行以下指令：
+
+    ```lmux-command
+    echo hello-parse-log
+    ```
+
+    **Step 2：** 我會自己跑 N=2 (持續 60 秒)。
+    """
+    let lines = [
+        jsonlEntry(["parentUuid": NSNull(), "isSidechain": false, "sessionId": "s-log", "type": "user",
+                    "message": ["role": "user", "content": "start"], "uuid": "u-log-1", "timestamp": "T1", "turnOrigin": "human"]),
+        jsonlEntry(["parentUuid": "u-log-1", "isSidechain": false, "sessionId": "s-log", "type": "assistant",
+                    "message": ["id": "m-log-1", "role": "assistant", "content": [["type": "text", "text": replyText]]],
+                    "uuid": "a-log-1", "timestamp": "T2"]),
+    ]
+    writeJSONL(lines, to: tpURL)
+
+    _ = sendHook(pane: pane.id, hook("SessionStart", session: "s-log", "\"transcript_path\":\"\(tp)\""))
+    _ = await waitFor { pane.claudeSessionID == "s-log" }
+    _ = sendHook(pane: pane.id, hook("UserPromptSubmit", session: "s-log", "\"prompt\":\"start\",\"transcript_path\":\"\(tp)\""))
+    _ = await waitFor { pane.commandHandoffs.turnGeneration == 1 }
+    _ = sendHook(pane: pane.id, hook("Stop", session: "s-log", "\"transcript_path\":\"\(tp)\""))
+
+    let published = await waitFor { pane.commandHandoffs.items.map(\.handoff.command) == ["echo hello-parse-log"] }
+    report.check("turn publishes only marked command", published)
+
+    controller.commandHandoffLogWriter.flush()
+    let logURL = controller.paths.commandHandoffLogFile
+    let logDirURL = logURL.deletingLastPathComponent()
+
+    var dirStat = stat()
+    let dirExists = lstat(logDirURL.path, &dirStat) == 0
+    report.check("logs directory has 0700 permissions", dirExists && (dirStat.st_mode & 0o777) == 0o700)
+
+    var fileStat = stat()
+    let fileExists = lstat(logURL.path, &fileStat) == 0
+    report.check("command-handoff.jsonl has 0600 permissions", fileExists && (fileStat.st_mode & 0o777) == 0o600)
+
+    if let raw = try? String(contentsOf: logURL, encoding: .utf8) {
+        let jsonLines = raw.split(whereSeparator: \.isNewline)
+        report.check("log file contains at least one JSONL record", !jsonLines.isEmpty)
+        if let lastLine = jsonLines.last,
+           let data = lastLine.data(using: .utf8),
+           let record = try? JSONDecoder().decode(CommandHandoffLogRecord.self, from: data) {
+            report.check("record captures paneID and sessionID", record.paneID == pane.id && record.sessionID == "s-log")
+            report.check("record captures turnUUID and extractedCount", record.turnUUID == "u-log-1" && record.extractedCount == 1)
+            report.check("record includes accepted marked event",
+                         record.events.contains { $0.source == .marked && $0.outcome == .accepted && $0.reason == "marked_fence" })
+            report.check("record includes skipped excluded_marker_prefix event",
+                         record.events.contains { $0.source == .legacy && $0.outcome == .skipped && $0.reason == "excluded_marker_prefix" })
+        } else {
+            report.check("last JSONL line decodes as CommandHandoffLogRecord", false)
+        }
+    } else {
+        report.check("command-handoff.jsonl is readable", false)
+    }
+
+    // Rotation test: small maxBytes rotates active file to .1 (replacing any pre-existing .1) and preserves 0600 permissions.
+    let rotFile = tmpDir.appendingPathComponent("rot/command-handoff.jsonl")
+    let backupFile = URL(fileURLWithPath: rotFile.path + ".1")
+    let rotWriter = CommandHandoffLogWriter(fileURL: rotFile, maxBytes: 256)
+    let sampleRecord = CommandHandoffLogRecord(
+        timestamp: "2026-12-21T00:00:00Z",
+        paneID: "p1",
+        sessionID: "s1",
+        turnUUID: "u1",
+        turnIndex: 1,
+        replyVersion: "v1",
+        replyLength: 100,
+        extractedCount: 1,
+        events: [CommandHandoffTraceEvent(source: .marked, outcome: .accepted, reason: "marked_fence", kind: .marked, commandPreview: String(repeating: "a", count: 160))]
+    )
+    rotWriter.write(sampleRecord)
+    rotWriter.write(sampleRecord)
+    rotWriter.write(sampleRecord)
+    rotWriter.flush()
+    report.check("rotation creates .1 backup file", FileManager.default.fileExists(atPath: backupFile.path))
+    report.check("active log file exists after rotation", FileManager.default.fileExists(atPath: rotFile.path))
+    var postRotStat = stat()
+    let postRotOk = lstat(rotFile.path, &postRotStat) == 0 && (postRotStat.st_mode & 0o777) == 0o600
+    report.check("active log file preserves 0600 permissions after rotation", postRotOk)
+
+    // Silent failure degradation on unwritable path (file in place of parent directory).
+    let blockingFile = tmpDir.appendingPathComponent("not-a-dir")
+    try? Data("x".utf8).write(to: blockingFile)
+    let badWriter = CommandHandoffLogWriter(fileURL: blockingFile.appendingPathComponent("command-handoff.jsonl"))
+    badWriter.write(sampleRecord)
+    badWriter.flush()
+    report.check("unwritable log path degrades silently without crashing", true)
 
     return finish(report, controller)
 }

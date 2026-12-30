@@ -860,7 +860,8 @@ private func runTask5ControlSocketChecks(_ report: Report) async {
             let tail = "MidWindowKeyBodyDDD444==\nINSIDE_MARKER"
             let context = "outside\nAKIAIOSFODNN7EXAMPLE\n-----BEGIN RSA PRIVATE KEY-----\n"
             let buffer = mode == "lines" ? context + tail : "outside\nINSIDE_MARKER" + String(repeating: "\nx", count: 9_999)
-            var request: [String: Any] = ["token": token, "mode": mode, "lines": 2]
+            var request: [String: Any] = ["token": token, "mode": mode]
+            if mode == "lines" { request["lines"] = 2 }
             request["raw"] = true
             let raw = await controller.handleInspectorReadAsync(request, buffer: buffer)
             let expected = mode == "lines" ? tail : String(buffer.dropFirst("outside\n".count))

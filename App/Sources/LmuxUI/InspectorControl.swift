@@ -8,9 +8,6 @@ extension LmuxController {
         "inspector terminal is not open in this workspace"
     private static let inspectorSelfCallerError =
         "inspector terminal cannot control itself via lmux inspector"
-    private static let defaultInspectorReadLines = 100
-    private static let maxInspectorReadLines = 10_000
-    private static let maxInspectorReadBytes = 1 << 20
 
     private enum InspectorWorkspaceResolution {
         case ok(Workspace)
@@ -18,48 +15,35 @@ extension LmuxController {
     }
 
     private func resolveInspectorWorkspace(for req: [String: Any]) -> InspectorWorkspaceResolution {
-        let token = req["token"] as? String
-        if let token, !token.isEmpty, pane(token: token) == nil {
-            return .error("invalid pane token")
-        }
-        if let tokenPane = pane(token: token) {
-            guard let workspace = tokenPane.workspace else {
-                return .error("calling pane has no workspace")
-            }
-            if let requested = req["workspace"] as? String, !requested.isEmpty, requested != workspace.id {
-                return .error("cross-workspace inspector access is denied")
-            }
-            return .ok(workspace)
-        }
-        let peerPID = req["_peerpid"] as? Int
-        if isInspectorPeer(peerPID) {
+        let caller = resolveCaller(req)
+        if let denial = containmentDenial(caller) { return .error(denial) }
+        let requested = (req["workspace"] as? String).flatMap { $0.isEmpty ? nil : $0 }
+        switch caller {
+        case .invalidToken:
+            return .error(Self.invalidPaneToken)
+        case .inspector:
             return .error(Self.inspectorSelfCallerError)
-        }
-        if let caller = callerPane(token: nil, peerPID: peerPID) {
-            guard allowExternalSend else {
-                return .error(Self.externalSendOff)
+        case .pane(let me):
+            return inspectorWorkspace(of: me, requested: requested)
+        case .tokenlessPane(let me):
+            guard allowExternalSend else { return .error(Self.externalSendOff) }
+            return inspectorWorkspace(of: me, requested: requested)
+        case .external:
+            guard allowExternalSend else { return .error(Self.externalSendOff) }
+            if let requested {
+                guard let ws = model.workspaces.first(where: { $0.id == requested }) else {
+                    return .error("no such workspace: \(requested)")
+                }
+                return .ok(ws)
             }
-            guard let workspace = caller.workspace else {
-                return .error("calling pane has no workspace")
-            }
-            if let requested = req["workspace"] as? String, !requested.isEmpty, requested != workspace.id {
-                return .error("cross-workspace inspector access is denied")
-            }
-            return .ok(workspace)
+            return model.selected.map(InspectorWorkspaceResolution.ok) ?? .error("no workspace is open")
         }
-        guard allowExternalSend else {
-            return .error(Self.externalSendOff)
-        }
-        if let requested = req["workspace"] as? String, !requested.isEmpty {
-            guard let ws = model.workspaces.first(where: { $0.id == requested }) else {
-                return .error("no such workspace: \(requested)")
-            }
-            return .ok(ws)
-        }
-        guard let selected = model.selected else {
-            return .error("no workspace is open")
-        }
-        return .ok(selected)
+    }
+
+    private func inspectorWorkspace(of caller: Pane, requested: String?) -> InspectorWorkspaceResolution {
+        guard let workspace = caller.workspace else { return .error("calling pane has no workspace") }
+        if let requested, requested != workspace.id { return .error("cross-workspace inspector access is denied") }
+        return .ok(workspace)
     }
 
     private func ensureInspectorTerminalForControl(in workspace: Workspace, reveal: Bool) -> SurfaceView? {
@@ -94,6 +78,11 @@ extension LmuxController {
         return terminal
     }
 
+    /// `asksForPassword` too: `passwordInput` goes stale while the terminal has no focus.
+    private func takesPassword(_ terminal: SurfaceView) -> Bool {
+        terminal.passwordInput || terminal.asksForPassword || secureKeyboardEntry
+    }
+
     func handleInspectorStatus(_ req: [String: Any]) -> [String: Any] {
         switch resolveInspectorWorkspace(for: req) {
         case .error(let msg):
@@ -104,7 +93,7 @@ extension LmuxController {
             let visible = open && terminal === visibleInspectorTerminal
             let running = terminal.flatMap { inspectorTerminalRunningProcess($0) } ?? ""
             let foregroundPID = Int(terminal?.foregroundPID ?? 0)
-            let passwordInput = (terminal?.passwordInput == true) || secureKeyboardEntry
+            let passwordInput = terminal.map(takesPassword) ?? secureKeyboardEntry
             return [
                 "ok": true,
                 "workspace": workspace.id,
@@ -159,26 +148,25 @@ extension LmuxController {
             guard let terminal = workspace.inspectorTerminal, terminal.surface != nil else {
                 return .error(Self.inspectorNotOpenError)
             }
-            if terminal.passwordInput || secureKeyboardEntry {
+            if takesPassword(terminal) {
                 return .error(Self.inspectorSecureInputError)
             }
-            let mode = req["mode"] as? String ?? "lines"
+            let read: TerminalRead
+            do { read = try TerminalRead(req) } catch { return .error(error.message) }
             let snapshot: String
             let requestedRange: Range<String.Index>
-            switch mode {
-            case "viewport":
+            switch read {
+            case .viewport:
                 snapshot = Self.boundedInspectorSnapshot(buffer ?? terminal.readText(viewportOnly: true),
-                                                         maxLines: Self.maxInspectorReadLines)
+                                                         maxLines: TerminalRead.maxLines)
                 requestedRange = snapshot.startIndex..<snapshot.endIndex
-            case "all":
-                snapshot = Self.boundedInspectorSnapshot(buffer ?? terminal.screenText(rows: Self.maxInspectorReadLines),
-                                                         maxLines: Self.maxInspectorReadLines)
+            case .all:
+                snapshot = Self.boundedInspectorSnapshot(buffer ?? terminal.screenText(rows: TerminalRead.maxLines),
+                                                         maxLines: TerminalRead.maxLines)
                 requestedRange = snapshot.startIndex..<snapshot.endIndex
-            default:
-                let requested = req["lines"] as? Int ?? Self.defaultInspectorReadLines
-                let clamped = max(1, min(requested, Self.maxInspectorReadLines))
-                let viewportRows = Int(terminal.scrollbar?.len ?? 0)
-                let fetchRows = min(Self.maxInspectorReadLines, clamped + max(viewportRows, 100))
+            case .lines(let clamped):
+                let viewportRows = terminal.surfaceSize.map { Int($0.rows) } ?? Int(terminal.scrollbar?.len ?? 0)
+                let fetchRows = min(TerminalRead.maxLines, clamped + max(viewportRows, 100))
                 snapshot = Self.boundedInspectorSnapshot(buffer ?? terminal.screenText(rows: fetchRows), maxLines: fetchRows)
                 requestedRange = Self.tailLinesRange(in: snapshot, count: clamped)
             }
@@ -318,7 +306,7 @@ extension LmuxController {
 
     static func boundedInspectorSnapshot(_ text: String, maxLines: Int) -> String {
         guard maxLines > 0 else { return "" }
-        let snapshot = tailUTF8(text, maxBytes: maxInspectorReadBytes)
+        let snapshot = tailUTF8(text, maxBytes: TerminalRead.maxBytes)
         let bytes = snapshot.utf8
         // A final LF terminates the last row, including when it follows CR.
         var remaining = maxLines
@@ -330,23 +318,6 @@ extension LmuxController {
         }
         return snapshot
     }
-
-    static func tailUTF8(_ text: String, maxBytes: Int) -> String {
-        guard maxBytes > 0 else { return "" }
-        let utf8 = text.utf8
-        guard utf8.count > maxBytes else { return text }
-        var start = utf8.index(utf8.endIndex, offsetBy: -maxBytes)
-        if let newline = utf8[start...].firstIndex(of: UInt8(ascii: "\n")),
-           utf8.index(after: newline) < utf8.endIndex {
-            start = utf8.index(after: newline)
-        } else {
-            while start < utf8.endIndex, (utf8[start] & 0xC0) == 0x80 {
-                start = utf8.index(after: start)
-            }
-        }
-        return String(decoding: utf8[start...], as: UTF8.self)
-    }
-
     func handleInspectorSend(_ req: [String: Any]) -> [String: Any] {
         guard let text = req["text"] as? String else {
             return ["ok": false, "error": "inspector-send needs text"]
@@ -362,7 +333,7 @@ extension LmuxController {
             let background = req["background"] as? Bool == true
             let terminal: SurfaceView
             if let existing = workspace.inspectorTerminal, existing.surface != nil {
-                if existing.passwordInput {
+                if takesPassword(existing) {
                     return ["ok": false, "error": Self.inspectorSecureInputError]
                 }
                 if existing.inputHeld {
@@ -383,7 +354,7 @@ extension LmuxController {
                 }
                 terminal = launched
             }
-            if terminal.passwordInput || secureKeyboardEntry {
+            if takesPassword(terminal) {
                 return ["ok": false, "error": Self.inspectorSecureInputError]
             }
             if terminal.inputHeld {

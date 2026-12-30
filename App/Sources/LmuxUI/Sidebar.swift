@@ -541,7 +541,7 @@ public struct WorkspaceStatusPill: View {
 /// The one state indicator in a row's trailing 12×12 slot.
 struct StateIndicator: View {
     let display: AgentDisplay
-    /// Unread alerts (0 on the selected row): a needs-input row shows the badge instead of the dot.
+    /// Unread alerts (0 on the focused tab row): replaces the state glyph with the count badge.
     let unread: Int
     /// Left unattended: the indicator breathes (accent check, a soft accent halo behind it), or a
     /// static accent ring under Reduce Motion.
@@ -561,12 +561,9 @@ struct StateIndicator: View {
     }
 
     @ViewBuilder private var plain: some View {
-        switch display {
-        case .needsInput where unread > 0:
+        if unread > 0 {
             Badge(count: unread)
-        case .idle where unread > 0:
-            Badge(count: unread)
-        default:
+        } else {
             StateGlyph(display: display, emphasized: unattended, waiting: waiting)
         }
     }
@@ -591,6 +588,7 @@ struct StateGlyph: View {
                     .foregroundStyle(T.Colors.stateRunning.color)
             case .running:
                 Spinner(color: T.Colors.stateRunning)
+                    .frame(width: 10, height: 10)
             case .done:
                 Image(systemName: "checkmark").font(.system(size: 10, weight: .bold))
                     .foregroundStyle((emphasized ? T.Colors.accent : T.Colors.stateDone).color)
@@ -598,7 +596,9 @@ struct StateGlyph: View {
                 Image(systemName: "xmark").font(.system(size: 10, weight: .bold))
                     .foregroundStyle(T.Colors.stateFailed.color)
             case .idle:
-                EmptyView()
+                Circle()
+                    .stroke(T.Colors.textTertiary.color, lineWidth: 1)
+                    .frame(width: 6, height: 6)
             }
         }
         .frame(width: 12, height: 12)
@@ -635,17 +635,39 @@ struct Spinner: NSViewRepresentable {
             arc.strokeEnd = 0.75
             layer?.addSublayer(arc)
             setAccessibilityElement(false)
+            updateArc()
         }
         required init?(coder: NSCoder) { fatalError() }
         override var intrinsicContentSize: NSSize { NSSize(width: 10, height: 10) }
         override func hitTest(_ point: NSPoint) -> NSView? { nil }
 
+        override func setFrameSize(_ newSize: NSSize) {
+            super.setFrameSize(newSize)
+            updateArc()
+        }
+
         override func layout() {
             super.layout()
+            updateArc()
+        }
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            updateArc()
+            applyColor()
+            if window != nil { needsLayout = true }
+        }
+
+        func updateArc() {
+            guard let hostLayer = layer else { return }
             CATransaction.begin()
             CATransaction.setDisableActions(true)
-            arc.frame = bounds
-            let d: CGFloat = 10, r = NSRect(x: (bounds.width - d) / 2, y: (bounds.height - d) / 2, width: d, height: d)
+            if arc.superlayer !== hostLayer { hostLayer.addSublayer(arc) }
+            arc.contentsScale = window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2
+            let size = bounds.width > 0 && bounds.height > 0 ? bounds.size : NSSize(width: 10, height: 10)
+            arc.bounds = CGRect(origin: .zero, size: size)
+            arc.position = CGPoint(x: bounds.midX, y: bounds.midY)
+            let d: CGFloat = 10, r = NSRect(x: (size.width - d) / 2, y: (size.height - d) / 2, width: d, height: d)
             arc.path = CGPath(ellipseIn: r.insetBy(dx: 0.75, dy: 0.75), transform: nil)
             CATransaction.commit()
         }
@@ -654,7 +676,10 @@ struct Spinner: NSViewRepresentable {
 
         func applyColor() {
             guard let color else { return }
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
             effectiveAppearance.performAsCurrentDrawingAppearance { self.arc.strokeColor = color.nsColor.cgColor }
+            CATransaction.commit()
         }
 
         var isSpinning: Bool { arc.animation(forKey: "spin") != nil }
@@ -679,6 +704,7 @@ struct Spinner: NSViewRepresentable {
 
     func updateNSView(_ v: Arc, context: Context) {
         v.color = color
+        v.updateArc()
         v.setSpinning(motion)
     }
 

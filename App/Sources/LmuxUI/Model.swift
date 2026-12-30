@@ -187,7 +187,8 @@ public final class Pane: Identifiable {
     /// Title of the active pending ask session shown in sidebar/notification detail.
     public var pendingAskTitle: String?
     /// When the state `lmux list` shows last changed, and when lmux last typed into the pane on
-    /// request (`lmux send`, `new-workspace --cmd`): `lmux wait` only ends on a state that came after.
+    /// request (`lmux send`, `new-workspace --cmd`, `new-tab --cmd`): `lmux wait` only ends on a state
+    /// that came after.
     @ObservationIgnored var stateChangedAt = Date.distantPast
     @ObservationIgnored var lastSentAt: Date?
     /// Alerts that arrived while the pane was not focused.
@@ -197,6 +198,10 @@ public final class Pane: Identifiable {
     public var lastAlertAt: Date?
     /// A pinned tab sits at the front of its pane's strip and doesn't close (×, ⌘W, Close Others).
     public var pinned = false
+    /// The tab that opened this one with `lmux new-tab` (its 父 tab); nil for an ordinary tab. In
+    /// memory only, never in layout.json: it ends when either side leaves the workspace (WorkerControl).
+    public internal(set) var spawnedByPaneID: String?
+    public var isWorker: Bool { spawnedByPaneID != nil }
     /// Done / needs input and nobody has looked yet: when that started (nil once attended).
     @ObservationIgnored public var attentionSince: Date?
     /// Restored done (layout.json): the resumed agent's own SessionStart for this session keeps
@@ -441,12 +446,45 @@ public final class Pane: Identifiable {
     var shellTitle: String { terminalTitle ?? cwdTitle ?? "" }
 
     /// A terminal title worth showing: not a path (zsh's `user@host:~/x`, Ghostty's `…/x/y`), not
-    /// a generic "Claude Code" / "claude". Cleaned like every title.
+    /// a generic "Claude Code" / "claude" or an agent CLI launch/resume command. Cleaned like every title.
     var terminalTitle: String? {
-        let t = Pane.displayTitle(title)
-        if t.isEmpty || Pane.isPathTitle(t) { return nil }
-        if ["claude code", "claude", "codex", "agy", "antigravity"].contains(t.lowercased()) { return nil }
-        return t
+        let cleaned = Pane.stripLeakedSuffix(Pane.cleanTitle(title))
+        if cleaned.isEmpty || Pane.isPathTitle(cleaned) || Pane.isGenericAgentTitle(cleaned) { return nil }
+        return Pane.capTitle(cleaned)
+    }
+
+    private static let genericAgentTitles: Set<String> = ["claude code", "claude", "codex", "agy", "antigravity"]
+    private static let agentCLIBinaries: Set<String> = ["claude", "codex", "agy", "antigravity"]
+
+    /// Generic agent titles and shell `preexec` titles from agent CLI launch/resume commands
+    /// (e.g. `claude --resume <id>`, `agy --resume <id>`, `codex resume <id>`, with optional
+    /// leading `env` / `KEY=VALUE` assignments or binary path prefix).
+    static func isGenericAgentTitle(_ cleaned: String) -> Bool {
+        if genericAgentTitles.contains(cleaned.lowercased()) { return true }
+        let tokens = ClaudeCommand.shellWords(cleaned) ?? cleaned.split(whereSeparator: \.isWhitespace).map(String.init)
+        guard !tokens.isEmpty else { return false }
+        var i = 0
+        while i < tokens.count {
+            let tok = tokens[i]
+            if tok == "env" || tok.hasSuffix("/env") {
+                i += 1
+                continue
+            }
+            if let eq = tok.firstIndex(of: "="), eq != tok.startIndex,
+               tok[..<eq].allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "_") }),
+               let first = tok.first, first.isASCII && (first.isLetter || first == "_") {
+                i += 1
+                continue
+            }
+            break
+        }
+        guard i < tokens.count else { return false }
+        let cmd = tokens[i]
+        let base = cmd.contains("/") ? (cmd as NSString).lastPathComponent : cmd
+        guard agentCLIBinaries.contains(base) else { return false }
+        guard i + 1 < tokens.count else { return true }
+        let arg = tokens[i + 1]
+        return (arg.hasPrefix("-") && arg.count > 1) || arg == "resume"
     }
 
     /// The cwd's last component: `~` is "Home", `/` is "/". Without a cwd, the folder of a path title.
@@ -472,8 +510,11 @@ public final class Pane: Identifiable {
     /// Cleaning every title source goes through: leading status glyphs, a leaked
     /// `" - Session start"` (hook text), capped at 48 characters.
     static func displayTitle(_ raw: String) -> String {
-        var t = stripLeakedSuffix(cleanTitle(raw))
-        if t.count > titleCap { t = String(t.prefix(titleCap - 1)).trimmingCharacters(in: .whitespaces) + "…" }
+        capTitle(stripLeakedSuffix(cleanTitle(raw)))
+    }
+
+    private static func capTitle(_ t: String) -> String {
+        if t.count > titleCap { return String(t.prefix(titleCap - 1)).trimmingCharacters(in: .whitespaces) + "…" }
         return t
     }
 

@@ -578,4 +578,138 @@ final class CommandHandoffTests: XCTestCase {
         XCTAssertEqual(rewindTranscript.turns().count, 1)
         XCTAssertEqual(rewindTranscript.turns().first?.prompt, "turn one")
     }
+
+    // @feature: command-handoff-parsing.feature
+    // @scenario: 忽略助理自述與系統動作，只保留同一回覆中的正式交接指令
+    func testSelfActionAndSystemProseDoNotProduceSpuriousHandoffs() {
+        let screenshotReply = """
+        Step 1: 啟動 agent (等 log 出現 Application startup complete, 約 10 秒)。
+
+        請在終端機執行以下指令：
+
+        ```lmux-command
+        cd ~/source_code/jkopay/jkopay-agents/.worktrees/mssql-concurrent-conn && WT=$PWD BD_MSSQL=dev BD_LLM=fake zsh ~/.claude/scripts/a2a-local-agent.sh
+        ```
+
+        **Step 2：** 回覆「agent 起了」。我會自己跑 N=2 (持續 60 秒，每題含 2 秒假 LLM × 4 次)。上次我跑壓測指令被權限擋下。如果這次也被擋，我給你一行指令，你貼輸出給我。
+
+        Step 3: 我檢查三項：
+        1. 每題都 completed，沒有 working 卡住 (修正前 N=2 會卡死)。
+        """
+        let screenshotResults = CommandHandoff.extract(from: screenshotReply)
+        XCTAssertEqual(screenshotResults.count, 1)
+        XCTAssertEqual(screenshotResults[0].kind, .marked)
+        XCTAssertEqual(
+            screenshotResults[0].command,
+            "cd ~/source_code/jkopay/jkopay-agents/.worktrees/mssql-concurrent-conn && WT=$PWD BD_MSSQL=dev BD_LLM=fake zsh ~/.claude/scripts/a2a-local-agent.sh"
+        )
+
+        let selfAndSystemProse = [
+            "我自己跑 cargo test，結果正常。",
+            "系統會自己跑排程，不用管它。",
+            "已手動執行 swift test，全部通過。",
+            "不用手動執行 build，CI 會處理。",
+            "不要手動執行 `rm -rf /`，這很危險。",
+            "不需要自己跑 `swift build`。",
+            "I'll run manually: ls -la",
+            "I’ll run manually: ls -la",
+            "We will run manually: ls -la",
+            "Don't run manually: ls -la",
+            "Let me run manually: ls -la",
+        ]
+        for prose in selfAndSystemProse {
+            XCTAssertTrue(
+                CommandHandoff.extract(from: prose).isEmpty,
+                "Expected no handoff for self/system prose: \(prose)"
+            )
+        }
+    }
+
+    // @feature: command-handoff-parsing.feature
+    // @scenario: 拒絕把非指令純文字、單一參數賦值與數字量詞列為歧義待查閱
+    func testNonCommandProseAssignmentsCountersAndPlaceholdersAreRejected() {
+        let nonCommands = [
+            "若測試失敗，請手動執行一次，再回報結果。",
+            "請手動執行 2 次，然後確認輸出。",
+            "請手動執行 2次，然後確認輸出。",
+            "Please run 2 times, then check.",
+            "請在終端機執行以下指令，完成後告訴我。",
+            "請自己跑 N=2 (持續 60 秒)。",
+            "請自己執行 cd <dir>，然後確認。",
+        ]
+        for prose in nonCommands {
+            XCTAssertTrue(
+                CommandHandoff.extract(from: prose).isEmpty,
+                "Expected no handoff for non-command prose: \(prose)"
+            )
+        }
+
+        // Regression guard: multi-token env-var prefixed commands remain valid.
+        let envPrefixed = "請手動執行：FOO=1 swift test"
+        XCTAssertEqual(CommandHandoff.extract(from: envPrefixed), [
+            CommandHandoff(command: "FOO=1 swift test", sourceText: envPrefixed, kind: .legacy)
+        ])
+    }
+
+    // @feature: command-handoff-parsing.feature
+    // @scenario: 同句前方有助理自述時仍保留後方真正的舊式指令候選
+    func testSelfActionEarlierInLineDoesNotHideLaterGenuineHandoff() {
+        let mixedLine = "我會自己跑壓測，完成後請你自己跑 `git status --short`。"
+        XCTAssertEqual(CommandHandoff.extract(from: mixedLine), [
+            CommandHandoff(
+                command: "git status --short",
+                sourceText: mixedLine,
+                kind: .legacy
+            )
+        ])
+
+        // Clause-ending punctuation before an English intent marker must not falsely exclude it.
+        let englishClause = "If not, please run: ls -la"
+        XCTAssertEqual(CommandHandoff.extract(from: englishClause), [
+            CommandHandoff(
+                command: "ls -la",
+                sourceText: englishClause,
+                kind: .legacy
+            )
+        ])
+    }
+
+    // @feature: command-handoff-parsing.feature
+    // @scenario: 解析回覆時產生結構化解析軌跡說明採用與略過依據
+    func testExtractWithTraceRecordsAcceptedSkippedAndTruncatedEvents() throws {
+        let longBody = "echo " + String(repeating: "x", count: 260)
+        let markdown = """
+        請在終端機執行以下指令：
+
+        ```lmux-command
+        \(longBody)
+        ```
+
+        **Step 2：** 回覆「agent 起了」。我會自己跑 N=2 (持續 60 秒)。
+
+        若測試失敗，請手動執行一次，再回報結果。
+        """
+
+        let extraction = CommandHandoff.extractWithTrace(from: markdown)
+        XCTAssertEqual(extraction.handoffs.count, 1)
+        XCTAssertEqual(extraction.handoffs[0].kind, .marked)
+
+        let events = extraction.trace.events
+        let markedEvent = try XCTUnwrap(events.first { $0.source == .marked && $0.outcome == .accepted })
+        XCTAssertEqual(markedEvent.reason, "marked_fence")
+        XCTAssertEqual(markedEvent.kind, .marked)
+        XCTAssertLessThanOrEqual(markedEvent.commandPreview?.count ?? 0, 200)
+
+        let prefixSkipped = try XCTUnwrap(events.first { $0.source == .legacy && $0.reason == "excluded_marker_prefix" })
+        XCTAssertEqual(prefixSkipped.outcome, .skipped)
+        XCTAssertEqual(prefixSkipped.marker, "自己跑")
+
+        let nonShellSkipped = try XCTUnwrap(events.first { $0.source == .legacy && $0.reason == "ambiguous_not_shell_command" })
+        XCTAssertEqual(nonShellSkipped.outcome, .skipped)
+        XCTAssertEqual(nonShellSkipped.marker, "手動執行")
+
+        let data = try JSONEncoder().encode(extraction.trace)
+        let decoded = try JSONDecoder().decode(CommandHandoffTrace.self, from: data)
+        XCTAssertEqual(decoded, extraction.trace)
+    }
 }

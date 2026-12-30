@@ -192,8 +192,8 @@ func runInspectorTerminalCloseConfirmation() async -> Int32 {
     let reportedGroup = peer.flatMap(LmuxController.terminalForegroundGroup)
     report.check("the Inspector peer needs cross-pane opt-in independently of external send",
                  nested && reportedGroup == inspectorGroup &&
-                 controller.sendDenial(to: pane, tokenPane: nil, peerPID: peer.map(Int.init),
-                                       allowExternal: true, allowCrossPane: false) == .crossPaneDenied,
+                 controller.accessDenial(controller.resolveCaller(token: nil, peerPID: peer.map(Int.init)), to: pane.id,
+                                         allowExternal: true, allowCrossPane: false) == .crossPaneDenied,
                  "group=\(inspectorGroup), peer=\(peer ?? 0), peer tty group=\(reportedGroup ?? 0)")
     if let peer {
         // No Ask payload is supplied. Check the origin gate without creating a pending request.

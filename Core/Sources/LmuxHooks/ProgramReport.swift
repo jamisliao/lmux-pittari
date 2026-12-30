@@ -74,8 +74,8 @@ public enum WaitUntil: String, Sendable, CaseIterable {
     case any
 
     /// `fresh`: the state came after the last input lmux typed into the target (`lmux send`,
-    /// `new-workspace --cmd`), so it isn't the turn before that input. `changed`: it differs from
-    /// the state when the wait began.
+    /// `new-workspace --cmd`, `new-tab --cmd`), so it isn't the turn before that input. `changed`: it
+    /// differs from the state when the wait began.
     public func reached(_ state: String, fresh: Bool, changed: Bool) -> Bool {
         switch self {
         case .any: return changed
