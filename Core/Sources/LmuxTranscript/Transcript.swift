@@ -274,6 +274,13 @@ public struct Transcript {
         "<local-command-caveat>", "<task-notification>", "[Request interrupted by user",
     ]
 
+    /// Whether `text` starts with a system/notification prefix (e.g. `<task-notification>`)
+    /// that does not open a new human turn in the transcript.
+    public static func isNonHumanPromptText(_ text: String) -> Bool {
+        let trimmed = text.drop { $0.isWhitespace }
+        return nonPromptPrefixes.contains { trimmed.hasPrefix($0) }
+    }
+
     /// A prompt a human (or `claude -p`) actually sent, as opposed to tool results,
     /// meta/skill expansions, compaction summaries, command output, or notifications.
     static func isHumanPrompt(_ e: Entry) -> Bool {
@@ -291,8 +298,7 @@ public struct Transcript {
         } else {
             return false
         }
-        let trimmed = text.drop { $0.isWhitespace }
-        return !nonPromptPrefixes.contains { trimmed.hasPrefix($0) }
+        return !Self.isNonHumanPromptText(text)
     }
 
     static func promptText(_ e: Entry) -> String { promptText(message: e.message) }
