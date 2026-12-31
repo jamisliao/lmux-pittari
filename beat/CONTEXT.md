@@ -66,8 +66,8 @@ _Avoid_: toast, alert item
 _Avoid_: right sidebar, inspector drawer, preview panel
 
 **Inspector 終端機**:
-**右側 Inspector**「終端機」分頁內的互動式 shell，屬於開啟它的 **workspace**；收合面板與切換分頁只改變顯示狀態，shell 可繼續執行。
-_Avoid_: sidebar terminal, inspector shell, 右側終端機
+位於 **右側 Inspector**「終端機」分頁內、與目前 **workspace** 綁定的互動式獨立終端機；收合面板與切換分頁只改變顯示狀態，shell 可繼續執行，並可透過 `lmux inspector` 查詢狀態、開啟、讀取輸出與送出指令。
+_Avoid_: sidebar terminal, right terminal, helper pane, inspector shell, 右側終端機
 
 **問答工作階段**:
 由 `lmux ask` 透過控制 socket 發起、綁定來源 **終端機 tab** 的一次結構化提問與回覆週期，會經歷待作答、已送出、已取消或來源遺失等狀態。
@@ -154,6 +154,18 @@ _Avoid_: top pill, header chip, center pill
 **linked worktree**:
 透過 `git worktree add` 建立的獨立工作目錄（其 `.git` 為指向主倉庫 `.git/worktrees/<name>` 的檔案，與一般主倉庫及 submodule 區隔）。
 _Avoid_: worktree folder, git checkout dir
+
+**雙層脫敏**:
+`lmux` App 在本機先以確定性規則與環境資訊遮蔽 **Inspector 終端機** 的固定格式機敏值，再由 Apple Intelligence 補抓非結構化個資與帳密。模型不可用、逾時或必要分塊解析失敗時，只回傳第一層結果並標示原因。完整掃描表示必要步驟完成，仍可能漏判。
+_Avoid_: AI redaction, PII filter, masking
+
+**可辨識的內部主機**:
+在 Inspector 讀取規格中，指符合主機名稱格式且以完整的 `.internal` 網域結尾的名稱，例如 `db.corp.internal`。大小寫不影響判斷。`db.internal.example.com` 不符合。其他內部名稱仍可能由語意模型辨識。
+_Avoid_: 所有私有名稱、任意含 internal 的字串
+
+**開發識別碼**:
+由欄位用途及完整格式共同辨識的 Git 提交雜湊或請求 UUID。若同一次讀取中相同的值也明確用作憑證，所有副本均須遮蔽。僅格式相同但值不同的識別碼不受影響。
+_Avoid_: 安全字串、UUID 白名單
 
 ## Relationships
 

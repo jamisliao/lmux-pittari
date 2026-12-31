@@ -344,7 +344,11 @@ extension LmuxController {
            e.kind == .interrupt || (e.kind == .sessionStart && e.source == "clear") {
             invalidateNativeEvents(pane, at: e.sentAtNanos ?? e.receivedAtNanos ?? clock_gettime_nsec_np(CLOCK_REALTIME))
         }
-        if !promotesNativeTurn && !usesCodexOSC && ((!e.isSubagent && e.kind == .userPromptSubmit) || isNewAgyTurn) {
+        let isNonHumanUserPrompt = !e.isSubagent && e.kind == .userPromptSubmit
+            && e.prompt.map(Transcript.isNonHumanPromptText) == true
+        if !promotesNativeTurn && !usesCodexOSC
+            && ((!e.isSubagent && e.kind == .userPromptSubmit && (!isNonHumanUserPrompt || pane.openHUDActivityID == nil))
+                || isNewAgyTurn) {
             pane.startHUDActivity(at: eventTime)
         }
         if !usesCodexOSC && !e.isSubagent && e.kind == .interrupt {
@@ -426,15 +430,19 @@ extension LmuxController {
                 }
             }
         case .userPromptSubmit:
-            pane.promptAt = ProcessInfo.processInfo.systemUptime
-            promptSubmitted(pane, prompt: e.prompt)
-            attended(pane)
+            if !isNonHumanUserPrompt {
+                pane.promptAt = ProcessInfo.processInfo.systemUptime
+                promptSubmitted(pane, prompt: e.prompt)
+                attended(pane)
+            }
             if !e.isSubagent, e.agent == .claude, !promotesNativeTurn {
                 clearCommandHandoffTracking(for: pane.id)
+                let lastTurn = pane.hover.turns.last
                 pane.commandHandoffs.noteUserPromptSubmit(
                     sessionID: pane.claudeSessionID ?? e.sessionID,
                     transcriptPath: e.transcriptPath ?? pane.transcriptPath,
-                    existingLastTurnUUID: pane.hover.turns.last?.uuid
+                    existingLastTurnUUID: lastTurn?.uuid,
+                    existingLastReplyVersion: Self.commandHandoffReplyVersion(for: lastTurn)
                 )
             }
         case .preInvocation:

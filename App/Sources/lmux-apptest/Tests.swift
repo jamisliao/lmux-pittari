@@ -99,6 +99,8 @@ func firstResponderPane(_ c: LmuxController) -> Pane? {
 
 @MainActor
 func runMain() async -> Int32 {
+    // 編譯記憶體：單一 async 函式過長時，SIL/LLVM 階段的記憶體約與長度平方成正比（P2Tests.rewindChecks 曾用到 13.6 GB）。
+    // 因此每約 120 行包成一層巢狀 async 函式；每段回傳 `return await` 下一段，提早 return 與 defer 的語意不變。
     let r = Report()
     let c = makeController()
     let w = c.window!
@@ -231,6 +233,7 @@ func runMain() async -> Int32 {
     r.check("…naming the process", (p4.view.overlay.card?.message.stringValue ?? "").contains("cat"),
             p4.view.overlay.card?.message.stringValue ?? "")
     await type("x", window: w)
+    func runMainPart1() async -> Int32 {
     let typedThrough = await sinks.wait(p4.id, contains: "jx")
     r.check("any other key cancels and is typed", !c.cardShown(p4) && ws2.panes.count == 3 && typedThrough, sinks.text(p4.id))
     await cmd("w", window: w)
@@ -375,6 +378,7 @@ func runMain() async -> Int32 {
     await sleepMs(150)
     r.check("a nested claude never binds a pane without a session", pN.claudeSessionID == nil)
     // nohup / double fork from the Bash tool: reparented to launchd, no ancestor in the pane.
+    func runMainPart2() async -> Int32 {
     let detached = HookClient.Origin(pid: 70005, pgid: 70005, ancestorGroups: [])
     _ = sendHook(pane: pN.id, hook("SessionStart", session: "detached-1", #""source":"startup""#), from: detached)
     await sleepMs(150)
@@ -496,6 +500,7 @@ func runMain() async -> Int32 {
     let parsed = (try? JSONSerialization.jsonObject(with: Data(listJSON.out.utf8))) as? [[String: Any]]
     r.check("lmux list --json parses", parsed?.count == c.model.workspaces.count, listJSON.out.prefix(200) + listJSON.err)
     // A response far bigger than the socket buffer (many panes, long titles) arrives whole.
+    func runMainPart3() async -> Int32 {
     let bigPane = c.model.workspaces[0].panes[0]
     let cwd0 = bigPane.cwd
     bigPane.cwd = "/" + String(repeating: "long-dir-name/", count: 4700)  // ~66KB
@@ -637,6 +642,7 @@ func runMain() async -> Int32 {
     // delegate callback never fires. `simulateClick` exercises the same `onActivate` path it
     // would take, and `reopenWindowCalls` is the only way to see that it reached `reopenWindow()`
     // (whose body is a no-op in headless mode).
+    func runMainPart4() async -> Int32 {
     let reopensBefore = c.reopenWindowCalls
     c.notifier.simulateClick(paneID: p1.id)
     r.check("a clicked notification reaches reopenWindow()", c.reopenWindowCalls == reopensBefore + 1)
@@ -760,6 +766,7 @@ func runMain() async -> Int32 {
     _ = pD.surface!.drop(dropPB)
     r.check("dragged text inserts the text", await sinks.wait(pD.id, contains: "dragged words"))
     // A file promise (the screenshot thumbnail, Photos): received into lmux's private dir, path pasted.
+    func runMainPart5() async -> Int32 {
     final class PromiseSource: NSObject, NSFilePromiseProviderDelegate {
         func filePromiseProvider(_ p: NSFilePromiseProvider, fileNameForType fileType: String) -> String { "Screenshot 2026.png" }
         func filePromiseProvider(_ p: NSFilePromiseProvider, writePromiseTo url: URL, completionHandler: @escaping (Error?) -> Void) {
@@ -884,6 +891,7 @@ func runMain() async -> Int32 {
                  from: .init(pid: fake.processIdentifier, pgid: other.surface!.foregroundPID,
                              environment: forbiddenFixtureEnvironment.merging(expectedResumeEnvironment) { $1 }))
     await sleepMs(200)
+    func runMainPart6() async -> Int32 {
     let expectedResume = "\(fakeClaude.path) --model opus --add-dir /tmp/a '/tmp/b c' --permission-mode plan --resume 8e1f0c2a-0000-4000-8000-0000000abc12"
     r.check("SessionStart captures the resume command (flags, no prompt) and the env apart from it",
             other.resumeCommand == expectedResume && other.resumeEnvironment == expectedResumeEnvironment,
@@ -1002,6 +1010,18 @@ func runMain() async -> Int32 {
         writeRestoreExpectations(f)
     }
     return finish(r, c)
+    }
+    return await runMainPart6()
+    }
+    return await runMainPart5()
+    }
+    return await runMainPart4()
+    }
+    return await runMainPart3()
+    }
+    return await runMainPart2()
+    }
+    return await runMainPart1()
 }
 
 @MainActor
