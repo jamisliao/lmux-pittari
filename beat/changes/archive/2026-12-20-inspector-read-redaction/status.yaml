@@ -1,0 +1,10 @@
+name: inspector-read-redaction
+created: 2026-12-19
+phase: archive
+preset: full
+pipeline:
+  proposal: { status: done }
+  gherkin: { status: done }
+  design: { status: done }
+  tasks: { status: done }
+verification: { status: passed, critical: 0, date: 2026-12-20 }
