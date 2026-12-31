@@ -87,7 +87,7 @@ flowchart TB
 
 ## Key Decisions
 
-1. **雙軌預覽模型（Right Inspector Live Preview + Split Preview Tab）** — 詳見 [docs/adr/0002-dual-track-inspector-preview.md](../../../../docs/adr/0002-dual-track-inspector-preview.md)。
+1. **雙軌預覽模型（Right Inspector Live Preview + Split Preview Tab）** — 詳見 [docs/adr/0008-dual-track-inspector-preview.md](../../../../docs/adr/0008-dual-track-inspector-preview.md)。
    - **開啟選單**第一項新增「在右側欄即時預覽」，保留「在新 tab 預覽」。不提供 `⌃⌘`-click 直接開 **預覽 tab** 的捷徑：Ghostty 只在修飾鍵恰為 `⌘` 時偵測連結，`⌃⌘` 點擊不會送到 lmux（verify F1，2026-11-20 移除）。
 2. **單層 Backdrop Material 搭配半透明覆層與 `拖曳降級` 守護** — 詳見 [docs/adr/0003-single-backdrop-glass-simulation.md](../../../../docs/adr/0003-single-backdrop-glass-simulation.md)。
    - 僅大面板底層掛載 `NSVisualEffectView`，清單卡片與分頁以半透明色票＋高光邊框實現同等視覺，拖曳時全面轉不透明實底。

@@ -37,7 +37,12 @@
   macOS 14+, Apple Silicon · Fork of <a href="https://github.com/sooftware/lmux">sooftware/lmux</a>
 </p>
 
-<!-- TODO: Replace with lmux-pittari hero screenshots (High-Key Crystal light / Obsidian Midnight dark) showcasing the three-pane Liquid Glass workbench, left tab tree & notification bar, center terminal + bottom glass command dock & Agent HUD, and right Inspector -->
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/screenshots/pittari-hero-dark.png">
+    <img src="assets/screenshots/pittari-hero-light.png" alt="lmux-pittari three-pane Liquid Glass workbench" width="100%">
+  </picture>
+</p>
 
 ---
 
@@ -73,16 +78,18 @@ All inspection, preview, prompt confirmation, and companion-shell workflows live
 - **Session Documents**<br>
   Collects documents associated with the current session in one list—click any entry to jump straight into live preview.
 
-- **Changes (Git Diff)**<br>
-  Tracks workspace Git status asynchronously in the background, showing branch line additions/deletions and per-file diff hunks without blocking terminal input.
+- **Context Summary (Workspace Digest)**<br>
+  Uses on-device Apple Intelligence to incrementally summarize conversation chunks and produce a workspace-level digest that survives `/clear`, while background Git status keeps branch additions/deletions live in the bottom footer.
 
 - **Activity & Telemetry**<br>
   Shows live tool-call streams, background subagent status/elapsed time/token usage, prompt cache metrics, estimated cost, and detailed quota usage.
 
-- **Inspector Ask Panel**<br>
-  A native SwiftUI confirmation panel driven by the `lmux ask` CLI, with zero-token local session context enrichment.
+- **Inspector Ask Panel & Agent CLI (`lmux ask`, `lmux inspector`, Worker Tabs)**<br>
+  A native SwiftUI confirmation panel driven by `lmux ask` with zero-token local session context and inline diff citations; plus workspace-scoped `lmux inspector` control and single-level background **Worker Tabs** (`lmux new-tab --background`, `wait`, `read`, `send`, `close`) with password-prompt protection.
 
-<!-- TODO: Add Right Inspector screenshots/GIFs (live preview + Mermaid, collapsible Inspector Terminal, Git Diff, and Activity trace) -->
+<p align="center">
+  <img src="assets/screenshots/pittari-inspector-dark.png" alt="lmux-pittari Right Inspector activity, quota, and telemetry panel" width="100%">
+</p>
 
 ---
 
@@ -97,11 +104,13 @@ All inspection, preview, prompt confirmation, and companion-shell workflows live
 
 - **Session Command Dock (Centered Three-Icon Glass Capsule)**<br>
   Floating cleanly below the center terminal with three one-click actions:
-  - **Command Handoff**: Parses suggested commands from Claude Code replies (`lmux-command` fenced blocks and `## Beat Handoff` `next:` directives) and safely inserts them into an empty shell draft—or copies them—without executing automatically.
+  - **Command Handoff**: Parses suggested commands from Claude Code replies (`lmux-command` fenced blocks and `## Beat Handoff` `next:` directives). A single pasteable command inserts into an empty shell draft in one click (without executing automatically); multiple commands open a popover with direct per-card Paste and Copy actions.
   - **Inspector Terminal Shortcut**: Toggles directly to the Right Inspector's Terminal tab while preserving your workspace shell.
   - **Session Documents Shortcut**: Opens the Right Inspector's Documents tab for instant file preview.
 
-<!-- TODO: Add screenshots/GIFs of the bottom Agent HUD footer and three-icon Session Command Dock -->
+<p align="center">
+  <img src="assets/screenshots/pittari-hud-dock-dark.png" alt="lmux-pittari Bottom Agent HUD footer and Session Command Dock popover" width="100%">
+</p>
 
 ---
 
@@ -192,7 +201,17 @@ Every default shortcut can be overridden via `keybind` in your Ghostty config:
 
 ## Benchmarks
 
-> Benchmarks will follow the methodology in [scripts/BENCH.md](scripts/BENCH.md) and will be re-measured on `lmux-pittari` once all feature branches are consolidated.
+Measured on Apple M2 Pro (macOS 27.3.1) with `lmux-pittari` release build (`521-8735eea`, arm64) following [scripts/BENCH.md](scripts/BENCH.md): **10 workspaces × 2 panes = 20 live idle shells**, 15 s settle + 60 s sample, median of 3 fresh launches (`scripts/bench.sh --workspaces 10 --reps 3`).
+
+| Metric | Foreground | Background (`LMUX_HEADLESS_BACKGROUND=1`) |
+|---|---:|---:|
+| App bundle size | 35.0 MB | 35.0 MB |
+| Panes / Live shells | 20 / 20 | 20 / 20 |
+| Memory footprint (median, min–max) | **97 MB** (97–98 MB) | **79 MB** (79–80 MB) |
+| Idle CPU 60 s mean (median, min–max) | **0.16%** (0.09–0.25%) | **0.11%** (0.07–0.28%) |
+| Launch time (median) | **0.56 s** | **0.58 s** |
+
+`WKWebView` stays unloaded until you open a preview (`xpc_webkit = 0 MB`), and occluded windows release GPU memory automatically (97 MB → 79 MB). Child shell processes are excluded from app totals per [scripts/BENCH.md](scripts/BENCH.md).
 
 ---
 

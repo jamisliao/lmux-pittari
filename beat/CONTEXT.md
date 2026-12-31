@@ -65,6 +65,10 @@ _Avoid_: toast, alert item
 停靠於視窗右側的可調寬面板（預設開啟），整合「即時預覽」、「文件」、「脈絡摘要」、「執行記錄」與「終端機」分頁，並在 **focused tab** 有未完成的 **問答工作階段** 時動態顯示 **待確認面板**。
 _Avoid_: right sidebar, inspector drawer, preview panel
 
+**Inspector 終端機**:
+位於 **右側 Inspector**「終端機」分頁內、與目前 **workspace** 綁定的互動式獨立終端機；收合面板與切換分頁只改變顯示狀態，shell 可繼續執行，並可透過 `lmux inspector` 查詢狀態、開啟、讀取輸出與送出指令。
+_Avoid_: sidebar terminal, right terminal, helper pane, inspector shell, 右側終端機
+
 **問答工作階段**:
 由 `lmux ask` 透過控制 socket 發起、綁定來源 **終端機 tab** 的一次結構化提問與回覆週期，會經歷待作答、已送出、已取消或來源遺失等狀態。
 _Avoid_: ask request, prompt session, form instance
@@ -150,10 +154,6 @@ _Avoid_: top pill, header chip, center pill
 **linked worktree**:
 透過 `git worktree add` 建立的獨立工作目錄（其 `.git` 為指向主倉庫 `.git/worktrees/<name>` 的檔案，與一般主倉庫及 submodule 區隔）。
 _Avoid_: worktree folder, git checkout dir
-
-**Inspector 終端機**:
-位於 **右側 Inspector**「終端機」分頁內、與目前 **workspace** 綁定的獨立終端機，可透過 `lmux inspector` 查詢狀態、開啟、讀取輸出與送出指令。
-_Avoid_: sidebar terminal, right terminal, helper pane
 
 **雙層脫敏**:
 `lmux` App 在本機先以確定性規則與環境資訊遮蔽 **Inspector 終端機** 的固定格式機敏值，再由 Apple Intelligence 補抓非結構化個資與帳密。模型不可用、逾時或必要分塊解析失敗時，只回傳第一層結果並標示原因。完整掃描表示必要步驟完成，仍可能漏判。
